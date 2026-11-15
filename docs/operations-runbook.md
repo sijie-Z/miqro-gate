@@ -432,6 +432,8 @@ Master key 丢失无法从数据库恢复真实凭证；使用受保护备份恢
 | `test-restore.sh` | 真实恢复演练：双 Postgres 容器 → 播种 1000 行 → 真备份 → 校验 → 恢复 → 行数一致断言；**再加回滚腿**：先删光目标表数据（schema 完好，即真实灾难形态）→ 断言不带 `--replace` 的恢复被拒且目标库未被改动 → 断言 `--replace` 把 1000 行原样找回（已验证 PASS） |
 | `test-retention.sh` | 保留语义夹具测试（无 Docker）：日历周精确保留集（20 → 10：最新 7 日 + W36/W35/W34 各 1）+ 幂等 + 失败零残留断言（已验证 PASS） |
 | `test-retention-webhook.sh` | 保留上限与 Webhook 签名通知测试（已验证 PASS） |
+| `test-exit-codes.sh` | 退出码契约测试（无 Docker）：1/2/3 在 webhook 不可达与 prune 失败下仍成立（#1402/#1405，已验证 PASS） |
+| `test-manifest.sh` | manifest 完整性测试（无 Docker）：0 字节/截断/摘要不符的 manifest 一律 `exit 1` 且零残留，webhook 不可达不改退出码；健康路径保留真实 manifest（#1438，已验证 PASS） |
 
 ### 每日备份（cron）
 
@@ -440,7 +442,7 @@ Master key 丢失无法从数据库恢复真实凭证；使用受保护备份恢
 0 2 * * * /opt/miqrokey/deploy/backup/miqrokey-backup.sh >> /var/log/miqrokey-backup.log 2>&1
 ```
 
-环境变量：`MIQROKEY_BACKUP_PATH`、`MIQROKEY_BACKUP_DAILY_KEEP`、`MIQROKEY_BACKUP_WEEKLY_KEEP`、`MIQROKEY_BACKUP_KEY_FILE`（必需）、`MIQROKEY_BACKUP_WEBHOOK_URL`/`_SECRET`（可选）。退出码：0=成功，1=转储/加密失败，2=保留失败，3=备份成功但通知失败。
+环境变量：`MIQROKEY_BACKUP_PATH`、`MIQROKEY_BACKUP_DAILY_KEEP`、`MIQROKEY_BACKUP_WEEKLY_KEEP`、`MIQROKEY_BACKUP_KEY_FILE`（必需）、`MIQROKEY_BACKUP_WEBHOOK_URL`/`_SECRET`（可选）。退出码：0=成功，1=转储/加密失败**或 manifest 校验失败**（manifest 写下后会回读断言其摘要与归档一致；磁盘写满落在 manifest 那一行不再谎报成功，#1438），2=保留失败，3=备份成功但通知失败。
 
 ### 恢复演练要求
 
