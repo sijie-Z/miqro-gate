@@ -271,6 +271,7 @@ F15 MCP 访问日志队列（网关数据面）：`miqrokey.gateway.mcp-log.capa
 | 配置 | 默认 | 说明 |
 |---|---:|---|
 | `MIQROKEY_BACKUP_SCHEDULE` | `0 0 2 * * *` | 每日 02:00（按 `MIQROKEY_TIME_ZONE`） |
+| `MIQROKEY_BACKUP_RETRY_STEP` | `600` | 备份容器当日失败后的首次重试延迟（秒），逐次翻倍、封顶 3600；成功或跨天复位（backup-entrypoint，#1390）。仅重试排程，不改变每日 02:00 首跑 |
 | `MIQROKEY_BACKUP_DAILY_KEEP` | `7` | 每日备份数量 |
 | `MIQROKEY_BACKUP_WEEKLY_KEEP` | `4` | 每周备份数量 |
 | `MIQROKEY_BACKUP_PATH` | `/var/backups/miqrokey` | 应映射到独立存储 |
