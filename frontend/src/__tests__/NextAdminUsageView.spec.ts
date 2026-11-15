@@ -1253,4 +1253,73 @@ describe('NextAdminUsageView', () => {
 
     wrapper.unmount();
   });
+
+  // #1440: the dimension breakdown (维度分解) must bucket day/month by the
+  // viewer's local calendar, like everything else on the screen. The summary
+  // query and loadBreakdown both used to omit tzOffsetMinutes, so the backend
+  // resolved it to UTC (AdminUsageStatsService.tzOffset(null) → 0) and one
+  // record landed in two different days on the same screen: the request log
+  // printed 2026-09-04 01:30 (local getters) while the breakdown above it
+  // showed the 2026-09-03 bucket.
+  it('#1440: 维度分解的日/月分桶带查看者时区偏移，与同屏请求日志同一天', async () => {
+    // Pinned, not inherited from the runner (CI is UTC, where the two buckets
+    // would coincide and the test would guard nothing).
+    const offsetSpy = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(-480); // UTC+8
+
+    // The offset-aware backend answer: a record at 2026-09-03T17:30Z is
+    // already 2026-09-04 01:30 in UTC+8, so the day bucket is 2026-09-04.
+    // (Pre-fix the request carries no offset, so this stub would have
+    // returned the UTC day 2026-09-03 — the mock below is what the real
+    // service does once the parameter arrives.)
+    mockApi.adminUsageSummary.mockImplementation(async (query) => {
+      if (String(query?.groupBy) === 'day') {
+        const offset = query?.tzOffsetMinutes ?? 0;
+        const day = offset === 480 ? '2026-09-04' : '2026-09-03';
+        return {
+          groupBy: 'day',
+          groups: [group(day, day, 9, 12_000, 3_000, 0.02)],
+          totals: group('__totals__', '合计', 9, 12_000, 3_000, 0.02),
+        };
+      }
+      return summaryFor(String(query?.groupBy ?? 'project'));
+    });
+    // The request log row: same instant, printed with local getters.
+    mockApi.adminUsageRecords.mockResolvedValue({
+      ...page,
+      items: [recordRow(0, { occurredAt: '2026-09-03T17:30:00Z' }), ...(page.items ?? []).slice(1)],
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    // The request log row: same instant, printed with local getters. Read it
+    // before switching tabs — the log and the breakdown are two tabs of the
+    // same report, so this is the other half of the "same screen" pair.
+    const recordsStamp = wrapper.find('[data-testid="usage-records-table"]').text();
+    expect(recordsStamp).toContain('2026-09-04 01:30');
+
+    // Switch to the breakdown tab and pick 日.
+    await wrapper.find('[data-testid="usage-tab-breakdown"]').trigger('click');
+    await flushPromises();
+    await wrapper.find('[data-testid="usage-group-by"] [data-option="day"]').trigger('click');
+    await flushPromises();
+
+    // Both the initial load() summary and the loadBreakdown re-fetch carry the
+    // viewer's offset (the export button, the error retry and the select's
+    // change all go through loadBreakdown, so this covers them too).
+    const dayCalls = summaryCalls().filter((q) => q?.groupBy === 'day');
+    expect(dayCalls.length).toBeGreaterThanOrEqual(2);
+    for (const q of dayCalls) {
+      expect(q, 'summary day query must carry the viewer offset').toMatchObject({
+        tzOffsetMinutes: 480,
+      });
+    }
+
+    // Coherence with the log read above: the breakdown bucket lands on the
+    // same local day the records table printed (2026-09-04 01:30), not the
+    // UTC day 2026-09-03.
+    expect(wrapper.find('[data-testid="usage-breakdown-table"]').text()).toContain('2026-09-04');
+
+    offsetSpy.mockRestore();
+  });
 });
