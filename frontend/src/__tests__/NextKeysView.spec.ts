@@ -340,6 +340,40 @@ describe('NextKeysView', () => {
     expect(wrapper.text()).toContain('core-ai');
   });
 
+  it('#1218: the keys list renders a tagless project as the empty marker, not the picker wording', async () => {
+    // #1218 (owner decision 3): the two wordings are intentional. The picker
+    // asks "which project do you want to bind" and must say what to do
+    // （需补路由标签, #1149）, while this column states where an existing key is
+    // bound and follows the page's `—` empty-value convention (120px column).
+    // Via the API a tagless non-system project cannot exist (create derives
+    // the tag, update rejects blanks, V4 CHECK, V53 backfilled the history),
+    // so `—` here is a fuse for a writer outside those paths — pinned so a
+    // future "consistency" pass does not silently rewrite one side.
+    mockApi.listVirtualKeys.mockResolvedValue([
+      key({ id: '0190-0041', name: 'tagless-binding', projectTag: null }),
+    ]);
+    mockApi.myGrants.mockResolvedValue(grantsWithTaglessProject);
+    const wrapper = mountView();
+    await flushPromises();
+
+    const tagCell = wrapper
+      .findAll('[data-testid="keys-table"] tbody tr')
+      .map((r) => r.text())
+      .some((t) => t.includes('tagless-binding'));
+    expect(tagCell).toBe(true);
+    // The empty marker, not the picker's （需补路由标签）.
+    const rows = wrapper.findAll('[data-testid="keys-table"] tbody tr');
+    const rowText = rows.map((r) => r.text()).find((t) => t.includes('tagless-binding'));
+    expect(rowText).toContain('—');
+    expect(rowText).not.toContain('需补路由标签');
+    // And the picker keeps the #1149 wording on the other half of the same
+    // page — read together, the two assertions document the intentional split.
+    await wrapper.find('[data-testid="create-key-open"]').trigger('click');
+    await flushPromises();
+    const labels = wrapper.findAll('.stub-option').map((el) => el.text());
+    expect(labels.some((l) => l.includes('需补路由标签'))).toBe(true);
+  });
+
   it('#1013: the truncated allowed-models cell is reachable as a tooltip', async () => {
     // 多模型必然被 nowrap+ellipsis 截断，而截掉的部分在页面上没有第二个入口
     // （行内「更多」只有接入/轮换/重命名/停用/吊销）——所以这一格必须带 tooltip 触发器。
