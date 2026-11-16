@@ -84,3 +84,15 @@ CVE-2026-87636
 CVE-2026-9947
 CVE-2026-107891
 CVE-2026-85091
+
+#
+# 2026-11-16 gosu gobinary rows (Go stdlib CVEs published after the last
+# gosu rebuild; upstream gosu fixes land with Go 1.26.10/1.27.3 but the
+# postgres:17.6-alpine image bundles the 1.24-built binary). gosu is the
+# entrypoint only: it execs postgres as the right uid and runs no HTTP
+# server and no x509 client path — the vulnerable code is unreachable
+# inside this container. Same local-tooling class as the gosu rows above.
+# DROP with the next official digest refresh (which will bundle a rebuilt
+# gosu).
+CVE-2026-111943
+CVE-2026-78667
