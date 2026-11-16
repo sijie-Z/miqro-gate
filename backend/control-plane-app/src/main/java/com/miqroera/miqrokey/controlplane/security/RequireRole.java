@@ -17,8 +17,8 @@ import java.lang.annotation.Target;
  * only), which returns before annotation lookup runs. Annotating an admin
  * controller with this annotation compiles and passes tests but is silently
  * ignored — do not use it there; if per-role access on admin paths is ever
- * needed, the interceptor's ordering must be redesigned first. Currently
- * unused repository-wide ({@code UserRole} has only {@code SYSTEM_ADMIN} and
+ * needed, the interceptor's ordering must be redesigned first. Currently unused
+ * repository-wide ({@code UserRole} has only {@code SYSTEM_ADMIN} and
  * {@code USER}); kept for future role distinction on <b>non-admin</b> paths.
  * </p>
  */
