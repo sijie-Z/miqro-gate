@@ -295,7 +295,7 @@ class RepositoryIntegrationTest extends AbstractPostgresTest {
                     key.lastFour(), key.userId(), key.projectId(), key.grantId(), key.upstreamCredentialId(),
                     key.purpose(), key.name(), key.cachePolicy(), VirtualKeyStatus.REVOKED, key.createdAt(),
                     key.lastUsedAt(), NOW, null, key.version() + 1);
-            vkRepo.update(revoked);
+            vkRepo.updateLifecycle(revoked);
 
             var found = vkRepo.findByPublicKeyId(pubId).orElseThrow();
             assertThat(found.status()).isEqualTo(VirtualKeyStatus.REVOKED);
