@@ -20,7 +20,7 @@
 
 另采纳评审两处措辞升级：第三句原则改为 **"One Request, One Deterministic Attribution Decision"**（AMBIGUOUS/UNATTRIBUTED 也是一次确定性决策）；新增 **`AttributionDecision`** 一等对象（含 `evidenceIds[]`、`decidedAt`）。
 
-**勘误（2026-11-17，#1141）**：§6.3（`:237`）与 §9 C18（`:313`）原把「单绑定场景」直接写成落库值 `SOLE_BINDING`，与实现不符——密钥铸造时后缀即项目标签（`VirtualKeyService.java:193`、`:289`），解析阶梯第 2 步（后缀命中，`RequestContextResolver.java:105-110`）先于第 3 步（唯一绑定兜底，`:112-117`），所以普通单绑定 Key 的行落 `RESOLVED_SUFFIX`，`SOLE_BINDING` 只在**后缀与绑定不匹配**（后缀可携带任意标签，不匹配即视为装饰并下坠）时出现。落库值域以 `api-contract.md` §4.5 为唯一权威。§4 阶梯图（`:135`）不改：该箭头带「│ 无」的落空语义，描述的正是第 3 步本身。
+**勘误（2026-11-17，#1141）**：§6.3 的「单绑定 Key」条目与 §9 测试矩阵的 C18 原把「单绑定场景」直接写成落库值 `SOLE_BINDING`，与实现不符——密钥铸造时后缀即项目标签（`VirtualKeyService.java:193`、`:289`），解析阶梯第 2 步（后缀命中，`RequestContextResolver.java:105-110`）先于第 3 步（唯一绑定兜底，`:112-117`），所以普通单绑定 Key 的行落 `RESOLVED_SUFFIX`，`SOLE_BINDING` 只在**后缀与绑定不匹配**（后缀可携带任意标签，不匹配即视为装饰并下坠）时出现。落库值域以 `api-contract.md` §4.5 为唯一权威。§4 的阶梯图不改：图中「单绑定 →」那条箭头带「│ 无」的落空语义，描述的正是第 3 步本身，不是对落库值的断言。
 
 ---
 
