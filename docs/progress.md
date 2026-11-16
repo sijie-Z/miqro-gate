@@ -10,7 +10,7 @@
 - **崩溃语义（真杀实例验证）**：租约到期后下一个扫描按**同一个 attempt 号**重发——崩溃代价是一个退避周期的延迟，**不消耗 `MAX_ATTEMPTS` 的次数**。`pg_advisory_xact_lock` 全库仅 4 处非调度用途；事务级咨询锁随后端终止自动释放（真杀实例后 `pg_locks` advisory 计数为 0），故调度类任务**不能**用事务级咨询锁覆盖一次出站 POST。
 - **真库证据**：`AlertDeliveryConcurrentSweepIntegrationTest`（2 例，真 PostgreSQL，`@Tag("integration")`）——两副本并发扫同一到期行，接收端计数 `received.get() == 2`（首投 + 一次重试），投递表 2 行。**注意跑法**：`control-plane-app/pom.xml:161` 有 `<excludedGroups>integration</excludedGroups>`，普通 `verify` 会报 `Tests run: 0` 且 `BUILD SUCCESS`（假绿）；必须 `-Pintegration`。绿色原始输出 `Tests run: 2, Failures: 0, Errors: 0, Skipped: 0` + `BUILD SUCCESS`。双实例真进程侧的绿证据：修复版**对同一次 attempt 2 只有实例 A 打印**（14:42:03.986），实例 B 在同一时刻该事件无输出，接收端 1 条；且 attempt=1 的 `next_retry_at` 被推后到 arm 时刻 +360s（= 端点 300s 超时 + 60s 松弛的租约指纹）。**口径须知（勿误读成「B 永远不投」）**：实例 B 后来在 14:46:04 投了同事件的 **attempt 3**——那是租约到期后**另一次独立抢占**，属正确行为。本修复的断言是「同一个 attempt 号只被一个副本发一次」，不是「同一事件只由同一副本发」。
 - **文档**：`database-schema.md` 投递表补「重试外发前必须在数据库上抢占」+ 租约语义 + 「upsert 覆盖致重复外发在账本上不可见」；`configuration-reference.md` 的 `MIQROKEY_WEBHOOK_MAX_ATTEMPTS=3` 口径不变（多副本下的 3n 由抢占修复，不改上限）。
-- **遗留（未立案，报告 §6 逐条声明）**：**#1394** `ReconciliationService.recoverInterruptedRuns()` 在第二个副本启动时会把第一个副本**正在跑**的对账标记成 `INTERRUPTED`（启动即恢复没有「实例已死」的判据）；其余候选（本地缓存视图不一致、启动迁移竞态、告警评估的重复计算）逐条否证。
+- **遗留（未立案，报告 §6 逐条声明）**：~~#1394~~ **已立案已修**：`ReconciliationService.recoverInterruptedRuns()` 在第二个副本启动时会把第一个副本**正在跑**的对账标记成 FAILED——2026-11-16 由 gw2-queue 会话修复（V77 会话级运行锁 + 启动恢复探测,见 #1394 自身记录）;其余候选（本地缓存视图不一致、启动迁移竞态、告警评估的重复计算）逐条否证。
 - 分支 `fix/ph87-multi-instance-consistency`；issue #1383 / #1394；#1383 的修复 PR **#1404**（https://github.com/sijie-Z/miqro-gate/pull/1404，base `develop`）。
 
 ## 会话交接点 2026-09-22（PH79 配置项默认值与文档一致性·幽灵配置第二轮：#1371）
