@@ -834,7 +834,7 @@ public class ProxyController {
                 ? null
                 : new UsageEvent.ContextAttribution(c.sessionId(), c.activityId(), c.claimedProjectId(),
                         c.resolutionStatus(), c.resolutionCandidates(), c.claimSource(), c.claimConfidence(),
-                        ctx.binding().projectTag());
+                        c.claimStatus(), ctx.binding().projectTag());
     }
 
     private void publishCacheHit(GatewayResponseCache.LookupLevel level, AuthContext ctx, CacheKey cacheKey,
