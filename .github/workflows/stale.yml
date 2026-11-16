@@ -1,4 +1,16 @@
 # Stale bot — auto-mark inactive issues/PRs and close the truly idle ones.
+#
+# Exempt labels must name labels that actually exist in this repo (#1219):
+# the repo's real label set is maintained via the GitHub UI / API; as of
+# 2026-11 it is: accessibility, backlog, bug, documentation, duplicate,
+# enhancement, good first issue, help wanted, invalid, question, wontfix,
+# 「需求」, 「安全」. A label that is not on that list (the old "pinned",
+# "security", "draft") exempts nothing — the exemption silently never
+# applies, which for "security" was the dangerous direction: a security
+# issue tagged 「安全」 was fully in scope for auto-close after 60+14 days.
+# "dependencies" is kept even though no workflow creates it: dependabot.yml
+# sets `labels: [dependencies]` on every ecosystem, and Dependabot creates
+# the label on first use.
 name: Stale
 on:
   schedule:
@@ -25,6 +37,14 @@ jobs:
           days-before-pr-close: 14
           stale-issue-label: "stale"
           stale-pr-label: "stale"
-          exempt-issue-labels: "pinned,security,bug,enhancement"
-          exempt-pr-labels: "dependencies,draft"
+          # Labels verified against the repo's real label set (API, 2026-11):
+          # 安全 = the security tag (the old "security" never existed here),
+          # bug / enhancement exist as-is. "pinned" removed — no workflow or
+          # human process ever applied it.
+          exempt-issue-labels: "bug,enhancement,安全"
+          # dependencies: applied by dependabot.yml (label auto-created by
+          # Dependabot on first PR). Drafts are exempted natively by the
+          # action's exempt-draft-pr input — "draft" was never a label here.
+          exempt-pr-labels: "dependencies"
+          exempt-draft-pr: true
           operations-per-run: 100
