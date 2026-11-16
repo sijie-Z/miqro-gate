@@ -253,6 +253,8 @@ claimed_project_id     uuid          -- Agent/后缀"声明"的项目（未验�
 resolution_status      varchar(32)   -- RESOLVED_HEADER|RESOLVED_SUFFIX|SOLE_BINDING|POLICY_ROUTED|UNATTRIBUTED|AMBIGUOUS
 claim_source           varchar(32)   -- prompt_url|tool_path|bash_cwd|system_cwd|suffix|none
 claim_confidence       varchar(16)   -- HIGH|MEDIUM|LOW|NONE（声明，非事实）
+claim_status           varchar(16)   -- V78（#1426）：RESOLVED|AMBIGUOUS|UNATTRIBUTED（客户端裁定结论，声明，非事实）
+                                     -- 外评 §2.9 Q4:两类未归属桶可分别计数
 project_id             （既有列）    -- = 服务端裁定后的归属（未归属桶时为系统项目 id）
 ```
 

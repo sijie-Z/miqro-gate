@@ -1368,6 +1368,7 @@ onMounted(() => {
             :resolution-candidates="(row as UsageRecord).resolutionCandidates"
             :claim-source="(row as UsageRecord).claimSource"
             :claim-confidence="(row as UsageRecord).claimConfidence"
+            :claim-status="(row as UsageRecord).claimStatus"
           />
         </template>
         <template #cost="{ row }">

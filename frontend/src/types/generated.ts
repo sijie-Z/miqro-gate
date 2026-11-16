@@ -4472,6 +4472,7 @@ export interface components {
             resolutionCandidates?: number;
             claimSource?: string;
             claimConfidence?: string;
+            claimStatus?: string;
         };
         MePlazaView: {
             models?: components["schemas"]["PlazaModel"][];

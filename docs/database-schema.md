@@ -226,6 +226,7 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
   - `resolution_status varchar(32)`（服务端裁决：`RESOLVED_HEADER|RESOLVED_SUFFIX|SOLE_BINDING|POLICY_ROUTED|UNATTRIBUTED|AMBIGUOUS`）
   - `resolution_candidates smallint`（**V72，#1139**：解析当时该 key 的 ACTIVE 绑定数——候选基数。`1`=无候选可挑（后缀恰好命中 / 唯一绑定兜底），`>1`=后缀在多个候选间真的做了选择；V72 之前的行 NULL=未知，消费方不得推测。**只记计数**，不含任何绑定明细）
   - `claim_source varchar(32)`（`prompt_url|tool_path|bash_cwd|system_cwd|git_remote|suffix|none`，白名单外丢弃）、`claim_confidence varchar(16)`（`HIGH|MEDIUM|LOW|NONE`，白名单外丢弃）
+  - `claim_status varchar(16)`（**V78，#1426**：客户端对自己上下文的**裁定结论** `RESOLVED|AMBIGUOUS|UNATTRIBUTED`，白名单外丢弃。让 `POLICY_ROUTED` 行可分辨「证据打架」（AMBIGUOUS）与「完全无线索」（UNATTRIBUTED）——外评 Q4 要求两类未归属桶可分别计数；与 `claim_source`/`claim_confidence` 同族声明头，`NULL`=未发送该头或行早于 V78）
 - **价格基座列（V64，#710 / F21-A）**，全部可空：
   - `price_input` / `price_output` / `price_cache_read` / `price_cache_creation numeric(24,10)`——**该事件发生时实际生效的单价**（每百万 token，与 `price_snapshot.unit_price` 同量纲）
   - `price_currency varchar(3)`、`price_effective_from timestamptz`（所采用价目行的生效时刻，**不是**事件时刻）、`price_source varchar(32)`（`MANUAL|OFFICIAL|ESTIMATED`）
