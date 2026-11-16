@@ -67,7 +67,9 @@ Linux 写 systemd user unit——各平台激活提示由命令输出；
    同项目内文件/路径变化不动作（A→B→A 如实记三段）。
 
 AMBIGUOUS / UNATTRIBUTED 时**不注入** `X-Miqro-Project-Id`——网关按失败关闭处理
-（多绑定 Key → 400 CONTEXT_REQUIRED；单绑定 Key → SOLE_BINDING 正常执行）。
+（多绑定 Key → 400 CONTEXT_REQUIRED；单绑定 Key 正常执行）。单绑定 Key 的落库值不是
+无条件的 `SOLE_BINDING`：铸造时后缀即项目标签，后缀命中记 `RESOLVED_SUFFIX`，后缀与绑定
+不匹配才下坠到唯一绑定步记 `SOLE_BINDING`（`api-contract.md` §4.5）。
 
 ## 降级：Agent Failure / Direct Gateway Degraded（R8）
 
