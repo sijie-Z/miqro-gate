@@ -1224,6 +1224,9 @@ detail_currency, detail_occurred_at, detail_status, detail_bucket_key, detail_pr
   导出记 `RECONCILIATION_EXPORT`（`targetType=RECONCILIATION`，摘要 `{rows, truncated}`，其中 `rows` 为**截断后**实际导出的行数，与 `X-MiQroKey-Rows` 同值）；参数非法或报告不存在时在 `record` 前失败，不产生审计行。
 - 语义口径：无 ID 账单行若未匹配计入 `UNMATCHED_PROVIDER` 行、同时按（productCode, 5 分钟桶）计入
   `PARTIAL` 桶差；`UNMATCHED_LOCAL` 为行级（本地有 provider_request_id 且未被账单消费）。
+  `amountDiff` 的语义固定为：**UNMATCHED_PROVIDER 账单行金额之和**（「已出账但未归因到本地行」的缺口；
+  本地行不带账单金额，故它不是逐行金额差），单位为 `amount` 字段的原币种、以十进制字符串
+  （`BigDecimal.toPlainString()`）返回——不是微单位整数；不校验/不包含已匹配行的金额差（#1289）。
 - 前端页随 coverage-matrix I2 交付（报告列表 / 上传 / 四态明细，2026-09-10）；导出链路接 #330 reconcile-level。
 
 ## 6. 导出与对账任务
