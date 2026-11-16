@@ -221,7 +221,7 @@ class PlatformOidcAbandonedConnectionAccumulationTest {
                 socket.setSoTimeout(2_000);
                 byte[] sink = new byte[256];
                 try {
-                    //noinspection StatementWithEmptyBody
+                    // noinspection StatementWithEmptyBody
                     while (in.read(sink) != -1) {
                         // Drain the client's remaining bytes until it closes.
                     }
