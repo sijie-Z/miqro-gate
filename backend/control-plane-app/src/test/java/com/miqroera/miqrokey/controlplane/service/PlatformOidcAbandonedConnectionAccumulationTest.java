@@ -208,6 +208,27 @@ class PlatformOidcAbandonedConnectionAccumulationTest {
                         + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                 out.write(body);
                 out.flush();
+                // Graceful half-close before the try-with-resources closes the
+                // socket. On Windows an immediate close with bytes still in the
+                // send buffer can emit RST instead of FIN, and the client then
+                // reports "fixed content-length: 28, bytes received: 0" — a
+                // transport race in this peer, not a defect in the service under
+                // test (Linux happens to drain first, which is why only the
+                // windows-latest job failed). shutdownOutput() sends FIN, and
+                // the read loop below gives the client time to finish and hang
+                // up before the socket is finally closed.
+                socket.shutdownOutput();
+                socket.setSoTimeout(2_000);
+                byte[] sink = new byte[256];
+                try {
+                    //noinspection StatementWithEmptyBody
+                    while (in.read(sink) != -1) {
+                        // Drain the client's remaining bytes until it closes.
+                    }
+                } catch (java.net.SocketTimeoutException ignored) {
+                    // The client kept its side open; closing now is still a
+                    // clean teardown because our response was fully delivered.
+                }
                 return;
             }
             // A tarpit: real IdP headers, then one byte at a time forever. A
