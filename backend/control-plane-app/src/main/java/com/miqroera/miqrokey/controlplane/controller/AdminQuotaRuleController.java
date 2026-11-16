@@ -21,8 +21,12 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Usage quota plans (api-contract §5.19): alerting-only quota governance per
- * the platform-middleware roadmap — plans plus live watermarks, never blocking.
+ * Usage quota plans (api-contract §5.19): quota governance per ADR-0020 —
+ * plans plus live watermarks; the default is alerting-only, but a rule marked
+ * {@code action=REJECT} blocks requests (429 + Retry-After) once its window
+ * is exceeded (see {@link com.miqroera.miqrokey.controlplane.service.AdminQuotaRuleService}).
+ * Budgets ({@code budget} table) remain alerting-only by explicit ADR-0020
+ * decision — do not conflate the two.
  * SYSTEM_ADMIN-only via RoleInterceptor.
  */
 @RestController

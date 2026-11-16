@@ -29,9 +29,13 @@ import org.springframework.web.bind.annotation.RestController;
  * </p>
  *
  * <p>
- * Read paths (detail net columns, export markers, and the reconcile-level
- * dimension) are wired up separately; at this stage an adjustment is recorded
- * and visible through this endpoint but does not yet move any reported figure.
+ * Adjustments move reported figures everywhere they are consumed: usage detail
+ * rows expose per-row net columns next to the observed counts
+ * ({@code UsageRecordPage#netOutputTokens} etc., with {@code adjusted} flagging
+ * the presence of a correction), usage statistics can aggregate on the
+ * observed + adjustments net basis ({@code UsageAdjustmentSql}), and export
+ * tasks carry an {@code adjustment_level} (NONE/PRESENT, V67) alongside their
+ * {@code reconcile_level} (V41).
  * </p>
  */
 @RestController
