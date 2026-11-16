@@ -389,7 +389,8 @@ public class AdminUsageStatsService {
                 attribution != null ? attribution.resolutionStatus() : null,
                 attribution != null ? attribution.resolutionCandidates() : null,
                 attribution != null ? attribution.claimSource() : null,
-                attribution != null ? attribution.claimConfidence() : null);
+                attribution != null ? attribution.claimConfidence() : null,
+                attribution != null ? attribution.claimStatus() : null);
     }
 
     /** Primary input/output token, preferring the protocol-specific column. */

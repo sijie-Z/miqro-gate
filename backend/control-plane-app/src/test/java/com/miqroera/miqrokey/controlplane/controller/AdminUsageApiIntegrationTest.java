@@ -385,6 +385,11 @@ class AdminUsageApiIntegrationTest {
         Assertions.assertThat(attributed.path("resolutionCandidates").asInt()).isEqualTo(2);
         Assertions.assertThat(attributed.path("claimSource").asText()).isEqualTo("prompt_url");
         Assertions.assertThat(attributed.path("claimConfidence").asText()).isEqualTo("HIGH");
+        // #1426: the client's verdict rides with the other claim fields (null here —
+        // the fixture row predates that header — and present-and-null on the plain
+        // row).
+        Assertions.assertThat(attributed.path("claimStatus").isNull()).isTrue();
+        Assertions.assertThat(plain.path("claimStatus").isNull()).isTrue();
         // #1139: the wire value is the stored value — read the column back and compare,
         // so a mapper that hardcodes or swaps the field cannot pass this.
         Integer stored = jdbc.queryForObject(
@@ -807,15 +812,23 @@ class AdminUsageApiIntegrationTest {
          */
         void insertAttributedUsage(UUID keyId, String providerRequestId, long input, long output, Instant occurredAt,
                 String resolutionStatus, Integer resolutionCandidates, String claimSource, String claimConfidence) {
+            insertAttributedUsage(keyId, providerRequestId, input, output, occurredAt, resolutionStatus,
+                    resolutionCandidates, claimSource, claimConfidence, null);
+        }
+
+        /** #1426 overload carrying the client's verdict header value. */
+        void insertAttributedUsage(UUID keyId, String providerRequestId, long input, long output, Instant occurredAt,
+                String resolutionStatus, Integer resolutionCandidates, String claimSource, String claimConfidence,
+                String claimStatus) {
             jdbc.update("""
                     INSERT INTO usage_event
                         (id, tenant_id, provider_request_id, virtual_key_id, project_id, provider_product_id,
                          credential_id, model_id, cache_level, input_tokens, output_tokens, total_tokens, latency_ms,
                          upstream_status_code, is_complete, usage_missing, gateway_request_id, occurred_at,
-                         resolution_status, resolution_candidates, claim_source, claim_confidence)
+                         resolution_status, resolution_candidates, claim_source, claim_confidence, claim_status)
                     VALUES (:id, :tenantId, :providerRequestId, :keyId, :projectId, :productId, :credentialId, :model,
                             'UPSTREAM', :input, :output, :total, 42, 200, TRUE, FALSE, 'greq-attr', :occurredAt,
-                            :resolutionStatus, :resolutionCandidates, :claimSource, :claimConfidence)
+                            :resolutionStatus, :resolutionCandidates, :claimSource, :claimConfidence, :claimStatus)
                     """, new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", tenantId)
                     .addValue("providerRequestId", providerRequestId).addValue("keyId", keyId)
                     .addValue("projectId", projectId).addValue("productId", productId)
@@ -823,7 +836,7 @@ class AdminUsageApiIntegrationTest {
                     .addValue("output", output).addValue("total", input + output)
                     .addValue("occurredAt", Timestamp.from(occurredAt)).addValue("resolutionStatus", resolutionStatus)
                     .addValue("resolutionCandidates", resolutionCandidates).addValue("claimSource", claimSource)
-                    .addValue("claimConfidence", claimConfidence));
+                    .addValue("claimConfidence", claimConfidence).addValue("claimStatus", claimStatus));
         }
 
         /**
