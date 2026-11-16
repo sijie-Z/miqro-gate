@@ -20,6 +20,8 @@
 
 另采纳评审两处措辞升级：第三句原则改为 **"One Request, One Deterministic Attribution Decision"**（AMBIGUOUS/UNATTRIBUTED 也是一次确定性决策）；新增 **`AttributionDecision`** 一等对象（含 `evidenceIds[]`、`decidedAt`）。
 
+**勘误（2026-11-17，#1141）**：§6.3（`:237`）与 §9 C18（`:313`）原把「单绑定场景」直接写成落库值 `SOLE_BINDING`，与实现不符——密钥铸造时后缀即项目标签（`VirtualKeyService.java:193`、`:289`），解析阶梯第 2 步（后缀命中，`RequestContextResolver.java:105-110`）先于第 3 步（唯一绑定兜底，`:112-117`），所以普通单绑定 Key 的行落 `RESOLVED_SUFFIX`，`SOLE_BINDING` 只在**后缀与绑定不匹配**（后缀可携带任意标签，不匹配即视为装饰并下坠）时出现。落库值域以 `api-contract.md` §4.5 为唯一权威。§4 阶梯图（`:135`）不改：该箭头带「│ 无」的落空语义，描述的正是第 3 步本身。
+
 ---
 
 ## 1. 总纲
@@ -234,7 +236,7 @@ HTTP → Credential Auth → Virtual Key Identity → Context Claim Extraction
 
 ### 6.3 归属未知时的路由（R2）
 
-- **单绑定 Key**：项目天然确定（SOLE_BINDING）→ 正常路由与记账，不受上下文噪声影响；
+- **单绑定 Key**：项目天然确定 → 正常路由与记账，不受上下文噪声影响。**落库值不是无条件的 `SOLE_BINDING`**：铸造时后缀即项目标签（`VirtualKeyService.java:193`/`:289`），阶梯第 2 步（后缀命中）先于第 3 步（唯一绑定兜底），普通单绑定 Key 的行记 `RESOLVED_SUFFIX`；只有**后缀与绑定不匹配**（后缀允许是任意标签，ADR-0018）下坠到第 3 步时才记 `SOLE_BINDING`（`RequestContextResolver.java:105-117`）。落库值口径以 `api-contract.md` §4.5 为准（#1141）；
 - **多绑定 Key + 无法归属（无上下文 / AMBIGUOUS / UNATTRIBUTED）**：
   - 租户配置了 **`unattributed_policy`** → 以该策略的（凭证、产品、模型范围）路由，usage 记入**未归属桶**（project_id=UNATTRIBUTED 系统项目）+ 保留 claimed 声明与证据；
   - 未配置 → **400 CONTEXT_REQUIRED**（宁可暴露，不偷用任何项目的资源）。
@@ -310,7 +312,7 @@ project_repositories (id, tenant_id, project_id FK, repo_key, created_at, update
 | C8 | 伪造/无绑定 project_id | 403 CONTEXT_NOT_ALLOWED；同 Key 合法请求不受影响 |
 | C9/C10 | 一 Key 多绑定 / 撤销 B 后 | 正常；A 可用、B 立即 403 |
 | **C17（R2 回归）** | 无法归属的请求 | 只走 `unattributed_policy` 的独立凭证；**断言未使用任何项目 grant/凭证**；未配策略 → 400 CONTEXT_REQUIRED |
-| **C18（R2 回归）** | 单绑定 Key 无上下文 | 正常执行且归其唯一项目（SOLE_BINDING） |
+| **C18（R2 回归）** | 单绑定 Key 无上下文 | 正常执行且归其唯一项目；**断言的是归属结果，不是 `resolution_status='SOLE_BINDING'`**——铸造后缀 = 项目标签，常态记 `RESOLVED_SUFFIX`，仅后缀不匹配时记 `SOLE_BINDING`（两者都带 `resolutionCandidates=1`，#1139） |
 | C11 | SSE 流式 | 双向逐字节透传（断流/取消/长流） |
 | **C12（R8 更名）** | Agent Failure / Direct Gateway Degraded | doctor 可诊断；手动直连降级可工作（无上下文语义按 §4） |
 | C13 | 证据审计 | 每笔归属可经 `request_context_evidence` + claimed/resolved 列复算解释 |
