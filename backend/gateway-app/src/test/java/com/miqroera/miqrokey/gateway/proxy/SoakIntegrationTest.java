@@ -252,8 +252,19 @@ class SoakIntegrationTest {
         // cold-start latency that lands in the P95 tail and has nothing to do
         // with steady-state gateway overhead (2026-11-16: p95=236 ms on a
         // shared runner, no code change in the PR that measured it).
+        //
+        // The warm-up requests are real traffic and each writes a usage row, so
+        // their successes are counted in `ok` — the usage assertion compares the
+        // table against every request this test made, not just the window's.
+        // Their latencies are discarded (fresh result list per call), which is
+        // the only thing the warm-up is excluded from.
+        long warmOk = 0;
         for (int warm = 0; warm < CONCURRENCY; warm++) {
-            streamOnce(client, new java.util.ArrayList<>(), new AtomicLong());
+            // A warm-up failure must not pollute the window's error count; it
+            // still shows up as a missing usage row in the accounting below.
+            List<StreamResult> warmResults = new java.util.ArrayList<>();
+            streamOnce(client, warmResults, new AtomicLong());
+            warmOk += warmResults.size();
         }
         deadlineNanos.set(System.nanoTime() + TimeUnit.SECONDS.toNanos(WINDOW_SECONDS));
         start.countDown();
@@ -266,7 +277,9 @@ class SoakIntegrationTest {
         connections.dispose();
 
         long sent = results.size() + errors.get();
-        long ok = results.size();
+        // Every successful request this test made, warm-up included — the usage
+        // table holds a row for each of them (see the warm-up comment above).
+        long ok = results.size() + warmOk;
         List<Long> overheads = new ArrayList<>();
         long maxTotal = 0;
         for (StreamResult result : results) {
