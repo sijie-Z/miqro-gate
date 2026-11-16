@@ -1210,7 +1210,7 @@ CSV 导出列（**声明式单列表**，表头与每一行同源，避免错位
 detail_currency, detail_occurred_at, detail_status, detail_bucket_key, detail_provider_count, detail_local_count`。
 行数经 `X-MiQroKey-Rows` 精确返回（明细正文本可含换行，逐行计数不可靠）。
 
-- **幂等**：同 (providerCode, window, currency, uploadSha256) 重复导入返回既有报告（不重复执行）；`FAILED` 除外（可重试）。
+- **幂等**：同 (providerCode, window, currency, uploadSha256) 重复导入返回既有报告（不重复执行）；`FAILED` 除外（可重试）。`FAILED` 例外只覆盖**运行真失败**：副本 B 启动的恢复只回收**会话级运行锁已无人持有**的僵尸行（#1394，会话级 `pg_advisory_lock`，持锁连接关闭即服务端释放），不会把副本 A 正在跑的运行标死——否则该例外会把同一份账单导入两次。
 - 上传上限：16MB（解压 64MB / 100,000 行）；超限或 gzip 损坏 `400 RECONCILIATION_UPLOAD_INVALID`。
 - `provider_row_ref` 受列宽约束：`reconciliation_rows.provider_row_ref` 是 `varchar(256)`（#1439）。canonical 账单里该字段**超长不再让整份报告 `FAILED`**——按**码点**截断到 256（与 PostgreSQL `varchar(n)` / `length()` 同口径，不会截断代理对），该行仍参与四态计数与金额差，并记一条 `FIELD_TOO_LONG` 行错误（计入 `lineErrorCount`，detail 只含长度、不含原值）。字段级定义见 `docs/bill-reconciliation-contract.md`。
 - 校验：窗口 ≤31 天且 from<to（`RECONCILIATION_WINDOW_INVALID`）；**窗口是半开区间 `[windowFrom, windowTo)`
