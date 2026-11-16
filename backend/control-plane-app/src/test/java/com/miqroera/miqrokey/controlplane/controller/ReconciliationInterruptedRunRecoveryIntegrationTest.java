@@ -136,12 +136,14 @@ class ReconciliationInterruptedRunRecoveryIntegrationTest {
         Instant to = Instant.now();
         jdbc.update("""
                 INSERT INTO reconciliation_reports (id, tenant_id, created_by, provider_code, currency, window_from,
-                    window_to, status, upload_sha256, upload_bytes, created_at)
-                VALUES (:id, :tenantId, :createdBy, 'recon-product', 'USD', :from, :to, 'PENDING', :sha, :bytes, now())
+                    window_to, status, upload_sha256, upload_bytes, run_lock_key, created_at)
+                VALUES (:id, :tenantId, :createdBy, 'recon-product', 'USD', :from, :to, 'PENDING', :sha, :bytes,
+                    :runLockKey, now())
                 """,
                 new MapSqlParameterSource("id", zombie).addValue("tenantId", TENANT_ID)
                         .addValue("createdBy", adminUserId).addValue("from", Timestamp.from(from))
-                        .addValue("to", Timestamp.from(to)).addValue("sha", sha).addValue("bytes", payload.length));
+                        .addValue("to", Timestamp.from(to)).addValue("sha", sha).addValue("bytes", payload.length)
+                        .addValue("runLockKey", ReconciliationService.runLockKey(zombie)));
 
         // The startup hook, invoked directly as ApplicationReadyEvent would.
         try {
@@ -158,6 +160,112 @@ class ReconciliationInterruptedRunRecoveryIntegrationTest {
                 AuditContext.human(adminUserId, "recovery-it"), "recon-product", "USD", from, to, payload);
         assertThat(created.get("id")).isNotEqualTo(zombie.toString());
     }
+
+    /**
+     * #1394, damage path: a PENDING row whose session-level advisory run lock is
+     * held by a live session (the standing-in for replica A's in-flight run) must
+     * survive replica B's startup recovery untouched — marking it FAILED is what
+     * broke the re-upload dedupe and double-imported one bill.
+     */
+    @Test
+    @DisplayName("startup recovery spares a run whose advisory lock a live session holds (#1394)")
+    void liveRunOnAnotherReplicaSurvivesRecovery() throws Exception {
+        byte[] payload = "provider,model,amount\nrecon,model-a,1.00\n"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String sha = java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload));
+        UUID reportId = UUID.randomUUID();
+        Instant from = Instant.now().minusSeconds(86_400);
+        Instant to = Instant.now();
+        jdbc.update("""
+                INSERT INTO reconciliation_reports (id, tenant_id, created_by, provider_code, currency, window_from,
+                    window_to, status, upload_sha256, upload_bytes, run_lock_key, created_at)
+                VALUES (:id, :tenantId, :createdBy, 'recon-product', 'USD', :from, :to, 'RUNNING', :sha, :bytes,
+                    :runLockKey, now())
+                """,
+                new MapSqlParameterSource("id", reportId).addValue("tenantId", TENANT_ID)
+                        .addValue("createdBy", adminUserId).addValue("from", Timestamp.from(from))
+                        .addValue("to", Timestamp.from(to)).addValue("sha", sha).addValue("bytes", payload.length)
+                        .addValue("runLockKey", ReconciliationService.runLockKey(reportId)));
+
+        // The neighbour's live run: a dedicated session holding the report's
+        // advisory lock, exactly what run() holds for its lifetime. Parked on a
+        // statement that never returns while we probe, so the session — and with
+        // it the lock — stays alive.
+        javax.sql.DataSource ds = reconciliationServiceDataSource();
+        java.sql.Connection neighbour = ds.getConnection();
+        java.sql.Statement lockStmt = neighbour.createStatement();
+        lockStmt.execute("SELECT pg_advisory_lock(" + (0x5245434F) + ", "
+                + (int) ReconciliationService.runLockKey(reportId) + ")");
+        try {
+            java.sql.Statement parkStmt = neighbour.createStatement();
+            parkStmt.execute("SELECT pg_sleep(15)");
+
+            // Replica B startup: the probe must fail to acquire and leave the row.
+            ReconciliationService.class.getMethod("recoverInterruptedRuns").invoke(reconciliationService);
+
+            assertThat(jdbc.queryForObject("SELECT status FROM reconciliation_reports WHERE id = :id",
+                    new MapSqlParameterSource("id", reportId), String.class)).isEqualTo("RUNNING");
+
+            // The dedupe contract rides on this: a live run must NOT look like a
+            // failed one, so a re-upload of the same bill resolves to the same
+            // report instead of importing it a second time.
+            Map<String, Object> reupload = reconciliationService.create(TENANT_ID,
+                    AuditContext.human(adminUserId, "recovery-it-1394"), "recon-product", "USD", from, to, payload);
+            assertThat(reupload.get("id")).isEqualTo(reportId.toString());
+        } finally {
+            // pg_sleep runs to completion (≤15 s) or the cancel below unblocks it;
+            // either way the session closes and the server releases the lock.
+            try {
+                lockStmt.cancel();
+            } catch (Exception ignored) {
+                // already closed
+            }
+            neighbour.close();
+        }
+    }
+
+    /**
+     * #1394, recovery path: a genuinely orphaned RUNNING row (no live lock owner —
+     * our own crashed predecessor) is still recovered to FAILED, and the same bill
+     * re-runs into a fresh report. Guards the fix against overcorrecting into never
+     * recovering anything.
+     */
+    @Test
+    @DisplayName("startup recovery still marks a true zombie FAILED (#451 behaviour kept for owned rows)")
+    void trueZombieWithLockKeyIsStillRecovered() throws Exception {
+        byte[] payload = "provider,model,amount\nrecon,model-a,1.00\n"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String sha = java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload));
+        UUID zombie = UUID.randomUUID();
+        Instant from = Instant.now().minusSeconds(86_400);
+        Instant to = Instant.now();
+        jdbc.update("""
+                INSERT INTO reconciliation_reports (id, tenant_id, created_by, provider_code, currency, window_from,
+                    window_to, status, upload_sha256, upload_bytes, run_lock_key, created_at)
+                VALUES (:id, :tenantId, :createdBy, 'recon-product', 'USD', :from, :to, 'RUNNING', :sha, :bytes,
+                    :runLockKey, now())
+                """,
+                new MapSqlParameterSource("id", zombie).addValue("tenantId", TENANT_ID)
+                        .addValue("createdBy", adminUserId).addValue("from", Timestamp.from(from))
+                        .addValue("to", Timestamp.from(to)).addValue("sha", sha).addValue("bytes", payload.length)
+                        .addValue("runLockKey", ReconciliationService.runLockKey(zombie)));
+
+        ReconciliationService.class.getMethod("recoverInterruptedRuns").invoke(reconciliationService);
+
+        assertThat(jdbc.queryForObject("SELECT status FROM reconciliation_reports WHERE id = :id",
+                new MapSqlParameterSource("id", zombie), String.class)).isEqualTo("FAILED");
+    }
+
+    /**
+     * The service's DataSource (same pool the run lock uses), for holding a
+     * neighbour session.
+     */
+    private javax.sql.DataSource reconciliationServiceDataSource() {
+        return applicationContext.getBean(javax.sql.DataSource.class);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationContext applicationContext;
 
     private static Cookie cookie(MvcResult r, String name) {
         if (r.getResponse().getCookies() == null) {
