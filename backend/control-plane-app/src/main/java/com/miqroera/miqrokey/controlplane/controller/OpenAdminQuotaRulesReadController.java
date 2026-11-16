@@ -14,10 +14,10 @@ import java.util.UUID;
 /**
  * Open quota plan read (ADR-0015, batch 1b read subset): all quota rules with
  * live watermarks for their current windows — governance views per ADR-0020:
- * the default is alerting-only, but a rule marked {@code action=REJECT}
- * blocks requests (429) once its window is exceeded. Budgets remain
- * alerting-only by explicit ADR-0020 decision. Authenticated by an admin
- * machine key or a SYSTEM_ADMIN session.
+ * the default is alerting-only, but a rule marked {@code action=REJECT} blocks
+ * requests (429) once its window is exceeded. Budgets remain alerting-only by
+ * explicit ADR-0020 decision. Authenticated by an admin machine key or a
+ * SYSTEM_ADMIN session.
  */
 @RestController
 @RequestMapping("/api/v1/admin-api/quota-rules")
