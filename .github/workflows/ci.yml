@@ -13,6 +13,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Explicit least-privilege grants. GitHub tightened the default GITHUB_TOKEN
+# permissions across 2026; without this block the `changes` job's
+# dorny/paths-filter call to the pulls listFiles API failed with
+# "Resource not accessible by integration", skipping every downstream job.
+# pull-requests:read is what the filter needs on pull_request events;
+# contents:read covers the checkouts in the test jobs.
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   # Path filter: each test job runs only when its area changed.
   changes:
