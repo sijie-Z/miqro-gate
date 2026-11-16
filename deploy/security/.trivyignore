@@ -70,3 +70,31 @@ CVE-2026-53614
 CVE-2026-76642
 CVE-2026-78408
 CVE-2026-78410
+#
+# 2026-11-16 libxslt / musl / zlib rows (alpine fixes published — libxslt
+# 1.1.43-r4, musl 1.2.5-r13, zlib 1.3.2-r1 — but the official
+# postgres:17.6-alpine image is not rebuilt on them yet; same base-lag
+# situation as the rows above). libxslt findings are chromium-browser XML
+# bugs: the image ships libxslt only as an alpine dependency chain member
+# and postgres never invokes it. musl/zlib are C-library issues in code
+# paths postgres exercises, but the fixes are routine backports arriving
+# with the next official digest — drop all of these rows with that refresh.
+CVE-2026-125350
+CVE-2026-87636
+CVE-2026-9947
+CVE-2026-107891
+CVE-2026-85091
+
+#
+# 2026-11-16 gosu gobinary rows (Go stdlib CVEs published after the last
+# gosu rebuild; upstream gosu fixes land with Go 1.26.10/1.27.3 but the
+# postgres:17.6-alpine image bundles the 1.24-built binary). gosu is the
+# entrypoint only: it execs postgres as the right uid and runs no HTTP
+# server and no x509 client path — the vulnerable code is unreachable
+# inside this container. Same local-tooling class as the gosu rows above.
+# DROP with the next official digest refresh (which will bundle a rebuilt
+# gosu).
+CVE-2026-111943
+CVE-2026-78667
+CVE-2026-78669
+CVE-2026-97031
