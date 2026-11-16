@@ -344,6 +344,24 @@ def build_cases() -> list[tuple]:
     cases.append(("response body $ref rewrapped as an equivalent one-branch allOf",
                   lambda h: replace(body(h, PATH), allOf=[{"$ref": REF + SCHEMA}]),
                   False, ""))
+    # #1212: the optional-nullable customizer writes an optional $ref property as
+    # `anyOf: [$ref, {"type": "null"}]` (a bare $ref cannot carry sibling
+    # keywords). The guard must look through that wrapper: without it, resolve()
+    # sees a property-less head and reports every property inside the referenced
+    # component as removed -- 442 false positives on the real regeneration.
+    # The base mutation plants the $ref property the wrapper then replaces.
+    cases.append(("optional $ref property wrapped as anyOf: [$ref, null] (#1212)",
+                  lambda h: h["components"]["schemas"][SCHEMA]["properties"]
+                  .update({"parts": {"anyOf": [{"$ref": REF + OTHER}, {"type": "null"}]}}),
+                  False, "",
+                  lambda b: b["components"]["schemas"][SCHEMA]["properties"]
+                  .update({"parts": {"$ref": REF + OTHER}})))
+    # The inline half of the same customizer: type list gains null and nullable
+    # flips true -- both directions the checker already treats as widening.
+    cases.append(("optional inline property widened to [T, null] plus nullable (#1212)",
+                  lambda h: h["components"]["schemas"][SCHEMA]["properties"]["note"]
+                  .update({"type": ["string", "null"], "nullable": True}),
+                  False, ""))
     cases.append(("inline response body widened to accept null",
                   lambda h: body(h, BLOB_PATH).update({"type": ["string", "null"]}),
                   False, ""))
