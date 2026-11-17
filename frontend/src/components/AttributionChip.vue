@@ -26,6 +26,14 @@ const props = defineProps<{
   resolutionCandidates?: number | null;
   claimSource?: string | null;
   claimConfidence?: string | null;
+  /**
+   * #1426 (CAA V78): the client's own verdict on its context
+   * (X-Miqro-Claim-Status: RESOLVED / AMBIGUOUS / UNATTRIBUTED). The field that
+   * separates the two unattributed facts a POLICY_ROUTED ruling blurs — the
+   * client saw ambiguity (and sent no Project-Id) from the client had nothing
+   * to claim at all. null = not sent (or a row written before V78).
+   */
+  claimStatus?: string | null;
 }>();
 
 /**
@@ -122,11 +130,23 @@ const candidateNote = computed(() => {
   return '该密钥仅 1 个候选绑定，后缀只是恰好命中——并无候选可挑（与「唯一绑定」描述同一事实）';
 });
 
-/** The bubble: the ruling, then what the client claimed — and which of the two is verified. */
+/** #1426: the client's verdict on its own context, labelled like the rulings are. */
+const CLAIM_STATUS_TEXT: Record<string, string> = {
+  RESOLVED: '客户端判定已归属',
+  AMBIGUOUS: '客户端判定歧义（证据打架）',
+  UNATTRIBUTED: '客户端判定无从归属（无线索）',
+};
+
+/** The bubble: the ruling, then what the client claimed — and which of the two is verified.
+ *  #1426: a POLICY_ROUTED row with a claimStatus names which of the two unattributed
+ *  facts it is; the countability the external review required is visible without SQL. */
 const note = computed(() => {
   const parts = [`归属由服务端裁定：${label.value}`];
   if (props.resolutionStatus === 'RESOLVED_SUFFIX') {
     parts.push(candidateNote.value);
+  }
+  if (props.claimStatus) {
+    parts.push(`${CLAIM_STATUS_TEXT[props.claimStatus] ?? props.claimStatus}（声明未经验证）`);
   }
   if (props.claimSource) {
     const source = CLAIM_SOURCE_TEXT[props.claimSource] ?? props.claimSource;

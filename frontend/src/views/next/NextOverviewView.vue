@@ -414,6 +414,9 @@ interface LedgerUsageState {
 /** Per-subscription usage state, keyed by subscription id. */
 const ledgerUsage = ref<Record<string, LedgerUsageState>>({});
 
+/** The newest in-flight read per subscription row (#1358 sequence guard). */
+const ledgerRequestSeq: Record<string, number> = {};
+
 /** Admin: subscription quota ledger (real window usage; no ratios, no demo fill). */
 const quotaLedger = computed(() =>
   subscriptions.value.map((s) => {
@@ -437,6 +440,14 @@ const quotaLedger = computed(() =>
 async function loadLedgerUsageRow(subscriptionId: string, ranges: QuotaWindowRange[]) {
   const state = ledgerUsage.value[subscriptionId];
   if (!state) return;
+  // #1358: the retry button is not disabled while a retry is in flight, so two
+  // reads can race on the same row (double click). Same sequence-guard family
+  // as `hourlyRequestSeq` (#1224): entering bumps, landing checks equality,
+  // catch/finally only touch state while this read is still the newest — a
+  // stale failure must not cover a newer read's fresh windows, and a stale
+  // finally must not clear a newer read's loading flag.
+  const seq = (ledgerRequestSeq[subscriptionId] ?? 0) + 1;
+  ledgerRequestSeq[subscriptionId] = seq;
   state.loading = true;
   state.error = '';
   try {
@@ -445,6 +456,9 @@ async function loadLedgerUsageRow(subscriptionId: string, ranges: QuotaWindowRan
         api.adminUsageSummary({ subscriptionId, from: range.from, to: range.to }),
       ),
     );
+    if (seq !== ledgerRequestSeq[subscriptionId]) {
+      return; // a newer read won — this response is stale
+    }
     state.windows = ranges.map((range, i) => {
       const used = usedInputOutputTokens(summaries[i]?.totals?.tokens);
       if (used === null) {
@@ -455,10 +469,15 @@ async function loadLedgerUsageRow(subscriptionId: string, ranges: QuotaWindowRan
       return { key: range.key, label: range.label, used };
     });
   } catch (error) {
+    if (seq !== ledgerRequestSeq[subscriptionId]) {
+      return; // stale: a newer read owns this row's state
+    }
     state.windows = [];
     state.error = error instanceof ApiError ? error.message : '读取窗口用量失败，请稍后重试。';
   } finally {
-    state.loading = false;
+    if (seq === ledgerRequestSeq[subscriptionId]) {
+      state.loading = false;
+    }
   }
 }
 
