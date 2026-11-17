@@ -269,6 +269,8 @@ UPDATE projects p SET project_tag = g.tag || '-' || g.rn
 - **不要改动任何已进入共享环境的迁移文件**：改一个字节就是校验和变化，所有已升级的库下次启动都会 `validate` 失败。修复只能靠**追加新迁移**或本节的人工处置。
 - **没有 undo / 回滚迁移**：回滚 = 用 §10 的备份恢复到升级前状态。升级前先完成备份。
   恢复到**线上那个已有库**时必须走 `miqrokey-restore.sh --replace <备份> <库名>`（先把目标库 DROP 再重建，因为 `pg_restore` 会重建每一个对象，撞上已存在的对象就整笔回滚；#1423）。不带 `--replace` 的恢复只接受**空库**，目标库非空时脚本在 pre-flight 直接拒绝并说明怎么改。`--replace` 需要该角色有 `CREATEDB` 权限，并会强制断开目标库上的活动连接——推荐顺序仍是**先停控制面与 Gateway，再回滚，最后启动**。对象级明细与实测见 §10。
+
+  回滚的前提是**手上那把密钥真能打开这份档案**。`--replace` 在 DROP 之前会先解密干跑一遍（`openssl -d | gunzip | pg_restore --list`，与 `miqrokey-verify.sh` 同一动作；#1436）：密钥丢失/轮换/拿错离线副本时脚本**在碰目标库之前**就退出，库原样不动。manifest 校验只认密文，证明不了这一点，别把它当钥匙可用的证据。
 - 处置前先备份；处置后确认 `flyway_schema_history` 的最大已应用版本符合预期，且 `SELECT * FROM flyway_schema_history WHERE success = false` 为空。
 - 本节结论的实测环境：PostgreSQL 17.11 + Flyway 12.4.0（与 `backend/` 的 Spring Boot 4.1.1 BOM 同版本）。
 - 本节各条「实测」的复现方式（在**本地** PG 17 容器上，逐条命令与原始输出见 #1249 与 PR #1288 的复现记录）：
@@ -428,10 +430,12 @@ Master key 丢失无法从数据库恢复真实凭证；使用受保护备份恢
 | `miqrokey-backup.sh` | pg_dump(custom) → gzip → AES-256-CBC(PBKDF2 200k) → `<BACKUP_PATH>/miqrokey-<UTC 时间戳>.sql.gz.enc` + SHA-256 manifest；保留（#438）：最新 `DAILY_KEEP` 个日备份（默认 7）+ 其余中每 ISO 周（周一起）最新 1 个、至多 `WEEKLY_KEEP` 周（默认 4）——同一次备份只计一次，其余连 manifest 剪除；失败不残留半成品。成功/失败经 Webhook（可选 HMAC-SHA256 签名 `X-MiQroKey-Signature: sha256=...`）通知 |
 | `miqrokey-verify.sh <file>` | 校验 manifest + 解密干跑（`pg_restore --list`），不触碰任何库 |
 | `miqrokey-restore.sh <file> [target-db]` | 校验 manifest → 解密 → `pg_restore --exit-on-error --single-transaction`（**单事务原子恢复**：#438，中途失败整体回滚、目标库不留半程状态）。恢复前目标库必须存在，且**必须为空**（`pg_restore` 会重建每个对象，非空库上必然在第一个对象失败）；非空时脚本在 pre-flight 拒绝并提示改用 `--replace` |
-| `miqrokey-restore.sh --replace <file> <target-db>` | **灾难回滚模式**（#1423）：先 `DROP DATABASE ... WITH (FORCE)` 再按原 owner/encoding/collation 从 `template0` 重建，然后恢复——这是 §9b.5「回滚 = 恢复到升级前状态」能落地的唯一路径。破坏性：必须显式给出库名（绝不从 URL 默认值推断）、需要 `MIQROKEY_RESTORE_CONFIRM=yes`、拒绝作用于 `postgres/template0/template1`，且该角色要有 `CREATEDB` 权限 |
-| `test-restore.sh` | 真实恢复演练：双 Postgres 容器 → 播种 1000 行 → 真备份 → 校验 → 恢复 → 行数一致断言；**再加回滚腿**：先删光目标表数据（schema 完好，即真实灾难形态）→ 断言不带 `--replace` 的恢复被拒且目标库未被改动 → 断言 `--replace` 把 1000 行原样找回（已验证 PASS） |
+| `miqrokey-restore.sh --replace <file> <target-db>` | **灾难回滚模式**（#1423）：**先解密干跑证明档案可读**（`pg_restore --list`，失败即退出且不碰目标库；#1436）→ `DROP DATABASE ... WITH (FORCE)` → 按原 owner/encoding/collation 从 `template0` 重建 → 恢复——这是 §9b.5「回滚 = 恢复到升级前状态」能落地的唯一路径。破坏性：必须显式给出库名（绝不从 URL 默认值推断）、需要 `MIQROKEY_RESTORE_CONFIRM=yes`、拒绝作用于 `postgres/template0/template1`，且该角色要有 `CREATEDB` 权限 |
+| `test-restore.sh` | 真实恢复演练：双 Postgres 容器 → 播种 1000 行 → 真备份 → 校验 → 恢复 → 行数一致断言；**再加回滚腿**：先删光目标表数据（schema 完好，即真实灾难形态）→ 断言不带 `--replace` 的恢复被拒且目标库未被改动 → 断言 `--replace` 把 1000 行原样找回 → **再用错密钥跑一次 `--replace`**，断言退出码为 1、消息可执行、且目标库 1000 行一行没少（#1436；事先按旧脚本验证过这条腿是红的）（已验证 PASS） |
 | `test-retention.sh` | 保留语义夹具测试（无 Docker）：日历周精确保留集（20 → 10：最新 7 日 + W36/W35/W34 各 1）+ 幂等 + 失败零残留断言（已验证 PASS） |
 | `test-retention-webhook.sh` | 保留上限与 Webhook 签名通知测试（已验证 PASS） |
+| `test-exit-codes.sh` | 退出码契约测试（无 Docker）：1/2/3 在 webhook 不可达与 prune 失败下仍成立（#1402/#1405，已验证 PASS） |
+| `test-manifest.sh` | manifest 完整性测试（无 Docker）：0 字节/截断/摘要不符的 manifest 一律 `exit 1` 且零残留，webhook 不可达不改退出码；健康路径保留真实 manifest（#1438，已验证 PASS） |
 
 ### 每日备份（cron）
 
@@ -440,7 +444,15 @@ Master key 丢失无法从数据库恢复真实凭证；使用受保护备份恢
 0 2 * * * /opt/miqrokey/deploy/backup/miqrokey-backup.sh >> /var/log/miqrokey-backup.log 2>&1
 ```
 
-环境变量：`MIQROKEY_BACKUP_PATH`、`MIQROKEY_BACKUP_DAILY_KEEP`、`MIQROKEY_BACKUP_WEEKLY_KEEP`、`MIQROKEY_BACKUP_KEY_FILE`（必需）、`MIQROKEY_BACKUP_WEBHOOK_URL`/`_SECRET`（可选）。退出码：0=成功，1=转储/加密失败，2=保留失败，3=备份成功但通知失败。
+环境变量：`MIQROKEY_BACKUP_PATH`、`MIQROKEY_BACKUP_DAILY_KEEP`、`MIQROKEY_BACKUP_WEEKLY_KEEP`、`MIQROKEY_BACKUP_KEY_FILE`（必需）、`MIQROKEY_BACKUP_WEBHOOK_URL`/`_SECRET`（可选）。退出码：0=成功，1=转储/加密失败**或 manifest 校验失败**（manifest 写下后会回读断言其摘要与归档一致；磁盘写满落在 manifest 那一行不再谎报成功，#1438），2=保留失败，3=备份成功但通知失败。
+
+### 备份容器（compose.prod 的 `backup` 服务）
+
+生产里真正跑备份的是容器内 `deploy/docker/backup-entrypoint.sh`（每日 02:00 后首跑，`TZ` 驱动）。它是上述退出码契约的调用方：
+
+- 容器日志中的 `FAILED rc=N` 是备份脚本的真实退出码（0/1/2/3 在容器路径上可分辨；#1396 修复了此前全部塌成 rc=0 的问题）。
+- `.last_success` stamp 只在备份脚本退出 0 后写入——旧实现（#1390 之前）在开跑前就写 `.last_run`，失败当天不再重试。失败当天按退避重试：首次延迟 `MIQROKEY_BACKUP_RETRY_STEP`（默认 600s），逐次翻倍、封顶 1 小时；成功或跨天复位。持续失败的最坏代价是每小时一次 pg_dump + 至多一条 webhook 通知，不会热循环打库。
+- 排障入口：`docker compose -f compose.prod.yaml logs backup | grep -E "starting daily backup|FAILED|done"`。
 
 ### 恢复演练要求
 

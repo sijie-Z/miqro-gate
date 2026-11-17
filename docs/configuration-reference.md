@@ -130,9 +130,9 @@ miqrokey.crypto.hmac.versions[v2]: /etc/miqrokey/keys/vk-hmac-v2.key
 | `MIQROKEY_CONTROL_PORT` | `8080` | 管理面端口 |
 | `MIQROKEY_UPSTREAM_URL` | 空 | **预留：当前版本未读取**。Phase 0 固定路由 PoC 的遗留项，自 PR #570（按协议基址中继）起上游基址一律来自 Virtual Key 路由快照，配置层不再提供代理目标；设置该变量**对网关没有任何影响**（转发出错时请查快照/Key 状态，不要查这里）。配套的 `scripts/cc-switch-compatibility/` 亦为同期 PoC 遗留，不作为当前验收路径 |
 | `MIQROKEY_UPSTREAM_CONNECT_TIMEOUT` | `PT10S` | 建立上游连接超时 |
-| `MIQROKEY_UPSTREAM_FIRST_BYTE_TIMEOUT` | `PT120S` | 等待首个响应字节（含头）超时；超时永不重试 |
+| `MIQROKEY_UPSTREAM_FIRST_BYTE_TIMEOUT` | `PT120S` | 等待上游首次可观测响应超时（#1448）：自**第一次尝试开始**计时（含凭据解密、DNS/SSRF 校验、连接与响应头），**到上游响应头到达即解除**——不被安全重试重置、也不随一轮内的地址轮转放大，黑洞上游时客户端在这个期限内拿到 502 信封；头到达后由 reactor-netty 的读超时（同一配置值）接管读间隙（与 `STREAM_IDLE_TIMEOUT` 双保险，取更紧者生效）；超时永不重试 |
 | `MIQROKEY_UPSTREAM_STREAM_IDLE_TIMEOUT` | `PT5M` | SSE 无数据超时（每个 chunk 重置）；已出首字节后超时 → `STREAM_INTERRUPTED` |
-| `MIQROKEY_UPSTREAM_RESPONSE_TIMEOUT` | `PT10M` | 整体硬截止（自第一次尝试起计时，不重置）；流式空闲另算 |
+| `MIQROKEY_UPSTREAM_RESPONSE_TIMEOUT` | `PT10M` | 整体硬截止（**自请求体到手起计时**，**含排队等待**与缓存读/凭据解密/SSRF DNS 等前置跳，不重置）：同一份预算按剩余量拆成互不重叠的若干窗口（L2 读 / 凭据解密含等车道 / 全部上游尝试），每段只在自己的源产出前计时、总时长不超预算（#1388 前该截止装在调度器 hop 之后，排队等待整个落在它之外）；流式空闲另算 |
 | `MIQROKEY_MAX_INBOUND_HEADER_BYTES` | `32KB` | 入站 Header 上限（G2.6）；Netty 在路由前拒绝超限请求 → `431` |
 | `MIQROKEY_MAX_CONTROL_BODY_BYTES` | `1MB` | 管理 API body 上限 |
 | `MIQROKEY_MAX_PROXY_BUFFER_BYTES` | `256KB` | 只限制必要解析缓冲，不聚合完整响应 |
@@ -216,6 +216,8 @@ Gateway 使用版本化只读路由快照 + 有界用量写入队列（G2.2/G2.4
 
 队列达到高水位必须告警；队列满不能静默丢弃——写失败保留在队列并重试，幂等键防止双计。
 
+**`GET /v1/context-registry` 的两个内建界限（无对应配置项，故列在此处）：** 该端点与热路径共用 `credential-decrypt` 有界调度器（4 车道，`GatewayFeatureConfig` 硬编码），其阻塞读自带语句级上限（`ContextRegistryController.STATEMENT_TIMEOUT_SECONDS`，固定 8 s，即 `REGISTRY_TIMEOUT` 10 s 减 2 s），因此车道与连接在数据库不返回时也**由网关主动中止**收回，而不是靠 Reactor 计时器停止等待（#1400：`.timeout()` 只停止等待、不会中断已开始的阻塞读）。两种失败给出**不同**的 503 信封，便于不查网关日志即区分：`context_registry_unavailable`（我们放弃等待——语句级中止或 10 s 计时到点）、`context_registry_error`（数据库故障而非超时，如连接中断/表不存在）。
+
 ## 6. Usage、成本与后台任务
 
 | 配置 | 默认 | 说明 |
@@ -269,6 +271,7 @@ F15 MCP 访问日志队列（网关数据面）：`miqrokey.gateway.mcp-log.capa
 | 配置 | 默认 | 说明 |
 |---|---:|---|
 | `MIQROKEY_BACKUP_SCHEDULE` | `0 0 2 * * *` | 每日 02:00（按 `MIQROKEY_TIME_ZONE`） |
+| `MIQROKEY_BACKUP_RETRY_STEP` | `600` | 备份容器当日失败后的首次重试延迟（秒），逐次翻倍、封顶 3600；成功或跨天复位（backup-entrypoint，#1390）。仅重试排程，不改变每日 02:00 首跑 |
 | `MIQROKEY_BACKUP_DAILY_KEEP` | `7` | 每日备份数量 |
 | `MIQROKEY_BACKUP_WEEKLY_KEEP` | `4` | 每周备份数量 |
 | `MIQROKEY_BACKUP_PATH` | `/var/backups/miqrokey` | 应映射到独立存储 |

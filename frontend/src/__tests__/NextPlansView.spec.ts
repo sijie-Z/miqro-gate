@@ -115,7 +115,13 @@ const USAGE_PAIRS: Record<string, Record<string, [number, number]>> = {
 
 /** The quota column's per-window reads, keyed on the call's own parameters. */
 function mockQuotaUsage() {
-  mockApi.adminUsageSummary.mockImplementation(async (q) => {
+  mockApi.adminUsageSummary.mockImplementation(quotaWindowSummary());
+}
+
+/** The healthy quota-window implementation; tests that layer their own failures
+ * on top reuse it as the fallback for the calls they let through. */
+function quotaWindowSummary() {
+  return async (q: Parameters<typeof mockApi.adminUsageSummary>[0]) => {
     if (!q.subscriptionId) throw new Error('quota usage must be read per subscription');
     const pair = USAGE_PAIRS[q.subscriptionId]?.[q.from ?? ''];
     if (!pair) throw new Error(`unexpected quota window call: ${q.subscriptionId} ${q.from}`);
@@ -128,7 +134,7 @@ function mockQuotaUsage() {
         tokens: { input: pair[0], output: pair[1] },
       },
     } as unknown as UsageSummary;
-  });
+  };
 }
 
 /** The table's data rows (UiTable draws one tr.ui-table__row per subscription). */
@@ -285,6 +291,156 @@ describe('NextPlansView', () => {
       expect(quotaSegsOf(rows[0]!)).toEqual([]);
       // The sibling row is untouched by the broken shape.
       expect(quotaSegsOf(rows[1]!)).toEqual([
+        ['5 小时', '666'],
+        ['本周', '0'],
+        ['本月', '5.5k'],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // #1358: the retry button is not disabled while a retry is in flight, so a
+  // same-frame double click leaves two reads racing on the same cell. Two
+  // endings are reachable, and the row-level loader has no sequence guard for
+  // either: the *older* read's catch/finally run unconditionally, so a stale
+  // failure can wipe the newer read's fresh windows (and clear its loading
+  // flag while it is still in flight).
+  const staleRetryStory = () => {
+    // Call order: the s2 row's 3 mount reads fail (cell shows the error +
+    // retry), the first retry's 3 reads are pinned to `pinnedFails`, the
+    // second retry's 3 reads are pinned to `pinnedWins` (or answer at once
+    // when null). The healthy impl answers everything else.
+    const pinnedFails: Array<() => void> = [];
+    let pinnedWins: Array<() => void> | null = null;
+    const healthy = quotaWindowSummary();
+    let callIndex = 0;
+    const install = () => {
+      callIndex = 0;
+      mockApi.adminUsageSummary.mockImplementation(async (q) => {
+        if (!q.subscriptionId || q.subscriptionId !== 's2') return healthy(q);
+        callIndex += 1;
+        if (callIndex <= 3) {
+          throw new (await import('@/api/http')).ApiError({
+            type: 'about:blank',
+            status: 500,
+            code: 'INTERNAL',
+            detail: '窗口读取失败',
+            requestId: 'req-quota',
+            title: 'Error',
+          });
+        }
+        if (callIndex <= 6) {
+          await new Promise<void>((resolve) => pinnedFails.push(resolve));
+          throw new (await import('@/api/http')).ApiError({
+            type: 'about:blank',
+            status: 500,
+            code: 'INTERNAL',
+            detail: '第一次重试失败',
+            requestId: 'req-stale-first',
+            title: 'Error',
+          });
+        }
+        if (pinnedWins !== null) {
+          await new Promise<void>((resolve) => pinnedWins!.push(resolve));
+        }
+        return healthy(q);
+      });
+    };
+
+    return {
+      pinnedFails,
+      releaseFails: () => pinnedFails.forEach((r) => r()),
+      pinWins: () => {
+        pinnedWins = [];
+      },
+      releaseWins: () => (pinnedWins ?? []).forEach((r) => r()),
+      install,
+    };
+  };
+
+  /** Double-clicks the cell's retry in one frame: both handlers run before Vue
+   * repaints the loading state, so the second click really reaches the button. */
+  async function doubleClickRetry(wrapper: ReturnType<typeof mountView>) {
+    const failingRow = () => tableRows(wrapper)[1]!;
+    const retryButton = () => failingRow().find('[data-testid="plans-quota-retry"]');
+    const first = retryButton().trigger('click');
+    const second = retryButton().trigger('click');
+    await Promise.all([first, second]);
+    await flushPromises();
+    return failingRow;
+  }
+
+  it('#1358: a newer retry answers first; the stale failed retry landing afterwards must not cover the new data', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(FROZEN_MONDAY);
+    try {
+      const story = staleRetryStory();
+      story.install(); // first retry pinned-fails, second retry answers at once
+
+      const wrapper = mountView();
+      await flushPromises();
+
+      const failingRow = () => tableRows(wrapper)[1]!;
+      expect(failingRow().find('[data-testid="plans-quota-row-error"]').exists()).toBe(true);
+      expect(quotaSegsOf(failingRow())).toEqual([]);
+      expect(story.pinnedFails).toHaveLength(0);
+
+      const rowAfter = await doubleClickRetry(wrapper);
+      expect(story.pinnedFails).toHaveLength(3); // first retry pinned in the air
+      // The newer read answered; the cell shows fresh data again.
+      expect(rowAfter().find('[data-testid="plans-quota-row-error"]').exists()).toBe(false);
+      expect(quotaSegsOf(rowAfter())).toEqual([
+        ['5 小时', '666'],
+        ['本周', '0'],
+        ['本月', '5.5k'],
+      ]);
+
+      // …then the abandoned first retry dribbles in and fails. It must not
+      // repaint the cell — no error, no wiped windows.
+      story.releaseFails();
+      await flushPromises();
+      expect(rowAfter().find('[data-testid="plans-quota-row-error"]').exists()).toBe(false);
+      expect(quotaSegsOf(rowAfter())).toEqual([
+        ['5 小时', '666'],
+        ['本周', '0'],
+        ['本月', '5.5k'],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('#1358: a stale failure landing while the newer retry is still in flight keeps that retry loading', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(FROZEN_MONDAY);
+    try {
+      const story = staleRetryStory();
+      story.install();
+      story.pinWins(); // second retry also pinned: it is still in flight when the stale failure lands
+
+      const wrapper = mountView();
+      await flushPromises();
+
+      const failingRow = () => tableRows(wrapper)[1]!;
+      expect(failingRow().find('[data-testid="plans-quota-row-error"]').exists()).toBe(true);
+
+      const rowAfter = await doubleClickRetry(wrapper);
+      expect(story.pinnedFails).toHaveLength(3);
+      expect(rowAfter().find('[data-testid="plans-quota-loading"]').exists()).toBe(true);
+
+      // The stale first retry fails while the second is still in flight: the
+      // cell keeps the newer read's loading state — no error, no wiped flag.
+      story.releaseFails();
+      await flushPromises();
+      expect(rowAfter().find('[data-testid="plans-quota-row-error"]').exists()).toBe(false);
+      expect(rowAfter().find('[data-testid="plans-quota-loading"]').exists()).toBe(true);
+
+      // The newer read then answers and the cell draws its fresh windows.
+      story.releaseWins();
+      await flushPromises();
+      expect(rowAfter().find('[data-testid="plans-quota-row-error"]').exists()).toBe(false);
+      expect(quotaSegsOf(rowAfter())).toEqual([
         ['5 小时', '666'],
         ['本周', '0'],
         ['本月', '5.5k'],

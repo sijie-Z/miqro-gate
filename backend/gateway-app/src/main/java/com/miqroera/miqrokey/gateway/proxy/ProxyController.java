@@ -231,8 +231,13 @@ public class ProxyController {
     public Mono<Void> rejectUnsupported(ServerWebExchange exchange) {
         ServerHttpResponse response = exchange.getResponse();
         String path = exchange.getRequest().getURI().getPath();
+        // #1447: this rejection opens no usage and no lifecycle row either, so the
+        // envelope itself has to carry the id the operator will grep for.
+        String requestId = UUID.randomUUID().toString();
+        response.getHeaders().set(SseReplayEngine.X_MIQROKEY_REQUEST_ID, requestId);
 
         if (ALLOWED_PATHS.contains(path)) {
+            log.info("Gateway envelope: requestId={}, status=405, code=method_not_allowed, path={}", requestId, path);
             response.setStatusCode(HttpStatus.METHOD_NOT_ALLOWED);
             response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
             boolean isAnthropic = "/v1/messages".equals(path);
@@ -240,6 +245,7 @@ public class ProxyController {
             return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
         }
 
+        log.info("Gateway envelope: requestId={}, status=404, code=unsupported_path, path={}", requestId, path);
         response.setStatusCode(HttpStatus.NOT_FOUND);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         return response.writeWith(Mono.just(response.bufferFactory().wrap(OPENAI_UNSUPPORTED_PATH_BODY)));
@@ -257,13 +263,23 @@ public class ProxyController {
             QuotaGate.requireNotExceeded(ctx); // #684: 429 before any body work
             return handleAuthenticated(exchange, ctx, requestId, startMillis);
         } catch (AuthFailureException e) {
-            return writeError(exchange, e);
+            return writeError(exchange, e, requestId);
         }
     }
 
     private Mono<Void> handleAuthenticated(ServerWebExchange exchange, AuthContext ctx, String requestId,
             long startMillis) {
         return bufferBody(exchange).flatMap(body -> {
+            // #1388: one absolute upstream deadline per request, opened as soon as
+            // the body is in hand and never reset. Every step below that can wait
+            // on a bounded scheduler lane — the L2 cache read, the credential
+            // decrypt, the SSRF DNS check — shares this single budget, so the
+            // documented overall cutoff ("整体硬截止（自请求体到手起计时，含排队等待与前置跳，不重置）",
+            // docs/configuration-reference.md) also covers the time a request
+            // spends *queued* for a lane. Arming the cutoff after those hops, as
+            // before, let one wedged lane park LLM traffic with no deadline
+            // running at all.
+            long upstreamStartNanos = System.nanoTime();
             // Compliance retention side-channel (ADR-0014, default off):
             // best-effort, never affects the forwarded outcome.
             retentionSidecar.capture(exchange.getRequest().getPath().value(), body, ctx, requestId);
@@ -302,7 +318,7 @@ public class ProxyController {
             }
             if (modelName != null && !allowed.contains(modelName)) {
                 return writeError(exchange, new AuthFailureException(HttpStatus.FORBIDDEN, "model_not_allowed",
-                        "Model '" + modelName + "' is not allowed for this virtual key"));
+                        "Model '" + modelName + "' is not allowed for this virtual key"), requestId);
             }
 
             // #553: context-limit pre-check. Runs after authentication and model
@@ -313,7 +329,7 @@ public class ProxyController {
             AuthFailureException contextLimit = contextLimitGuard.check(body, exchange.getRequest().getURI().getPath(),
                     requestId);
             if (contextLimit != null) {
-                return writeError(exchange, contextLimit);
+                return writeError(exchange, contextLimit, requestId);
             }
 
             boolean cacheable = CacheEligibility.isCacheable(ctx,
@@ -326,30 +342,38 @@ public class ProxyController {
             // #444: the cache lookup is blocking I/O (L2 hits PostgreSQL) — it
             // must never run on the event loop. Reads go through the bounded
             // scheduler; the cached-replay path continues on its thread.
+            // #1388: the lane wait counts against the upstream deadline, so a
+            // wedged L2 read cannot hold a cacheable request open forever. The
+            // timer covers the lookup alone and dies with it — the replay or the
+            // forward below subscribes its own attempt budget.
             Mono<Void> pipeline = cacheKey != null
                     ? Mono.fromCallable(() -> responseCache.get(ctx.tenantId(), cacheKey))
-                            .subscribeOn(credentialDecryptScheduler).flatMap(lookup -> {
+                            .subscribeOn(credentialDecryptScheduler).timeout(remainingOf(upstreamStartNanos))
+                            .flatMap(lookup -> {
                                 if (lookup.response().isPresent()) {
                                     publishCacheHit(lookup.level(), ctx, cacheKey, requestId);
                                     return sseReplayEngine.replay(lookup.response().get(), exchange.getResponse(),
                                             requestId, hitLevelName(lookup.level()));
                                 }
                                 return forward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis,
-                                        streaming);
+                                        streaming, upstreamStartNanos);
                             })
-                    : forward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis, streaming);
+                    : forward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis, streaming,
+                            upstreamStartNanos);
 
             // #1000: every upstream failure has to end in an envelope here instead
             // of escaping to the container's default 500 document. The clauses stay
             // deliberately typed (no catch-all) so that control-plane errors keep
             // their own mapping; a premature close after the status line matched
             // none of them and leaked as a 500.
-            return pipeline.onErrorResume(AuthFailureException.class, e -> writeError(exchange, e))
+            return pipeline.onErrorResume(AuthFailureException.class, e -> writeError(exchange, e, requestId))
                     .onErrorResume(WebClientRequestException.class,
                             e -> writeError(exchange,
                                     new AuthFailureException(HttpStatus.BAD_GATEWAY, "upstream_unavailable",
-                                            "Upstream provider is unreachable")))
-                    .onErrorResume(PrematureCloseException.class, e -> upstreamClosedBeforeFirstByte(exchange, e))
+                                            "Upstream provider is unreachable"),
+                                    requestId))
+                    .onErrorResume(PrematureCloseException.class,
+                            e -> upstreamClosedBeforeFirstByte(exchange, e, requestId))
                     // #1375: the same leak, one operator further out. The two
                     // gateway-owned deadlines (responseTimeout at the overall
                     // level, streamIdleTimeout on the observed body) are plain
@@ -358,7 +382,7 @@ public class ProxyController {
                     // WebClientRequestException nor a PrematureCloseException, so
                     // it matched none of the clauses above and a gateway-side
                     // deadline rendered as the container's 500 document.
-                    .onErrorResume(TimeoutException.class, e -> upstreamDeadlineExceeded(exchange, e))
+                    .onErrorResume(TimeoutException.class, e -> upstreamDeadlineExceeded(exchange, e, requestId))
                     // And the fourth deadline, which is the gateway's too: the
                     // upstream first-byte timeout is reactor-netty's own
                     // ReadTimeoutException (io.netty.handler.timeout — no ancestor
@@ -372,10 +396,10 @@ public class ProxyController {
                     // default: it is armed between reads, so at the shipped
                     // PT120S it preempts both gateway-owned caps (PT5M idle,
                     // PT10M overall).
-                    .onErrorResume(ReadTimeoutException.class, e -> upstreamDeadlineExceeded(exchange, e));
+                    .onErrorResume(ReadTimeoutException.class, e -> upstreamDeadlineExceeded(exchange, e, requestId));
         }).onErrorResume(DataBufferLimitException.class,
                 e -> writeError(exchange, new AuthFailureException(HttpStatus.PAYLOAD_TOO_LARGE, "payload_too_large",
-                        "Request body exceeds the gateway buffer limit")));
+                        "Request body exceeds the gateway buffer limit"), requestId));
     }
 
     private Mono<byte[]> bufferBody(ServerWebExchange exchange) {
@@ -393,10 +417,10 @@ public class ProxyController {
      * leader failed falls back to its own upstream call.
      */
     private Mono<Void> forward(ServerWebExchange exchange, AuthContext ctx, byte[] body, String modelName,
-            CacheKey cacheKey, String requestId, long startMillis, boolean streaming) {
+            CacheKey cacheKey, String requestId, long startMillis, boolean streaming, long upstreamStartNanos) {
         RequestCoalescer coalescer = cacheKey != null ? coalescerProvider.getIfAvailable() : null;
         Mono<CachedResponse> work = doForward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis,
-                streaming);
+                streaming, upstreamStartNanos);
         if (coalescer == null) {
             return work.then();
         }
@@ -416,7 +440,8 @@ public class ProxyController {
                 // upstream. Do our own call instead, as the SPI contract promises.
                 log.debug("Coalescer leader had nothing replayable (requestId={}); falling back to own upstream call",
                         requestId);
-                return doForward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis, streaming).then();
+                return doForward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis, streaming,
+                        upstreamStartNanos).then();
             }
             publishCoalescedUsage(ctx, modelName, cached, cacheKey, requestId,
                     clientAddressResolver.resolve(exchange.getRequest()));
@@ -424,7 +449,8 @@ public class ProxyController {
         }).onErrorResume(e -> {
             log.debug("Coalescer wait failed (requestId={}); falling back to own upstream call: {}", requestId,
                     e.getMessage());
-            return doForward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis, streaming).then();
+            return doForward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis, streaming,
+                    upstreamStartNanos).then();
         });
     }
 
@@ -442,15 +468,36 @@ public class ProxyController {
      * G2.5 network bounds: connection deadline (10s) and first-byte deadline (120s)
      * live on the {@link HttpClient}; the stream-idle timeout (5min, reset per
      * chunk) is applied per attempt on the observed body; the overall deadline
-     * ({@link ProxyTargetProperties#responseTimeout()}) wraps all attempts from the
-     * first subscription. A connection-phase failure is retried at most once, only
-     * before the first byte, never on timeouts, and always with the same
-     * credential.
+     * ({@link ProxyTargetProperties#responseTimeout()}) is enforced as two
+     * non-overlapping windows measured from a single origin taken in
+     * {@link #handleAuthenticated} before the first blocking hop — one over the
+     * credential resolution below (its queue wait included, #1388), one over the
+     * attempts themselves. A Reactor {@code timeout} disarms its timer as soon as
+     * its own source emits, so the windows cannot both fire for one request and the
+     * total stays inside the configured budget. A connection-phase failure is
+     * retried at most once, only before the first byte, never on timeouts, and
+     * always with the same credential.
      * </p>
      */
     private Mono<CachedResponse> doForward(ServerWebExchange exchange, AuthContext ctx, byte[] body, String modelName,
-            CacheKey cacheKey, String requestId, long startMillis, boolean streaming) {
-        ServerHttpResponse clientResponse = exchange.getResponse();
+            CacheKey cacheKey, String requestId, long startMillis, boolean streaming, long upstreamStartNanos) {
+        // #1388: the budget is read when this Mono is subscribed, not when it is
+        // assembled — the coalescer keeps the returned Mono for waiters, and each
+        // subscription is a separate upstream call.
+        return Mono.defer(() -> resolveCredential(ctx, requestId).timeout(remainingOf(upstreamStartNanos))
+                .flatMap(cred -> forwardWithResolvedCredential(exchange, ctx, body, cred, modelName, cacheKey,
+                        requestId, startMillis, streaming, remainingOf(upstreamStartNanos))));
+    }
+
+    /**
+     * Resolves the credential for this request and runs the G2.6 SSRF guard over
+     * its target. Both halves are blocking (AES decrypt, DNS) and hop to the
+     * credential-decrypt scheduler, so the caller must bound the returned Mono:
+     * with a saturated scheduler the lane wait, not just the work, is what has to
+     * be capped (#1388). Fails only before any upstream attempt, so the caller may
+     * map these errors without touching lifecycle or breaker accounting.
+     */
+    private Mono<CredentialInjector.InjectedCredential> resolveCredential(AuthContext ctx, String requestId) {
         return credentialInjector.resolve(ctx).flatMap(cred -> {
             if (cred.baseUrl() == null || cred.baseUrl().isBlank()) {
                 return Mono.error(new AuthFailureException(HttpStatus.BAD_GATEWAY, "route_unavailable",
@@ -468,20 +515,29 @@ public class ProxyController {
                             "Upstream target is not allowed");
                 }
                 return c;
-            }).flatMap(c -> forwardWithResolvedCredential(exchange, ctx, body, c, modelName, cacheKey, requestId,
-                    startMillis, streaming));
+            });
         });
+    }
+
+    /**
+     * The slice of the request's overall upstream deadline that is still unspent,
+     * measured from {@code upstreamStartNanos}. Never zero or negative: a request
+     * that reaches a stage after the budget is gone fails on its next signal
+     * instead of arming an invalid timer.
+     */
+    private Duration remainingOf(long upstreamStartNanos) {
+        Duration left = properties.responseTimeout().minusNanos(System.nanoTime() - upstreamStartNanos);
+        return left.isZero() || left.isNegative() ? Duration.ofNanos(1L) : left;
     }
 
     private Mono<CachedResponse> forwardWithResolvedCredential(ServerWebExchange exchange, AuthContext ctx, byte[] body,
             CredentialInjector.InjectedCredential cred, String modelName, CacheKey cacheKey, String requestId,
-            long startMillis, boolean streaming) {
-        ServerHttpResponse clientResponse = exchange.getResponse();
+            long startMillis, boolean streaming, Duration attemptBudget) {
         // G3.x relay wiring: resolve the target through the product adapter so a
         // per-protocol base URL applies (/v1/messages may target the provider's
         // Anthropic entry while chat targets its OpenAI one); products without
         // an adapter keep the credential's single base and a verbatim splice.
-        String wireProtocol = wireProtocolOf(exchange);
+        String wireProtocol = wireProtocolOf(exchange).name();
         ResolvedTarget target = resolveTarget(exchange, ctx, cred, wireProtocol);
         URI upstreamUri = target.uri();
         HttpHeaders filteredHeaders;
@@ -520,7 +576,22 @@ public class ProxyController {
         AtomicReference<UpstreamAttempt> attemptRef = new AtomicReference<>();
         AtomicInteger attempts = new AtomicInteger();
 
-        return Mono.defer(() -> {
+        // #1448: the deadline the client actually feels. The head phase —
+        // credential decrypt, DNS, SSRF validation, connect, and the wait for the
+        // upstream response head — used to have no short deadline of its own: the
+        // netty first-byte timer only starts once the request has been written,
+        // so a blackholed upstream held each resolved address for a whole
+        // connect-timeout (measured on the demo stack: 12 × PT10S = 120.15s
+        // before #1447 removed the retry round; the per-address multiplication
+        // within one round stayed). One Flux.timeout now arms over the entire
+        // attempt chain below and is disarmed by the head-arrival marker that
+        // callUpstreamOnce emits the moment the upstream head is in hand — so
+        // streaming bodies are never cut by it, and it is not reset by the
+        // at-most-once retry or by the address rotation inside one round: the
+        // wait no longer scales with either. It fires a plain
+        // java.util.concurrent.TimeoutException, which the typed clause chain
+        // (added for #1375) maps like every other gateway deadline.
+        return Flux.defer(() -> {
             attempts.incrementAndGet();
             UpstreamAttempt attempt = new UpstreamAttempt(requestId, startMillis, clock, objectMapper,
                     maxProxyBufferBytes, ttfbMetrics::record);
@@ -528,8 +599,21 @@ public class ProxyController {
             return callUpstreamOnce(exchange, ctx, cred, body, upstreamUri, filteredHeaders, cacheKey, modelName,
                     requestId, startMillis, streaming, attempt);
         }).retryWhen(Retry.max(1).filter(error -> retryableConnectionFailure(error, attemptRef.get()))
-                .onRetryExhaustedThrow((spec, signal) -> signal.failure())).timeout(properties.responseTimeout())
-                .doOnError(error -> {
+                .onRetryExhaustedThrow((spec, signal) -> signal.failure())).timeout(properties.firstByteTimeout())
+                .ofType(CachedResponse.class)
+                // The marker is filtered out here; the last signal is the terminal
+                // CachedResponse. The default never occurs on a real path (the
+                // body completion always emits or errors) — it only keeps an
+                // empty attempt from surfacing as a NoSuchElementException.
+                .last(new CachedResponse(502, null, new HttpHeaders().asMultiValueMap(), new byte[0], TokenBucket.EMPTY,
+                        false))
+                // #1388: only the slice of the request deadline that is left —
+                // the time already spent waiting for a scheduler lane was charged
+                // upstream of this method, so the two windows do not sum past the
+                // configured budget. Terminal classification is unchanged: a timer
+                // here still cancels the in-flight attempt, which is what the
+                // doFinally below reads to skip breaker accounting.
+                .timeout(attemptBudget).doOnError(error -> {
                     UpstreamAttempt attempt = attemptRef.get();
                     if (attempt != null) {
                         attempt.upstreamError.set(error);
@@ -572,20 +656,39 @@ public class ProxyController {
     }
 
     /**
+     * Marker signal emitted by {@link #callUpstreamOnce} the moment the upstream
+     * response head is in hand. Its only consumer is the {@code Flux.timeout} in
+     * {@link #forwardWithResolvedCredential} (the #1448 first-byte deadline): it
+     * disarms the deadline so the body streaming below can outlive it. Never leaves
+     * the controller.
+     */
+    private static final Object UPSTREAM_HEAD_ARRIVED = new Object();
+
+    /**
      * One upstream attempt: credential-injected byte-exact request emission and
      * response streaming with bounded usage/cache observation. The stream-idle
      * timeout is applied on the observed body (reset on every chunk). Never
      * publishes lifecycle events — the caller's doFinally owns the single terminal
      * record. Usage events are only emitted for fully written requests.
+     *
+     * <p>
+     * The returned Flux carries exactly two signals on the success path: the
+     * {@link #UPSTREAM_HEAD_ARRIVED} marker (emitted as soon as the upstream head
+     * has been copied onto the client response — the head phase is over and the
+     * #1448 first-byte deadline may be disarmed) and the terminal
+     * {@link CachedResponse}. The two share one exchange: the body is streamed
+     * inside the same {@code exchangeToFlux} function, so the connection lives
+     * exactly as long as this Flux does.
+     * </p>
      */
-    private Mono<CachedResponse> callUpstreamOnce(ServerWebExchange exchange, AuthContext ctx,
+    private Flux<Object> callUpstreamOnce(ServerWebExchange exchange, AuthContext ctx,
             CredentialInjector.InjectedCredential cred, byte[] body, URI upstreamUri, HttpHeaders filteredHeaders,
             CacheKey cacheKey, String modelName, String requestId, long startMillis, boolean streaming,
             UpstreamAttempt attempt) {
         ServerHttpResponse clientResponse = exchange.getResponse();
         return webClient.post().uri(upstreamUri).headers(h -> h.addAll(filteredHeaders))
                 .body(BodyInserters.fromDataBuffers(Flux.just(exchange.getResponse().bufferFactory().wrap(body))))
-                .exchangeToMono(upstreamResponse -> {
+                .exchangeToFlux(upstreamResponse -> {
                     int status = upstreamResponse.statusCode().value();
                     attempt.httpStatus.set(status);
                     log.debug("Upstream response: requestId={}, status={}", requestId, status);
@@ -615,62 +718,69 @@ public class ProxyController {
                             .doOnCancel(() -> attempt.ttfb.recordCompletion(SignalType.CANCEL))
                             .doOnError(error -> attempt.ttfb.recordCompletion(SignalType.ON_ERROR));
 
-                    return clientResponse.writeWith(observed).then(Mono.fromSupplier(() -> {
-                        // The stream was fully written to the client.
-                        TokenBucket tokens = latestObservation(attempt.usageObserver);
-                        if (!isSse && tokens.isEmpty()) {
-                            // Non-streaming JSON: usage lives in the response
-                            // body, not SSE events. Only counts are extracted —
-                            // the body is never retained or persisted.
-                            tokens = SseUsageObserver.parseUsageJson(objectMapper, attempt.collector.bytes());
-                        }
-                        attempt.observedTokens.set(tokens);
-                        boolean successful = status >= 200 && status < 300;
-                        if (!successful) {
-                            // ADR-0024 option B (#770): observation only — count the
-                            // SHAPE of the upstream failure and log the class. The
-                            // request was not retried, not rewritten, and the response
-                            // reaches the client byte-for-byte as received.
-                            upstreamErrorClassifier.observe(status, attempt.collector.bytes(),
-                                    attempt.collector.overflow());
-                        }
-                        long latencyMs = clock.millis() - startMillis;
-                        publishUsageEvent(ctx, modelName, cacheKey, tokens, status, effectiveProviderRequestId(attempt),
-                                requestId, latencyMs, true, successful && tokens.isEmpty(),
-                                clientAddressResolver.resolve(exchange.getRequest()));
-                        // Retention (ADR-0014 增补): the reply is fully written —
-                        // capture its text on the compliance side channel
-                        // (best-effort; disabled unless the tenant opted in).
-                        retentionSidecar.captureOutput(exchange.getRequest().getURI().getPath(),
-                                attempt.collector.bytes(), isSse, ctx, requestId, attempt.collector.overflow());
-                        // #740 shadow v1 (ADR-0027, default off): observe the fully
-                        // written reply bytes (same bounded collector, same overflow
-                        // rule) — observation only; the client already received the
-                        // response byte-for-byte.
-                        contentFilterShadow.observeOutput(attempt.collector.bytes(), attempt.collector.overflow());
+                    Mono<CachedResponse> bodyCompletion = clientResponse.writeWith(observed)
+                            .then(Mono.fromSupplier(() -> {
+                                // The stream was fully written to the client.
+                                TokenBucket tokens = latestObservation(attempt.usageObserver);
+                                if (!isSse && tokens.isEmpty()) {
+                                    // Non-streaming JSON: usage lives in the response
+                                    // body, not SSE events. Only counts are extracted —
+                                    // the body is never retained or persisted.
+                                    tokens = SseUsageObserver.parseUsageJson(objectMapper, attempt.collector.bytes());
+                                }
+                                attempt.observedTokens.set(tokens);
+                                boolean successful = status >= 200 && status < 300;
+                                if (!successful) {
+                                    // ADR-0024 option B (#770): observation only — count the
+                                    // SHAPE of the upstream failure and log the class. The
+                                    // request was not retried, not rewritten, and the response
+                                    // reaches the client byte-for-byte as received.
+                                    upstreamErrorClassifier.observe(status, attempt.collector.bytes(),
+                                            attempt.collector.overflow());
+                                }
+                                long latencyMs = clock.millis() - startMillis;
+                                publishUsageEvent(ctx, modelName, cacheKey, tokens, status,
+                                        effectiveProviderRequestId(attempt), requestId, latencyMs, true,
+                                        successful && tokens.isEmpty(),
+                                        clientAddressResolver.resolve(exchange.getRequest()));
+                                // Retention (ADR-0014 增补): the reply is fully written —
+                                // capture its text on the compliance side channel
+                                // (best-effort; disabled unless the tenant opted in).
+                                retentionSidecar.captureOutput(exchange.getRequest().getURI().getPath(),
+                                        attempt.collector.bytes(), isSse, ctx, requestId, attempt.collector.overflow());
+                                // #740 shadow v1 (ADR-0027, default off): observe the fully
+                                // written reply bytes (same bounded collector, same overflow
+                                // rule) — observation only; the client already received the
+                                // response byte-for-byte.
+                                contentFilterShadow.observeOutput(attempt.collector.bytes(),
+                                        attempt.collector.overflow());
 
-                        CachedResponse cached = null;
-                        boolean cacheableResponse = cacheKey != null && successful && !attempt.collector.overflow()
-                                && !attempt.collector.containsToolCall();
-                        if (cacheableResponse) {
-                            String contentType = outHeaders.getFirst(HttpHeaders.CONTENT_TYPE);
-                            cached = new CachedResponse(status, contentType, outHeaders.asMultiValueMap(),
-                                    attempt.collector.bytes(), tokens, true);
-                            // #444: the fill is best-effort and blocking I/O — run it
-                            // on the bounded scheduler, never on the response-writing
-                            // event loop; a failed fill only logs (the client already
-                            // has its response).
-                            CachedResponse toStore = cached;
-                            Mono.fromRunnable(() -> responseCache.put(cacheKey, ctx.tenantId(), ctx.key().keyId(),
-                                    ctx.projectId(), ctx.productId(), modelName, toStore))
-                                    .subscribeOn(credentialDecryptScheduler).subscribe(null,
-                                            error -> log.warn("aigw.cache.put_failed: {}", error.getMessage()));
-                        }
-                        return cached != null
-                                ? cached
-                                : new CachedResponse(status, null, new HttpHeaders().asMultiValueMap(), new byte[0],
-                                        TokenBucket.EMPTY, false);
-                    }));
+                                CachedResponse cached = null;
+                                boolean cacheableResponse = cacheKey != null && successful
+                                        && !attempt.collector.overflow() && !attempt.collector.containsToolCall();
+                                if (cacheableResponse) {
+                                    String contentType = outHeaders.getFirst(HttpHeaders.CONTENT_TYPE);
+                                    cached = new CachedResponse(status, contentType, outHeaders.asMultiValueMap(),
+                                            attempt.collector.bytes(), tokens, true);
+                                    // #444: the fill is best-effort and blocking I/O — run it
+                                    // on the bounded scheduler, never on the response-writing
+                                    // event loop; a failed fill only logs (the client already
+                                    // has its response).
+                                    CachedResponse toStore = cached;
+                                    Mono.fromRunnable(() -> responseCache.put(cacheKey, ctx.tenantId(),
+                                            ctx.key().keyId(), ctx.projectId(), ctx.productId(), modelName, toStore))
+                                            .subscribeOn(credentialDecryptScheduler).subscribe(null,
+                                                    error -> log.warn("aigw.cache.put_failed: {}", error.getMessage()));
+                                }
+                                return cached != null
+                                        ? cached
+                                        : new CachedResponse(status, null, new HttpHeaders().asMultiValueMap(),
+                                                new byte[0], TokenBucket.EMPTY, false);
+                            }));
+                    // The head is copied and the body pipeline assembled: the head
+                    // phase is over. Emitting the marker first lets the caller's
+                    // #1448 deadline disarm now instead of waiting for the body.
+                    return Flux.concat(Flux.just(UPSTREAM_HEAD_ARRIVED), bodyCompletion.flux());
                 });
     }
 
@@ -704,7 +814,16 @@ public class ProxyController {
      * resolved once for all attempts (no cross-credential failover).
      */
     private static boolean retryableConnectionFailure(Throwable error, UpstreamAttempt attempt) {
-        if (attempt == null || attempt.ttfb.firstByteMillisRaw() > 0) {
+        return retryableConnectionFailure(error, attempt != null && attempt.ttfb.firstByteMillisRaw() > 0);
+    }
+
+    /**
+     * The rule itself, free of the per-attempt recorder so it can be pinned
+     * directly (#1447): a connect deadline is a timeout like any other and must not
+     * take the retry path — one round of resolved addresses is the bound, not two.
+     */
+    static boolean retryableConnectionFailure(Throwable error, boolean firstByteObserved) {
+        if (firstByteObserved) {
             return false;
         }
         if (!(error instanceof WebClientRequestException)) {
@@ -763,7 +882,7 @@ public class ProxyController {
                 ? null
                 : new UsageEvent.ContextAttribution(c.sessionId(), c.activityId(), c.claimedProjectId(),
                         c.resolutionStatus(), c.resolutionCandidates(), c.claimSource(), c.claimConfidence(),
-                        ctx.binding().projectTag());
+                        c.claimStatus(), ctx.binding().projectTag());
     }
 
     private void publishCacheHit(GatewayResponseCache.LookupLevel level, AuthContext ctx, CacheKey cacheKey,
@@ -858,12 +977,28 @@ public class ProxyController {
      * True when the error chain contains a timeout: reactor-netty's first-byte
      * deadline ({@link io.netty.handler.timeout.ReadTimeoutException}), reactor's
      * stream-idle/overall {@code Flux/Mono.timeout} (JDK
-     * {@link java.util.concurrent.TimeoutException}), or a JDK timeout.
+     * {@link java.util.concurrent.TimeoutException}), reactor-netty's connect
+     * deadline ({@link io.netty.channel.ConnectTimeoutException}, armed by
+     * {@code ChannelOption.CONNECT_TIMEOUT_MILLIS} in {@code ProxyConfig}), or a
+     * JDK socket timeout.
+     *
+     * <p>
+     * #1447: the connect deadline used to be missing here, so a blackholed upstream
+     * — where <em>every</em> attempt ends in exactly this exception — took the
+     * retry branch and the client waited two full rounds of resolved addresses
+     * (measured on the demo stack: 12 × connect-timeout = 120.15s at PT10S, 24.9s
+     * at PT2S). That contradicts the retry boundary in
+     * {@code docs/provider-adapter-contract.md} §8: one safe retry is allowed for a
+     * connection-phase failure that is "非任何超时" — a timeout of any kind follows the
+     * deadline semantics instead, never the retry path.
+     * </p>
      */
     private static boolean isTimeout(Throwable error) {
         for (Throwable t = error; t != null; t = t.getCause()) {
             if (t instanceof java.util.concurrent.TimeoutException
-                    || t instanceof io.netty.handler.timeout.ReadTimeoutException) {
+                    || t instanceof io.netty.handler.timeout.ReadTimeoutException
+                    || t instanceof io.netty.channel.ConnectTimeoutException
+                    || t instanceof java.net.SocketTimeoutException) {
                 return true;
             }
         }
@@ -871,12 +1006,12 @@ public class ProxyController {
     }
 
     /** Maps the proxied path to the wire protocol family. */
-    private static String wireProtocolOf(ServerWebExchange exchange) {
+    private static ProtocolFamily wireProtocolOf(ServerWebExchange exchange) {
         return switch (exchange.getRequest().getURI().getPath()) {
-            case "/v1/messages" -> ProtocolFamily.ANTHROPIC_MESSAGES.name();
-            case "/v1/responses" -> ProtocolFamily.OPENAI_RESPONSES.name();
-            case "/v1/chat/completions" -> ProtocolFamily.OPENAI_CHAT_COMPLETIONS.name();
-            default -> ProtocolFamily.OPENAI_COMPATIBLE.name();
+            case "/v1/messages" -> ProtocolFamily.ANTHROPIC_MESSAGES;
+            case "/v1/responses" -> ProtocolFamily.OPENAI_RESPONSES;
+            case "/v1/chat/completions" -> ProtocolFamily.OPENAI_CHAT_COMPLETIONS;
+            default -> ProtocolFamily.OPENAI_COMPATIBLE;
         };
     }
 
@@ -965,12 +1100,13 @@ public class ProxyController {
      * signal, so the failure is propagated unchanged.
      * </p>
      */
-    private Mono<Void> upstreamClosedBeforeFirstByte(ServerWebExchange exchange, PrematureCloseException error) {
+    private Mono<Void> upstreamClosedBeforeFirstByte(ServerWebExchange exchange, PrematureCloseException error,
+            String requestId) {
         if (exchange.getResponse().isCommitted()) {
             return Mono.error(error);
         }
         return writeError(exchange, new AuthFailureException(HttpStatus.BAD_GATEWAY, "upstream_unavailable",
-                "Upstream provider closed the connection before sending a response body"));
+                "Upstream provider closed the connection before sending a response body"), requestId);
     }
 
     /**
@@ -1000,12 +1136,12 @@ public class ProxyController {
      * {@link #upstreamClosedBeforeFirstByte}.
      * </p>
      */
-    private Mono<Void> upstreamDeadlineExceeded(ServerWebExchange exchange, Throwable error) {
+    private Mono<Void> upstreamDeadlineExceeded(ServerWebExchange exchange, Throwable error, String requestId) {
         if (exchange.getResponse().isCommitted()) {
             return Mono.error(error);
         }
         return writeError(exchange, new AuthFailureException(HttpStatus.BAD_GATEWAY, "upstream_unavailable",
-                "Upstream provider did not respond before the gateway deadline"));
+                "Upstream provider did not respond before the gateway deadline"), requestId);
     }
 
     /**
@@ -1016,18 +1152,38 @@ public class ProxyController {
      * envelope does not have, leaving the client to wait for bytes no one will send
      * (#1416), and a {@code Content-Encoding} would have it decode plain UTF-8
      * JSON.
+     *
+     * <p>
+     * #1447: every gateway-authored envelope carries {@code X-MiqroKey-Request-Id}
+     * — the same id that appears in the gateway logs and (where a record exists at
+     * all) in the usage/lifecycle rows. A local rejection never reaches the
+     * upstream, so the envelope is the client's only handle on the request; before
+     * this it carried no id anywhere ({@code /v1} rejections open no usage and no
+     * lifecycle row).
+     * </p>
      */
-    private Mono<Void> writeError(ServerWebExchange exchange, AuthFailureException e) {
+    private Mono<Void> writeError(ServerWebExchange exchange, AuthFailureException e, String requestId) {
         ServerHttpResponse response = exchange.getResponse();
         response.setStatusCode(HttpStatusCode.valueOf(e.status()));
         response.getHeaders().remove(HttpHeaders.CONTENT_LENGTH);
         response.getHeaders().remove(HttpHeaders.CONTENT_ENCODING);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        if (requestId != null) {
+            // set (not add): an upstream head copied above may already have set the
+            // same header for this request — the value must stay this request's id.
+            response.getHeaders().set(SseReplayEngine.X_MIQROKEY_REQUEST_ID, requestId);
+        }
         if (e.retryAfterSeconds() != null) {
             response.getHeaders().set(HttpHeaders.RETRY_AFTER, String.valueOf(e.retryAfterSeconds()));
         }
         byte[] bytes = ErrorEnvelopes.body(e, exchange.getRequest().getURI().getPath())
                 .getBytes(StandardCharsets.UTF_8);
+        // #1447: the id the client is about to receive has to be findable here —
+        // a rejection writes no usage and no lifecycle row, so this line is the
+        // only server-side trace of the request. Nothing sensitive is logged
+        // (stable code + path, never a credential or a body).
+        log.info("Gateway envelope: requestId={}, status={}, code={}, path={}", requestId, e.status(), e.code(),
+                exchange.getRequest().getURI().getPath());
         return response.writeWith(Mono.just(response.bufferFactory().wrap(bytes)));
     }
 

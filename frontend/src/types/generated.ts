@@ -3511,6 +3511,12 @@ export interface components {
             /** Format: int64 */
             quotaTotal?: number;
             quotaUnit?: string;
+            /** Format: date-time */
+            periodStart?: string;
+            /** Format: date-time */
+            periodEnd?: string;
+            /** Format: date-time */
+            renewalAt?: string;
         };
         UpstreamSubscription: {
             /** Format: uuid */
@@ -4286,6 +4292,12 @@ export interface components {
             quotaUnit?: string;
             /** @enum {string} */
             status?: "ACTIVE" | "EXPIRED" | "CANCELLED" | "SUSPENDED";
+            /** Format: date-time */
+            periodStart?: string;
+            /** Format: date-time */
+            periodEnd?: string;
+            /** Format: date-time */
+            renewalAt?: string;
         };
         SeatUpdateRequest: {
             /** Format: uuid */
@@ -4410,6 +4422,7 @@ export interface components {
             size?: number;
             /** Format: int64 */
             total?: number;
+            nextCursor?: string;
         };
         UsageRecordView: {
             /** Format: date-time */
@@ -4459,6 +4472,7 @@ export interface components {
             resolutionCandidates?: number;
             claimSource?: string;
             claimConfidence?: string;
+            claimStatus?: string;
         };
         MePlazaView: {
             models?: components["schemas"]["PlazaModel"][];
@@ -8928,6 +8942,7 @@ export interface operations {
                 to?: string;
                 page?: number;
                 size?: number;
+                before?: string;
             };
             header?: never;
             path?: never;
@@ -9038,6 +9053,7 @@ export interface operations {
                 to?: string;
                 page?: number;
                 size?: number;
+                before?: string;
             };
             header?: never;
             path?: never;
@@ -9354,6 +9370,7 @@ export interface operations {
                 modelId?: string;
                 clientIp?: string;
                 teamId?: string;
+                before?: string;
             };
             header?: never;
             path?: never;
@@ -10117,6 +10134,7 @@ export interface operations {
                 to?: string;
                 page?: number;
                 size?: number;
+                before?: string;
             };
             header?: never;
             path?: never;

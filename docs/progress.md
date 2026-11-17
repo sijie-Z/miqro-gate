@@ -2,6 +2,20 @@
 
 > 此文件是跨 Claude Code/Goal 会话的最小交接状态。每个 Goal 开始和结束时必须更新。不要在这里复制完整设计；链接到事实来源。
 
+## 会话交接点 2026-09-22（PH87 多实例部署一致性：两个控制面副本共用一个 PG，本机实测）
+
+- **形态**：猎线（审计+修复），不是 Goal。真起**两个控制面实例**（不同端口、同一个 PostgreSQL 15524）逐条核 §1 五类多副本风险：定时任务重复执行 / 分布式锁 / 投递重复 / 本地缓存视图不一致 / 启动竞态。确认 2 个缺陷（#1383、#1394），其余逐条否证（报告 `_orchestrate/reports/PH87_report.md` §5，内部对抗评审 `_orchestrate/reports/PH87_review.md`）。
+- **#1383 告警重试跨副本重复外发**：`AlertEvaluator.evaluateAll()` 是 `@Scheduled`，**每个 JVM 副本各有一条调度线程**，仓库内无 ShedLock/选主；`AlertEventDispatcher.retryDue()` 的 SELECT 是普通读（无 `FOR UPDATE`/`SKIP LOCKED`），两副本同时扫到同一到期行 → **各发一次 POST**。原始红证据：接收端 16ms 内收到 2 条 POST（body 逐字节相同，sha256 `87efc2af…`），两个 JVM 各自打印 `delivery attempt 2`；而投递表**只有 2 行**——`recordAttempt` 的 upsert 按 `(event_id, endpoint_id, attempt)` 覆盖，重复外发在账本上不可见。影响：接收端按次计费/按次动作的场景重复执行；文档承诺的「最多 3 次」在 n 副本下实际是 3n 次。
+- **修复坐标**：`AlertEventDispatcher.claimRetry()`（新增）+ `retryDue()` 发送前调用。发送前一句条件 UPDATE 抢占：`next_retry_at` 推后到 `now() + (endpoint.timeoutMs() + CLAIM_SLACK_MS)/1000`，`WHERE … AND attempt = 待发次数 AND next_retry_at IS NOT NULL AND next_retry_at <= now()`，`UPDATE` 只可能影响一行，`claimed == 1` 才发。**抢占必须在发送前一刻**（不能提前到 SELECT 时）：提前抢占的行若发送从未发生会一直卡到租约到期。租约 = 端点超时 + 60s 松弛，必须**长出它所守护的那次 POST**，否则先发者还在发、后发者已抢到 → 修复失效。
+- **崩溃语义（真杀实例验证）**：崩溃者只留下「已抢占、未发送完」的那一行（`attempt = dueAttempt`）；租约到期后下一个扫描重新抢占**同一行**、发出 `dueAttempt + 1`——**与崩溃那一次正在发的 attempt 号相同**（不是新开一次），所以崩溃代价只是一个退避周期的延迟，**不额外消耗 `MAX_ATTEMPTS` 的次数**，两次 POST 的 body 逐字节相同。原始时间线 `_orchestrate/_logs/ph87-crash/run3.txt`：租约到期 `07:48:09.683829` → 幸存者抢占 `07:48:09.732733`（+49 ms，该行 `next_retry_at` 随即被推到 `07:54:09.732733` = 抢占 +360s，租约指纹）→ 接收端第 2 条 receipt `07:48:09.802Z`（`bytes=208`、sha256 与第 1 条一致）；此刻账本仍只有 `attempt=1` 一行（幸存者那次 POST 的 500 要 120s 后才落库）。`pg_advisory_xact_lock` 全库仅 4 处非调度用途；事务级咨询锁随后端终止自动释放（真杀实例后 `pg_locks` advisory 计数为 0），故调度类任务**不能**用事务级咨询锁覆盖一次出站 POST。
+- **真库证据**：`AlertDeliveryConcurrentSweepIntegrationTest`（2 例，真 PostgreSQL，`@Tag("integration")`）——两副本并发扫同一到期行，接收端计数 `received.get() == 2`（首投 + 一次重试），投递表 2 行。**注意跑法**：`control-plane-app/pom.xml:161` 有 `<excludedGroups>integration</excludedGroups>`，默认 `verify` **不会执行**该用例（整组被排除）；必须 `-Pintegration`，否则「跑过了」是错觉。最隐蔽的形态是 `-Dtest=<类名>` 单跑而不加 profile：静默 `Tests run: 0` 且 `BUILD SUCCESS`（本仓库既有教训）。实测默认 `verify` 在该模块跑的是 1068 个单测、0 失败，随后在 Spotless 阶段 `BUILD FAILURE`（`_orchestrate/_logs/ph87-e2e/ph87_module_verify_1383.log:8874` / `:8897`）——**不是**「`Tests run: 0` 却 `BUILD SUCCESS`」。绿色原始输出 `Tests run: 2, Failures: 0, Errors: 0, Skipped: 0` + `BUILD SUCCESS`。双实例真进程侧的绿证据：修复版**对同一次 attempt 2 只有实例 A 打印**（14:42:03.986），实例 B 在同一时刻该事件无输出，接收端 1 条；且 attempt=1 的 `next_retry_at` 被推后到 arm 时刻 +360s（= 端点 300s 超时 + 60s 松弛的租约指纹）。**口径须知（勿误读成「B 永远不投」）**：实例 B 后来在 14:46:04 投了同事件的 **attempt 3**——那是租约到期后**另一次独立抢占**，属正确行为。本修复的断言是「同一个 attempt 号只被一个副本发一次」，不是「同一事件只由同一副本发」。
+- **文档**：`database-schema.md` 投递表补「重试外发前必须在数据库上抢占」+ 租约语义 + 「upsert 覆盖致重复外发在账本上不可见」；`configuration-reference.md` 的 `MIQROKEY_WEBHOOK_MAX_ATTEMPTS=3` 口径不变（多副本下的 3n 由抢占修复，不改上限）。
+- **#1394 对账恢复误伤活着的副本（已立案，修复不在本线 PR）**：`ReconciliationService.recoverInterruptedRuns()` 在**任何一个实例启动时**无条件执行 `UPDATE reconciliation_reports SET status='FAILED', error_message='interrupted by restart' WHERE status IN ('PENDING','RUNNING')`——没有「这行属于哪个实例 / 那个实例是否还活着」的谓词。于是副本 B 的一次普通重启就把副本 A **仍在跑**（实测 `pg_stat_activity` 里 `wait=Lock/relation`、正在 INSERT `reconciliation_rows`）的对账判死。后果不止一条死行：`SELECT_LIVE_REPORT` 的去重谓词是 `status <> 'FAILED'`，判死即去重洞打开 → 同一张账单重传即第二次导入（实测 2 份报告 / 8 行明细 / 4 个不同 `provider_row_ref`、上传身份只有 1 个，审计 `RECONCILIATION_CREATED x3`）。红链原始输出 `_orchestrate/_logs/ph87-e2e/ph87_repro2.out`。**PR 归属**：本线只立案不改代码——`wt-ph90-recon1394` 已持有该修复的在制改动，避免两条线对同一文件开竞争 PR。
+- **未立案候选（报告 §5 逐条给否证/未证理由）**：本地缓存视图不一致（否证：A 改 B 立即可读，DB 是唯一事实源）、启动迁移竞态（否证：Flyway 自己的迁移锁，76 行 `flyway_schema_history` 无重复 rank / 无 NULL checksum）、`QuotaSnapshotService.refresh` 双副本重复 append 快照行（读等价，判低价值）、`McpHealthChecker`/`ServiceHealthChecker` 的读-比-写探活竞态（无红证据，不立案）。
+- 分支 `fix/ph87-multi-instance-consistency`；issue #1383 / #1394；#1383 的修复 PR **#1404**（https://github.com/sijie-Z/miqro-gate/pull/1404，base `develop`）**已合并**（merge commit `cafc5e1e`，2026-09-22T10:41:09Z；评审后追加的并发用例「保鲜闸门」修正是该 PR 的第 4 个提交 `0cd5fa63`）；本交接点的文字订正另开一个小文档 PR **#1435**（https://github.com/sijie-Z/miqro-gate/pull/1435，base `develop`，不在 #1404 内）。
+- **遗留（未立案，报告 §6 逐条声明）**：~~#1394~~ **已立案已修**：`ReconciliationService.recoverInterruptedRuns()` 在第二个副本启动时会把第一个副本**正在跑**的对账标记成 FAILED——2026-11-16 由 gw2-queue 会话修复（V77 会话级运行锁 + 启动恢复探测,见 #1394 自身记录）;其余候选（本地缓存视图不一致、启动迁移竞态、告警评估的重复计算）逐条否证。
+- 分支 `fix/ph87-multi-instance-consistency`；issue #1383 / #1394；#1383 的修复 PR **#1404**（https://github.com/sijie-Z/miqro-gate/pull/1404，base `develop`）。
+
 ## 会话交接点 2026-09-22（PH79 配置项默认值与文档一致性·幽灵配置第二轮：#1371）
 
 - **形态**：猎线（机械化全量比对 + 实测生效性），不是 Goal。三份清单（代码/yml/文档）逐键比对 + 5 次本机启动的 A/B 实测。**确认 1 个缺陷、否证 9 类候选**，未凑数立案（上限 3，用 1）。
@@ -48,6 +62,16 @@
 - **遗留（报告 §6 逐条声明，均未立案）**：`approve`/`reject` 走原子 CAS 但**不取同一把锁**；`notifyApproval` 在**持锁期间**同步走出站告警投递（`AlertEventDispatcher`），即锁持有时长含一次出站 HTTP；红检均为单样本；`model_approval` 之外另有 5 个部分唯一索引的写路径未按「谓词被状态迁移绕开」这个形状重扫。
 - **已知无法就地修正**：提交 `6605ad64` 尾注写「2 个 `201`」，实际数组是 3 个（`red_no_fix.log:343`）。改它要改写历史，红线禁止，故如实记录在报告 §4.6.6 不修改。
 - 分支 `fix/ph65-write-idempotency`；issue #1305 / #1333；PR #1314。
+
+## 会话交接点 2026-09-21（交接文档归档 + 4 处文档失真修复：#1251）
+
+- **归档 `docs/handover/`**（8 篇 / 约 7,900 行）：交接人 `sijie-Z` 离职（2026-09-25）前，把按**接手顺序**组织的文档集归档进仓库。`README.md` 明确标注**「时间切片存档，非当前事实来源」**，并附归档时已知失真清单；`document-map.md` 已登记本目录并注明契约以专项文档为准。与既有 `docs/`（按主题拆分的规格）互补，不竞争。
+- **补齐 `database-schema.md` 漏掉的 12 个迁移号**：V3 / V41 / V43 / **V51** / V61 / V62 / V65 / V67–V71。其中 **V51 是 `retention_log` 建表**——该表此前在这份文档里 **grep 命中 0**。另记入 V61↔V65↔V68 的索引增删史（V65 建的索引被 V68 判定为 V61 的逐字节重复后删除，**当前 schema 里已不存在**）。
+- **修 `CLAUDE.md` §2 两条"被 ADR 修订但正文没改"的产品决策**：**ADR-0018 与 ADR-0020 的文件里都写明「修订 CLAUDE.md §2」**，但 §2 一直没动——一条是「一个 Virtual Key 固定绑定一个用户、**项目**…」，一条是「不限流、不因预算阻断，只做 Webhook 告警」。已就地标注修订（不改决策本身，只让清单与 ADR 对齐）。§1 品牌名旧称一并改回 `MiQroGate`。
+- **订正 `docs/frontend-design.md` 的视觉母版 v3**：主色 / hover / active / soft / hairline / input / 正文色 / 侧栏宽度 / 顶栏高度**一批值都已不在代码里**。按该文档自认的权威源 `frontend/src/styles/design-tokens.css` 订正。实测：`#4096ff` / `#0958d9` / `#dfe3e8` / `#bcc3d1` / `#1f2328` 在 `frontend/src` **已一处不剩**；`#1677ff` 只剩 `--ui-info-fg` 一处（**不再是主色**）；侧栏 210px（非 240）、顶栏 48（非 56）。`design-tokens.css` 自己的**头注释**同病（自称权威源却写着旧值），一并订正——**值本身是对的，只有注释陈旧**。
+- **重写 `docs/NEXT_SESSION_PLAN.md`**：原文件停在 rc.10 / V40、写着"下一个 V41"，且两条红线已被 ADR 推翻。重写为纯"怎么开工"指引，**版本/迁移号改为现查、不再写死**（写死正是它过期的主因）。依据：`document-map.md` 本就把该文件的职责标注为"以 `progress.md` Current State 为准"。
+- **记录 V70 的升级卡死风险（关联 #1249，本 PR 只记录不修）**：V70 用**非幂等**的 `CREATE UNIQUE INDEX`（同批 V69 明写 *Idempotent on purpose*）。两条 **100% 必现**的失败路径——路径 A：V63–V69 期间经**公开 API** 产生的重复冲销行（#999 之前 `reversalOf()` 无"已被冲销"检查）；路径 B：照 V69 注释**带外**建过同名索引。**失败后果重**：PostgreSQL 事务性 DDL 把「迁移执行 + 迁移表插入」一起回滚，`flyway_schema_history` **连 `success=false` 都不留** → `flyway repair` 报 *"No failed migration detected"* 空转 → **控制面每次启动都停在同一处**，无自动恢复路径。那段前置查重 SQL **只存在于 `.sql` 注释**，发布检查单与运维手册均无入口。已写入 `database-schema.md` 的 V70 条目。
+- **不变式**：`docs/handover/` 与其余 `docs/` 冲突时，按 `document-map.md` §1 优先级判定——**Accepted ADR 与专项契约高于本目录**。
 
 ## 会话交接点 2026-09-20（配额水位的定价口径：#943）
 
@@ -6108,3 +6132,38 @@ V73 的索引用 `WHERE status = 'PENDING'` 作部分谓词，而白名单分支
   「非空 + 全租户唯一」，不拒绝该 code，而 `ensureBucketProject` 按 code **收养**已存在的项目。于是「先建
   `UNATTRIBUTED` 项目、后配置未归属策略」会让桶项目停在 `system=false`，**绕过 `VirtualKeyService` 的
   `PROJECT_NOT_SELECTABLE` 守卫**。先于本次改动存在，不由本次引入或加重；后由 #1171 修复并合入。
+
+## 2026-09-23 报 bug 的环境信息从手填改为一条命令：Issue Forms + 部署诊断脚本（#1443）
+
+### 改动
+
+- `.github/ISSUE_TEMPLATE/` 由两份 Markdown 模板改为 GitHub Issue Forms：`bug_report.yml`（描述 / 诊断输出 /
+  复现步骤 / 复现频率 / 期望 / 实际 / requestId / 日志 / 截图 / 补充 + 两项提交前确认）、`feature_request.yml`
+  （背景 / 期望能力 / 参考 / 验收标准 / 优先级 / 备注）、`config.yml`（关闭空白 issue；contact_links 指向文档
+  地图与 SECURITY.md——安全问题不走公开 issue）。两份旧 `.md` 删除。
+- 新增 `deploy/diagnose.sh`（POSIX sh）与 `deploy/diagnose.ps1`（Windows）：只读采集主机 / Docker / 容器状态 +
+  镜像 digest / `deploy.log` 留痕 / 健康探针（portal `/healthz`、cp、gw 的 `/actuator/health`、`pg_isready`）/
+  `.env` 与 `deploy/secrets` 的**存在性**（只报有无、权限、字节数，不读值）/ 各容器日志尾部（每容器截 8000
+  字符，整报控制在 issue 正文长度内）。全程脱敏：`sk-` 形密钥、Bearer/Basic、URL 内嵌密码、URL 查询参数
+  `key=`（企微 webhook 的典型形态）、`KEY/SECRET/TOKEN=` 赋值、私钥头；不写任何文件，docker 只问
+  ps/inspect/logs/exec(wget|pg_isready)/stats/system df。
+- `deploy/tests/diagnose_script_regression.py` + 挂进既有 `deploy-script` CI job（job 名不动——它是必过检查）。
+
+### 验证
+
+- shellcheck（CI 同款 `-S warning`，经 `koalaman/shellcheck:stable` 容器）零告警；`deploy/security/check-secrets.sh` 通过。
+- 真机两次：演示机（Linux、`/opt/miqrokey`、sudo——ubuntu 不在 docker 组，报告如实标出）与 Windows 开发机
+  （PowerShell 5.1）。报告结构完整、深扫零泄漏。
+- 该轮修掉两处**实测**出来的 PS 5.1 缺陷：`SilentlyContinue` 会把 `2>&1` 合并的原生命令 stderr 静默丢弃
+  （redpanda 日志整段为空）；`Get-Content` 默认按 ANSI 解码无 BOM 的 UTF-8 文件（git 提交信息乱码）。
+- 回归测试自有牙齿：种子 8 类假凭证必须全部缺席、对照串（origin allowlist / requestId / model）必须原样存活；
+  stub docker 记录每次调用，只读动词白名单之外判红。变异校准各红一次：删一条脱敏规则 → 对应检查红；
+  插入 `docker restart` → 只读检查红。
+- 表单 YAML 经 SchemaStore `github-issue-forms.json` 校验 + 本仓 label 存在性校验（`assignees: []` 被 schema 拒，已删）。
+
+### 说明
+
+- Issue Forms 只在**默认分支（main）**渲染：合入 develop 后需等 main 同步 PR 才在 GitHub 界面生效。
+- `.ps1` 腿在 CI（ubuntu runner 自带 pwsh）执行；Windows 本地因 PATHEXT 跳过无扩展名 stub 故 SKIP（避免误碰真
+  daemon），Windows 侧由人工实跑覆盖。
+
