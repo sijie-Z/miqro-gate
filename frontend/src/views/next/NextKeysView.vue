@@ -1047,6 +1047,15 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
           </UiTooltip>
         </template>
         <template #projectTag="{ row }">
+          <!-- #1218 (owner decision: keep the two wordings). The picker asks
+               "which project do you want to bind" so a tagless option must say
+               what to do: （需补路由标签）, per #1149. This column states where
+               an existing key is bound, so the page-wide empty-value marker
+               suffices — a label here would fight the 120px column and the
+               page's own `—` convention (modelIds, timestamps). Via the API a
+               tagless non-system project cannot exist (#1218 count: create
+               derives the tag, update rejects blanks, V4 CHECK, V53 backfill),
+               so `—` renders only if a writer outside those paths appears. -->
           <span>{{ (row as VirtualKeyView).projectTag || '—' }}</span>
           <span
             v-if="((row as VirtualKeyView).boundProjects?.length ?? 0) > 1"
