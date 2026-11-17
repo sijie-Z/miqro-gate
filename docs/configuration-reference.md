@@ -130,7 +130,7 @@ miqrokey.crypto.hmac.versions[v2]: /etc/miqrokey/keys/vk-hmac-v2.key
 | `MIQROKEY_CONTROL_PORT` | `8080` | 管理面端口 |
 | `MIQROKEY_UPSTREAM_URL` | 空 | **预留：当前版本未读取**。Phase 0 固定路由 PoC 的遗留项，自 PR #570（按协议基址中继）起上游基址一律来自 Virtual Key 路由快照，配置层不再提供代理目标；设置该变量**对网关没有任何影响**（转发出错时请查快照/Key 状态，不要查这里）。配套的 `scripts/cc-switch-compatibility/` 亦为同期 PoC 遗留，不作为当前验收路径 |
 | `MIQROKEY_UPSTREAM_CONNECT_TIMEOUT` | `PT10S` | 建立上游连接超时 |
-| `MIQROKEY_UPSTREAM_FIRST_BYTE_TIMEOUT` | `PT120S` | 等待首个响应字节（含头）超时；超时永不重试 |
+| `MIQROKEY_UPSTREAM_FIRST_BYTE_TIMEOUT` | `PT120S` | 等待上游首次可观测响应超时（#1448）：自**第一次尝试开始**计时（含凭据解密、DNS/SSRF 校验、连接与响应头），**到上游响应头到达即解除**——不被安全重试重置、也不随一轮内的地址轮转放大，黑洞上游时客户端在这个期限内拿到 502 信封；头到达后由 reactor-netty 的读超时（同一配置值）接管读间隙（与 `STREAM_IDLE_TIMEOUT` 双保险，取更紧者生效）；超时永不重试 |
 | `MIQROKEY_UPSTREAM_STREAM_IDLE_TIMEOUT` | `PT5M` | SSE 无数据超时（每个 chunk 重置）；已出首字节后超时 → `STREAM_INTERRUPTED` |
 | `MIQROKEY_UPSTREAM_RESPONSE_TIMEOUT` | `PT10M` | 整体硬截止（**自请求体到手起计时**，**含排队等待**与缓存读/凭据解密/SSRF DNS 等前置跳，不重置）：同一份预算按剩余量拆成互不重叠的若干窗口（L2 读 / 凭据解密含等车道 / 全部上游尝试），每段只在自己的源产出前计时、总时长不超预算（#1388 前该截止装在调度器 hop 之后，排队等待整个落在它之外）；流式空闲另算 |
 | `MIQROKEY_MAX_INBOUND_HEADER_BYTES` | `32KB` | 入站 Header 上限（G2.6）；Netty 在路由前拒绝超限请求 → `431` |
