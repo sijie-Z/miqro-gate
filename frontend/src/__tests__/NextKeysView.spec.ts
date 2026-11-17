@@ -350,7 +350,11 @@ describe('NextKeysView', () => {
     // so `—` here is a fuse for a writer outside those paths — pinned so a
     // future "consistency" pass does not silently rewrite one side.
     mockApi.listVirtualKeys.mockResolvedValue([
-      key({ id: '0190-0041', name: 'tagless-binding', projectTag: null }),
+      // `undefined` rather than `null`: the view renders both as the `—`
+      // marker and the generated type says `string | undefined` while the
+      // nullable sweep (#1488) is unmerged. The property under test is the
+      // marker, not which empty value the API sends.
+      key({ id: '0190-0041', name: 'tagless-binding', projectTag: undefined }),
     ]);
     mockApi.myGrants.mockResolvedValue(grantsWithTaglessProject);
     const wrapper = mountView();
