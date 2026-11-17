@@ -13,6 +13,8 @@
 - **#1394 对账恢复误伤活着的副本（已立案，修复不在本线 PR）**：`ReconciliationService.recoverInterruptedRuns()` 在**任何一个实例启动时**无条件执行 `UPDATE reconciliation_reports SET status='FAILED', error_message='interrupted by restart' WHERE status IN ('PENDING','RUNNING')`——没有「这行属于哪个实例 / 那个实例是否还活着」的谓词。于是副本 B 的一次普通重启就把副本 A **仍在跑**（实测 `pg_stat_activity` 里 `wait=Lock/relation`、正在 INSERT `reconciliation_rows`）的对账判死。后果不止一条死行：`SELECT_LIVE_REPORT` 的去重谓词是 `status <> 'FAILED'`，判死即去重洞打开 → 同一张账单重传即第二次导入（实测 2 份报告 / 8 行明细 / 4 个不同 `provider_row_ref`、上传身份只有 1 个，审计 `RECONCILIATION_CREATED x3`）。红链原始输出 `_orchestrate/_logs/ph87-e2e/ph87_repro2.out`。**PR 归属**：本线只立案不改代码——`wt-ph90-recon1394` 已持有该修复的在制改动，避免两条线对同一文件开竞争 PR。
 - **未立案候选（报告 §5 逐条给否证/未证理由）**：本地缓存视图不一致（否证：A 改 B 立即可读，DB 是唯一事实源）、启动迁移竞态（否证：Flyway 自己的迁移锁，76 行 `flyway_schema_history` 无重复 rank / 无 NULL checksum）、`QuotaSnapshotService.refresh` 双副本重复 append 快照行（读等价，判低价值）、`McpHealthChecker`/`ServiceHealthChecker` 的读-比-写探活竞态（无红证据，不立案）。
 - 分支 `fix/ph87-multi-instance-consistency`；issue #1383 / #1394；#1383 的修复 PR **#1404**（https://github.com/sijie-Z/miqro-gate/pull/1404，base `develop`）**已合并**（merge commit `cafc5e1e`，2026-09-22T10:41:09Z；评审后追加的并发用例「保鲜闸门」修正是该 PR 的第 4 个提交 `0cd5fa63`）；本交接点的文字订正另开一个小文档 PR **#1435**（https://github.com/sijie-Z/miqro-gate/pull/1435，base `develop`，不在 #1404 内）。
+- **遗留（未立案，报告 §6 逐条声明）**：~~#1394~~ **已立案已修**：`ReconciliationService.recoverInterruptedRuns()` 在第二个副本启动时会把第一个副本**正在跑**的对账标记成 FAILED——2026-11-16 由 gw2-queue 会话修复（V77 会话级运行锁 + 启动恢复探测,见 #1394 自身记录）;其余候选（本地缓存视图不一致、启动迁移竞态、告警评估的重复计算）逐条否证。
+- 分支 `fix/ph87-multi-instance-consistency`；issue #1383 / #1394；#1383 的修复 PR **#1404**（https://github.com/sijie-Z/miqro-gate/pull/1404，base `develop`）。
 
 ## 会话交接点 2026-09-22（PH79 配置项默认值与文档一致性·幽灵配置第二轮：#1371）
 

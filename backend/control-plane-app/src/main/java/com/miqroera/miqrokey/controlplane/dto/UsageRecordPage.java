@@ -92,6 +92,19 @@ public record UsageRecordPage(List<UsageRecordView> items, long page, long size,
      * unknown, and consumers must not guess. A count, deliberately: the binding
      * details are never exposed.
      * </p>
+     *
+     * <p>
+     * {@code claimStatus} (#1426, CAA V78) is the client's own verdict on its
+     * context — the allowlisted {@code X-Miqro-Claim-Status} value
+     * ({@code RESOLVED} / {@code AMBIGUOUS} / {@code UNATTRIBUTED}). It is what
+     * makes a {@code POLICY_ROUTED} row tell 「证据打架」 (the client saw ambiguity and
+     * sent no Project-Id) from 「完全无线索」 (nothing to claim): the external review's Q4
+     * requires the two buckets be countable separately, and {@code claimSource} — a
+     * strongest-evidence-source claim, not the verdict — cannot carry that. Same
+     * claim family as {@code claimSource}/{@code claimConfidence}: null = the
+     * header was not sent (or a row written before V78), not "the client resolved
+     * cleanly".
+     * </p>
      */
     public record UsageRecordView(Instant occurredAt, String modelId, CacheLevel cacheLevel, Long inputTokens,
             Long outputTokens, Long cacheReadInputTokens, Long cacheCreationInputTokens, Long totalTokens,
@@ -100,6 +113,6 @@ public record UsageRecordPage(List<UsageRecordView> items, long page, long size,
             Long netOutputTokens, Long netCacheReadInputTokens, Long netCacheCreationInputTokens, boolean adjusted,
             String providerProductName, Long ttfbMs, String wireProtocol, String requestStatus, BigDecimal cost,
             boolean priced, String resolutionStatus, Integer resolutionCandidates, String claimSource,
-            String claimConfidence) {
+            String claimConfidence, String claimStatus) {
     }
 }

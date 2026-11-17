@@ -110,7 +110,8 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     .addValue("resolutionStatus", attr != null ? attr.resolutionStatus() : null)
                     .addValue("resolutionCandidates", attr != null ? attr.resolutionCandidates() : null)
                     .addValue("claimSource", attr != null ? attr.claimSource() : null)
-                    .addValue("claimConfidence", attr != null ? attr.claimConfidence() : null));
+                    .addValue("claimConfidence", attr != null ? attr.claimConfidence() : null)
+                    .addValue("claimStatus", attr != null ? attr.claimStatus() : null));
             MapSqlParameterSource evidence = evidenceOf(e);
             if (evidence != null) {
                 evidenceParams.add(evidence);
@@ -133,7 +134,7 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     latency_ms, upstream_status_code, cache_key, is_complete, usage_missing,
                     gateway_request_id, client_ip, occurred_at,
                     session_id, activity_id, claimed_project_id, resolution_status, resolution_candidates,
-                    claim_source, claim_confidence)
+                    claim_source, claim_confidence, claim_status)
                 VALUES (:id, :tenantId, :providerRequestId, :virtualKeyId, :projectId, :productId, :credentialId,
                     :modelId, :cacheLevel,
                     :inputTokens, :outputTokens, :cacheCreation, :cacheRead,
@@ -141,7 +142,7 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     :latencyMs, :upstreamStatusCode, :cacheKey, :isComplete, :usageMissing,
                     :gatewayRequestId, :clientIp, :occurredAt,
                     :sessionId, :activityId, :claimedProjectId, :resolutionStatus, :resolutionCandidates,
-                    :claimSource, :claimConfidence)
+                    :claimSource, :claimConfidence, :claimStatus)
                 ON CONFLICT DO NOTHING
                 """, params.toArray(new MapSqlParameterSource[0]));
         writeContextEvidence(evidenceParams);

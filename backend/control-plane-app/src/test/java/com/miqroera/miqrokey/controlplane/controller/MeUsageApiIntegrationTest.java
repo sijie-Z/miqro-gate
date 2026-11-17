@@ -201,6 +201,48 @@ class MeUsageApiIntegrationTest {
         Assertions.assertThat(plain.path("resolutionCandidates").isNull()).isTrue();
         Assertions.assertThat(plain.path("claimSource").isNull()).isTrue();
         Assertions.assertThat(plain.path("claimConfidence").isNull()).isTrue();
+        // #1426: the client verdict travels with the other claim fields; absent on
+        // the row that never sent the header (present-and-null, same rule).
+        Assertions.assertThat(attributed.path("claimStatus").isNull()).isTrue();
+        Assertions.assertThat(plain.path("claimStatus").isNull()).isTrue();
+    }
+
+    @Test
+    @DisplayName("#1426: POLICY_ROUTED rows carry the client verdict — AMBIGUOUS and UNATTRIBUTED are countable separately")
+    void recordsCarryClaimStatus() throws Exception {
+        fx.insertCatalogAndGrant();
+        UUID keyId = fx.createOwnKey();
+        fx.insertPrices();
+        // Two rows under the same POLICY_ROUTED ruling — only the client's verdict
+        // tells 「证据打架」 from 「完全无线索」 (external review Q4).
+        fx.insertAttributedUsage(keyId, "chatcmpl-amb", 10L, 5L, Instant.now().minusSeconds(180), "POLICY_ROUTED", 2,
+                null, "LOW", "AMBIGUOUS");
+        fx.insertAttributedUsage(keyId, "chatcmpl-una", 10L, 5L, Instant.now().minusSeconds(120), "POLICY_ROUTED", 2,
+                null, "NONE", "UNATTRIBUTED");
+
+        MvcResult r = mockMvc.perform(get("/api/v1/me/usage/records").cookie(sessionCookie)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2)).andReturn();
+        JsonNode items = objectMapper.readTree(r.getResponse().getContentAsString()).path("items");
+
+        Assertions.assertThat(items.get(0).path("resolutionStatus").asText()).isEqualTo("POLICY_ROUTED");
+        Assertions.assertThat(items.get(0).path("claimStatus").asText()).isEqualTo("UNATTRIBUTED");
+        Assertions.assertThat(items.get(1).path("resolutionStatus").asText()).isEqualTo("POLICY_ROUTED");
+        Assertions.assertThat(items.get(1).path("claimStatus").asText()).isEqualTo("AMBIGUOUS");
+
+        // The Q4 countability, stated the way the audit will state it: the two
+        // buckets are separate rows in SQL, on the column the gateway persists.
+        Integer ambiguous = jdbc.queryForObject(
+                """
+                        SELECT count(*) FROM usage_event WHERE resolution_status = 'POLICY_ROUTED' AND claim_status = 'AMBIGUOUS'
+                        """,
+                new MapSqlParameterSource(), Integer.class);
+        Integer unattributed = jdbc.queryForObject(
+                """
+                        SELECT count(*) FROM usage_event WHERE resolution_status = 'POLICY_ROUTED' AND claim_status = 'UNATTRIBUTED'
+                        """,
+                new MapSqlParameterSource(), Integer.class);
+        Assertions.assertThat(ambiguous).isEqualTo(1);
+        Assertions.assertThat(unattributed).isEqualTo(1);
     }
 
     @Test
@@ -411,19 +453,27 @@ class MeUsageApiIntegrationTest {
         /**
          * With the CAA attribution the gateway records for a resolved request (#1128) —
          * the self-service mapper has to carry the same fields as the admin one,
-         * including the candidate cardinality (#1139).
+         * including the candidate cardinality (#1139) and the client verdict (#1426).
          */
         void insertAttributedUsage(UUID keyId, String providerRequestId, long input, long output, Instant occurredAt,
                 String resolutionStatus, Integer resolutionCandidates, String claimSource, String claimConfidence) {
+            insertAttributedUsage(keyId, providerRequestId, input, output, occurredAt, resolutionStatus,
+                    resolutionCandidates, claimSource, claimConfidence, null);
+        }
+
+        /** #1426 overload carrying the client's verdict header value. */
+        void insertAttributedUsage(UUID keyId, String providerRequestId, long input, long output, Instant occurredAt,
+                String resolutionStatus, Integer resolutionCandidates, String claimSource, String claimConfidence,
+                String claimStatus) {
             jdbc.update("""
                     INSERT INTO usage_event
                         (id, tenant_id, provider_request_id, virtual_key_id, project_id, provider_product_id,
                          credential_id, model_id, cache_level, input_tokens, output_tokens, total_tokens, latency_ms,
                          upstream_status_code, is_complete, usage_missing, gateway_request_id, occurred_at,
-                         resolution_status, resolution_candidates, claim_source, claim_confidence)
+                         resolution_status, resolution_candidates, claim_source, claim_confidence, claim_status)
                     VALUES (:id, :tenantId, :providerRequestId, :keyId, :projectId, :productId, :credentialId, :model,
                             'UPSTREAM', :input, :output, :total, 42, 200, TRUE, FALSE, 'greq-attr', :occurredAt,
-                            :resolutionStatus, :resolutionCandidates, :claimSource, :claimConfidence)
+                            :resolutionStatus, :resolutionCandidates, :claimSource, :claimConfidence, :claimStatus)
                     """, new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", tenantId)
                     .addValue("providerRequestId", providerRequestId).addValue("keyId", keyId)
                     .addValue("projectId", projectId).addValue("productId", productId)
@@ -431,7 +481,7 @@ class MeUsageApiIntegrationTest {
                     .addValue("output", output).addValue("total", input + output)
                     .addValue("occurredAt", Timestamp.from(occurredAt)).addValue("resolutionStatus", resolutionStatus)
                     .addValue("resolutionCandidates", resolutionCandidates).addValue("claimSource", claimSource)
-                    .addValue("claimConfidence", claimConfidence));
+                    .addValue("claimConfidence", claimConfidence).addValue("claimStatus", claimStatus));
         }
 
         /**
