@@ -703,7 +703,16 @@ async function load() {
   const range = rangeParams();
   try {
     const [summaryResult, seriesResult, recordsResult] = await Promise.all([
-      api.adminUsageSummary({ groupBy: breakdownGroupBy.value, ...summaryFiltersNow, ...range }),
+      // #1440: the breakdown's day/month buckets must land on the viewer's
+      // local calendar day, like the request log beside them — omitting the
+      // offset made the backend bucket by UTC (AdminUsageStatsService
+      // tzOffset(null) → 0) and put one record into two days on one screen.
+      api.adminUsageSummary({
+        groupBy: breakdownGroupBy.value,
+        ...summaryFiltersNow,
+        ...range,
+        tzOffsetMinutes: localTzOffsetMinutes(),
+      }),
       api.adminUsageSummary({
         groupBy: seriesDim.value,
         ...summaryFiltersNow,
@@ -793,6 +802,10 @@ async function loadBreakdown() {
       groupBy: breakdownGroupBy.value,
       ...summaryFilters(),
       ...rangeParams(),
+      // #1440: same as load() — the breakdown select, the CSV export and the
+      // error retry all come through here, so day/month buckets follow the
+      // viewer's local day instead of UTC.
+      tzOffsetMinutes: localTzOffsetMinutes(),
     });
     if (seq !== breakdownRequestSeq) {
       return; // a newer request won — this response is stale
