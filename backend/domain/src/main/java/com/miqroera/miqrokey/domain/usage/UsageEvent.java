@@ -46,6 +46,22 @@ public record UsageEvent(UUID id, UUID tenantId, String providerRequestId, UUID 
      * </p>
      *
      * <p>
+     * {@code claimStatus} is the client's own verdict on whether its context was
+     * resolved ({@code X-Miqro-Claim-Status}: {@code RESOLVED} / {@code
+     * AMBIGUOUS} / {@code UNATTRIBUTED}, resolver-allowlisted). The resolver parsed
+     * it into {@code ResolvedContext.claimStatus} from the start, but the value
+     * went nowhere — no column, no consumer — so a {@code POLICY_ROUTED} row could
+     * not tell 「证据打架」 (the client saw ambiguity, sent no Project-Id) from 「完全无线索」
+     * (the client had nothing to claim at all). With the column (#1426, V78) the
+     * external review's Q4 requirement — the two unattributed buckets must be
+     * countable separately — is met in SQL and in the records API. A claim, never
+     * an authority: {@code
+     * resolutionStatus} remains the server's ruling; {@code claimStatus} is what
+     * the client said it saw. {@code null} = the header was not sent (or a row
+     * written before V78).
+     * </p>
+     *
+     * <p>
      * {@code bindingTag} is the resolved binding's project tag. It has no
      * {@code usage_event} column: it is carried here for the audit evidence row
      * ({@code request_context_evidence}, Spec v1.1 §7.2), which records it as the
@@ -56,7 +72,8 @@ public record UsageEvent(UUID id, UUID tenantId, String providerRequestId, UUID 
      * </p>
      */
     public record ContextAttribution(String sessionId, UUID activityId, UUID claimedProjectId, String resolutionStatus,
-            Integer resolutionCandidates, String claimSource, String claimConfidence, String bindingTag) {
+            Integer resolutionCandidates, String claimSource, String claimConfidence, String claimStatus,
+            String bindingTag) {
     }
 
     public UsageEvent {

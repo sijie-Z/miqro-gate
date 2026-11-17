@@ -742,7 +742,7 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
         return new LifecycleInfo(wireProtocol, timeToFirstByteMs, requestStatus);
     }
 
-    /** CAA attribution columns (V54/V72); all-null rows predate the feature. */
+    /** CAA attribution columns (V54/V72/V78); all-null rows predate the feature. */
     private static UsageEvent.ContextAttribution attributionOf(java.sql.ResultSet rs) throws java.sql.SQLException {
         String sessionId = rs.getString("session_id");
         Object activityId = rs.getObject("activity_id");
@@ -754,14 +754,16 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
         Integer resolutionCandidates = candidatesRaw instanceof Number n ? n.intValue() : null;
         String claimSource = rs.getString("claim_source");
         String claimConfidence = rs.getString("claim_confidence");
+        String claimStatus = rs.getString("claim_status");
         if (sessionId == null && activityId == null && claimedProjectId == null && resolutionStatus == null
-                && resolutionCandidates == null && claimSource == null && claimConfidence == null) {
+                && resolutionCandidates == null && claimSource == null && claimConfidence == null
+                && claimStatus == null) {
             return null;
         }
         // bindingTag has no usage_event column (it feeds the evidence table, V55);
         // rows read back from here never carry it.
         return new UsageEvent.ContextAttribution(sessionId, (UUID) activityId, (UUID) claimedProjectId,
-                resolutionStatus, resolutionCandidates, claimSource, claimConfidence, null);
+                resolutionStatus, resolutionCandidates, claimSource, claimConfidence, claimStatus, null);
     }
 
     @Override

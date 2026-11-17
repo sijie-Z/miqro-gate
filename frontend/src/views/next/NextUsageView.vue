@@ -980,6 +980,7 @@ function formatTime(iso?: string): string {
               :resolution-candidates="asRecord(row).resolutionCandidates"
               :claim-source="asRecord(row).claimSource"
               :claim-confidence="asRecord(row).claimConfidence"
+              :claim-status="asRecord(row).claimStatus"
             />
           </template>
           <template #cacheLevel="{ row }">
