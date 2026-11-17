@@ -16,6 +16,16 @@ import java.util.UUID;
  * methods and denies-by-default all {@code /api/v1/admin/**} paths to
  * non-SYSTEM_ADMIN users. Returns 401/403 with RFC 9457
  * {@code application/problem+json} responses.
+ *
+ * <p>
+ * Ordering matters: the {@code /api/v1/admin/**} path rule is checked first and
+ * returns before the annotation branch, so {@link RequireRole} is <b>never
+ * effective on admin paths</b> (#1292) — annotating an admin controller is
+ * silently ignored. The annotation branch only runs for non-admin paths (where
+ * it is currently unused repository-wide). Do not add {@code @RequireRole} to
+ * admin endpoints expecting it to widen or narrow access; change the path rule
+ * instead.
+ * </p>
  */
 @Component
 public class RoleInterceptor implements HandlerInterceptor {

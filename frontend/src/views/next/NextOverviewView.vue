@@ -26,6 +26,7 @@ import {
 import { UiButton, UiDonut, UiStatusBadge, UiTooltip } from '@/ui';
 import { CHART_OTHER_COLOR, CHART_PALETTE } from '@/lib/chart-palette';
 import {
+  monthlyRange,
   usedInputOutputTokens,
   windowRanges,
   type QuotaWindowRange,
@@ -414,6 +415,9 @@ interface LedgerUsageState {
 /** Per-subscription usage state, keyed by subscription id. */
 const ledgerUsage = ref<Record<string, LedgerUsageState>>({});
 
+/** The newest in-flight read per subscription row (#1358 sequence guard). */
+const ledgerRequestSeq: Record<string, number> = {};
+
 /** Admin: subscription quota ledger (real window usage; no ratios, no demo fill). */
 const quotaLedger = computed(() =>
   subscriptions.value.map((s) => {
@@ -437,6 +441,14 @@ const quotaLedger = computed(() =>
 async function loadLedgerUsageRow(subscriptionId: string, ranges: QuotaWindowRange[]) {
   const state = ledgerUsage.value[subscriptionId];
   if (!state) return;
+  // #1358: the retry button is not disabled while a retry is in flight, so two
+  // reads can race on the same row (double click). Same sequence-guard family
+  // as `hourlyRequestSeq` (#1224): entering bumps, landing checks equality,
+  // catch/finally only touch state while this read is still the newest — a
+  // stale failure must not cover a newer read's fresh windows, and a stale
+  // finally must not clear a newer read's loading flag.
+  const seq = (ledgerRequestSeq[subscriptionId] ?? 0) + 1;
+  ledgerRequestSeq[subscriptionId] = seq;
   state.loading = true;
   state.error = '';
   try {
@@ -445,6 +457,9 @@ async function loadLedgerUsageRow(subscriptionId: string, ranges: QuotaWindowRan
         api.adminUsageSummary({ subscriptionId, from: range.from, to: range.to }),
       ),
     );
+    if (seq !== ledgerRequestSeq[subscriptionId]) {
+      return; // a newer read won — this response is stale
+    }
     state.windows = ranges.map((range, i) => {
       const used = usedInputOutputTokens(summaries[i]?.totals?.tokens);
       if (used === null) {
@@ -455,10 +470,15 @@ async function loadLedgerUsageRow(subscriptionId: string, ranges: QuotaWindowRan
       return { key: range.key, label: range.label, used };
     });
   } catch (error) {
+    if (seq !== ledgerRequestSeq[subscriptionId]) {
+      return; // stale: a newer read owns this row's state
+    }
     state.windows = [];
     state.error = error instanceof ApiError ? error.message : '读取窗口用量失败，请稍后重试。';
   } finally {
-    state.loading = false;
+    if (seq === ledgerRequestSeq[subscriptionId]) {
+      state.loading = false;
+    }
   }
 }
 
@@ -494,9 +514,15 @@ async function load() {
     // Admin home shows the tenant-wide usage; regular users see their own.
     // usageSummary takes positional args, adminUsageSummary takes an object —
     // passing an object to usageSummary broke groupBy parsing on the backend.
+    //
+    // #PH89: 卡片写的是「本月」，就得要本月的窗口。省略 from/to 时后端按
+    // MAX_WINDOW = 93 天解析（UsageStatsService.java:127），这三个卡片会比下面的
+    // 账本 本月 行多出两个月的量——同一页、同一个词、两个区间。这里用的就是账本
+    // 自己那份 本月 窗口（@/lib/quota-window-usage）。
+    const month = monthlyRange(new Date());
     const summaryPromise = isAdmin.value
-      ? api.adminUsageSummary({ groupBy: 'project' })
-      : api.usageSummary('project');
+      ? api.adminUsageSummary({ groupBy: 'project', from: month.from, to: month.to })
+      : api.usageSummary('project', month.from, month.to);
     // #1138: started here so it rides the same wave as the summary instead of waiting
     // behind it — but awaited in loadFeed, not in the Promise.all below: an approval
     // read that fails may empty that panel and nothing else. Admins do not read

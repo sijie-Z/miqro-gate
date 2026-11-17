@@ -307,7 +307,7 @@ public class VirtualKeyService {
                     oldKey.projectId(), oldKey.grantId(), oldKey.upstreamCredentialId(), oldKey.purpose(),
                     oldKey.name(), oldKey.cachePolicy(), VirtualKeyStatus.ROTATING, oldKey.createdAt(),
                     oldKey.lastUsedAt(), revokedAt, newKeyId, oldKey.version() + 1);
-            keyRepository.update(rotated);
+            keyRepository.updateLifecycle(rotated);
 
             auditService.record(oldKey.tenantId(), user.id(), "VIRTUAL_KEY_ROTATE", "VIRTUAL_KEY", oldKey.id(),
                     auditSummary("replacedBy", newKeyId), requestId);
@@ -337,7 +337,7 @@ public class VirtualKeyService {
                 key.displayPrefix(), key.lastFour(), key.userId(), key.projectId(), key.grantId(),
                 key.upstreamCredentialId(), key.purpose(), key.name(), key.cachePolicy(), VirtualKeyStatus.REVOKED,
                 key.createdAt(), key.lastUsedAt(), now, key.replacedByKeyId(), key.version() + 1);
-        keyRepository.update(revoked);
+        keyRepository.updateLifecycle(revoked);
         auditService.record(key.tenantId(), user.id(), "VIRTUAL_KEY_REVOKE", "VIRTUAL_KEY", key.id(),
                 auditSummary("status", "REVOKED"), requestId);
         routeRefreshPublisher.publishChanged();
@@ -356,7 +356,7 @@ public class VirtualKeyService {
             throw new ApiException(HttpStatus.CONFLICT, "KEY_NOT_DISABLEABLE", "只有可用状态的密钥可以停用");
         }
         VirtualKey disabled = withStatus(key, VirtualKeyStatus.DISABLED);
-        keyRepository.update(disabled);
+        keyRepository.updateLifecycle(disabled);
         auditService.record(key.tenantId(), user.id(), "VIRTUAL_KEY_DISABLE", "VIRTUAL_KEY", key.id(),
                 auditSummary("status", "DISABLED"), requestId);
         routeRefreshPublisher.publishChanged();
@@ -374,7 +374,7 @@ public class VirtualKeyService {
             throw new ApiException(HttpStatus.CONFLICT, "KEY_NOT_ENABLEABLE", "只有已停用的密钥可以启用");
         }
         VirtualKey enabled = withStatus(key, VirtualKeyStatus.ACTIVE);
-        keyRepository.update(enabled);
+        keyRepository.updateLifecycle(enabled);
         auditService.record(key.tenantId(), user.id(), "VIRTUAL_KEY_ENABLE", "VIRTUAL_KEY", key.id(),
                 auditSummary("status", "ACTIVE"), requestId);
         routeRefreshPublisher.publishChanged();
@@ -396,7 +396,7 @@ public class VirtualKeyService {
                 key.displayPrefix(), key.lastFour(), key.userId(), key.projectId(), key.grantId(),
                 key.upstreamCredentialId(), key.purpose(), newName, key.cachePolicy(), key.status(), key.createdAt(),
                 key.lastUsedAt(), key.revokedAt(), key.replacedByKeyId(), key.version() + 1);
-        keyRepository.update(renamed);
+        keyRepository.updateLifecycle(renamed);
         auditService.record(key.tenantId(), user.id(), "VIRTUAL_KEY_RENAME", "VIRTUAL_KEY", key.id(),
                 auditSummary("from", sanitize(key.name()), "to", sanitize(newName)), requestId);
         return view(renamed, user.tenantId());

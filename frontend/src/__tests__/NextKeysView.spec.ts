@@ -349,11 +349,12 @@ describe('NextKeysView', () => {
     // the tag, update rejects blanks, V4 CHECK, V53 backfilled the history),
     // so `—` here is a fuse for a writer outside those paths — pinned so a
     // future "consistency" pass does not silently rewrite one side.
+    // `undefined` rather than `null`: the view renders both as the `—` marker,
+    // and the generated type still says `string | undefined` (the nullable
+    // sweep in #1488 is not merged yet). The property under test is "a key
+    // without a project tag renders `—`", not which of the two empty values
+    // the API happens to send.
     mockApi.listVirtualKeys.mockResolvedValue([
-      // `undefined` rather than `null`: the view renders both as the `—`
-      // marker and the generated type says `string | undefined` while the
-      // nullable sweep (#1488) is unmerged. The property under test is the
-      // marker, not which empty value the API sends.
       key({ id: '0190-0041', name: 'tagless-binding', projectTag: undefined }),
     ]);
     mockApi.myGrants.mockResolvedValue(grantsWithTaglessProject);
