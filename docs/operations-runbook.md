@@ -434,6 +434,8 @@ Master key 丢失无法从数据库恢复真实凭证；使用受保护备份恢
 | `test-restore.sh` | 真实恢复演练：双 Postgres 容器 → 播种 1000 行 → 真备份 → 校验 → 恢复 → 行数一致断言；**再加回滚腿**：先删光目标表数据（schema 完好，即真实灾难形态）→ 断言不带 `--replace` 的恢复被拒且目标库未被改动 → 断言 `--replace` 把 1000 行原样找回 → **再用错密钥跑一次 `--replace`**，断言退出码为 1、消息可执行、且目标库 1000 行一行没少（#1436；事先按旧脚本验证过这条腿是红的）（已验证 PASS） |
 | `test-retention.sh` | 保留语义夹具测试（无 Docker）：日历周精确保留集（20 → 10：最新 7 日 + W36/W35/W34 各 1）+ 幂等 + 失败零残留断言（已验证 PASS） |
 | `test-retention-webhook.sh` | 保留上限与 Webhook 签名通知测试（已验证 PASS） |
+| `test-exit-codes.sh` | 退出码契约测试（无 Docker）：1/2/3 在 webhook 不可达与 prune 失败下仍成立（#1402/#1405，已验证 PASS） |
+| `test-manifest.sh` | manifest 完整性测试（无 Docker）：0 字节/截断/摘要不符的 manifest 一律 `exit 1` 且零残留，webhook 不可达不改退出码；健康路径保留真实 manifest（#1438，已验证 PASS） |
 
 ### 每日备份（cron）
 
@@ -442,7 +444,15 @@ Master key 丢失无法从数据库恢复真实凭证；使用受保护备份恢
 0 2 * * * /opt/miqrokey/deploy/backup/miqrokey-backup.sh >> /var/log/miqrokey-backup.log 2>&1
 ```
 
-环境变量：`MIQROKEY_BACKUP_PATH`、`MIQROKEY_BACKUP_DAILY_KEEP`、`MIQROKEY_BACKUP_WEEKLY_KEEP`、`MIQROKEY_BACKUP_KEY_FILE`（必需）、`MIQROKEY_BACKUP_WEBHOOK_URL`/`_SECRET`（可选）。退出码：0=成功，1=转储/加密失败，2=保留失败，3=备份成功但通知失败。
+环境变量：`MIQROKEY_BACKUP_PATH`、`MIQROKEY_BACKUP_DAILY_KEEP`、`MIQROKEY_BACKUP_WEEKLY_KEEP`、`MIQROKEY_BACKUP_KEY_FILE`（必需）、`MIQROKEY_BACKUP_WEBHOOK_URL`/`_SECRET`（可选）。退出码：0=成功，1=转储/加密失败**或 manifest 校验失败**（manifest 写下后会回读断言其摘要与归档一致；磁盘写满落在 manifest 那一行不再谎报成功，#1438），2=保留失败，3=备份成功但通知失败。
+
+### 备份容器（compose.prod 的 `backup` 服务）
+
+生产里真正跑备份的是容器内 `deploy/docker/backup-entrypoint.sh`（每日 02:00 后首跑，`TZ` 驱动）。它是上述退出码契约的调用方：
+
+- 容器日志中的 `FAILED rc=N` 是备份脚本的真实退出码（0/1/2/3 在容器路径上可分辨；#1396 修复了此前全部塌成 rc=0 的问题）。
+- `.last_success` stamp 只在备份脚本退出 0 后写入——旧实现（#1390 之前）在开跑前就写 `.last_run`，失败当天不再重试。失败当天按退避重试：首次延迟 `MIQROKEY_BACKUP_RETRY_STEP`（默认 600s），逐次翻倍、封顶 1 小时；成功或跨天复位。持续失败的最坏代价是每小时一次 pg_dump + 至多一条 webhook 通知，不会热循环打库。
+- 排障入口：`docker compose -f compose.prod.yaml logs backup | grep -E "starting daily backup|FAILED|done"`。
 
 ### 恢复演练要求
 

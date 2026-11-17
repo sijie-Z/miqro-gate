@@ -135,8 +135,9 @@ public class ReconciliationService {
 
     private static final String INSERT_REPORT = """
             INSERT INTO reconciliation_reports (id, tenant_id, created_by, provider_code, currency, window_from,
-                window_to, status, upload_sha256, upload_bytes, created_at)
-            VALUES (:id, :tenantId, :createdBy, :code, :currency, :from, :to, 'PENDING', :sha, :bytes, now())
+                window_to, status, upload_sha256, upload_bytes, run_lock_key, created_at)
+            VALUES (:id, :tenantId, :createdBy, :code, :currency, :from, :to, 'PENDING', :sha, :bytes, :runLockKey,
+                now())
             """;
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -144,6 +145,13 @@ public class ReconciliationService {
     private final AuditService auditService;
     private final CanonicalBillParser parser;
     private final TransactionTemplate transactionTemplate;
+    /**
+     * #1394: one dedicated connection per running reconciliation, holding the
+     * session-level advisory run lock for the run's whole lifetime. The run
+     * executor has 2 threads, so at most 2 pinned connections — within every pool
+     * size this project ships.
+     */
+    private final javax.sql.DataSource dataSource;
     private final ExecutorService executor = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "reconciliation");
         t.setDaemon(true);
@@ -155,14 +163,54 @@ public class ReconciliationService {
      * restart was interrupted mid-flight and can never finish. Marked FAILED at
      * startup so the idempotent re-upload path treats the bill as re-runnable
      * instead of returning a zombie forever.
+     *
+     * <p>
+     * #1394: 「only in this process」holds per instance, not per deployment — a
+     * second replica's startup used to sweep the first replica's live run into
+     * FAILED, which also broke the re-upload dedupe ({@code FAILED} is excluded
+     * from {@link #SELECT_LIVE_REPORT}), so one bill landed twice. Ownership is now
+     * the session-level advisory lock a run holds for its whole lifetime
+     * ({@link #runLockKey}, a different key space from the single-arg
+     * {@code pg_advisory_xact_lock(bigint)} of {@code findOrCreateReport}):
+     * recovery probes each stale row with {@code pg_try_advisory_lock} on its own
+     * connection — acquiring it means no run anywhere holds it (a true zombie, our
+     * own crashed predecessor included, since its session died and released the
+     * lock), failing means a neighbour is actively running it and the row is left
+     * alone. Single-replica deployments keep the #451 behaviour unchanged: every
+     * stale row there is by definition ours.
+     * </p>
      */
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
     public void recoverInterruptedRuns() {
         try {
-            int recovered = jdbc.update("""
+            List<Long> stale = jdbc.queryForList("""
+                    SELECT run_lock_key FROM reconciliation_reports
+                    WHERE status IN ('PENDING', 'RUNNING') AND run_lock_key IS NOT NULL
+                    """, new MapSqlParameterSource(), Long.class);
+            int recovered = 0;
+            for (Long key : stale) {
+                if (acquireRunLock(key)) {
+                    try {
+                        recovered += jdbc.update("""
+                                UPDATE reconciliation_reports
+                                SET status = 'FAILED', error_message = 'interrupted by restart'
+                                WHERE status IN ('PENDING', 'RUNNING') AND run_lock_key = :key
+                                """, new MapSqlParameterSource("key", key));
+                    } finally {
+                        releaseRunLock(key);
+                    }
+                } else {
+                    LOG.warn("reconciliation: run {} is held by a live session (another replica); left untouched", key);
+                }
+            }
+            // Rows predating the run_lock_key column (written before V77) have no
+            // ownership to test — every pre-upgrade run died with its process and
+            // no future run will ever carry a NULL key, so they are recovered as
+            // zombies like pre-#1394 recovery did.
+            recovered += jdbc.update("""
                     UPDATE reconciliation_reports
                     SET status = 'FAILED', error_message = 'interrupted by restart'
-                    WHERE status IN ('PENDING', 'RUNNING')
+                    WHERE status IN ('PENDING', 'RUNNING') AND run_lock_key IS NULL
                     """, new MapSqlParameterSource());
             if (recovered > 0) {
                 LOG.warn("reconciliation: marked {} interrupted run(s) FAILED after restart", recovered);
@@ -175,13 +223,26 @@ public class ReconciliationService {
     }
 
     public ReconciliationService(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper, AuditService auditService,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, javax.sql.DataSource dataSource) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.auditService = auditService;
         this.parser = new CanonicalBillParser(objectMapper);
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.dataSource = dataSource;
     }
+
+    /**
+     * #1394 ownership key space: session-level {@code pg_advisory_lock(int4, int4)}
+     * — the (int4, int4) two-arg form shares nothing with the single-arg
+     * {@code pg_advisory_xact_lock(bigint)} used by {@code findOrCreateReport} and
+     * the audit chain, so a run lock can never block or be mistaken for an
+     * import-identity critical section. Class id is arbitrary but fixed; the
+     * per-run component is {@code report_id} packed to int4 via CRC32 (collision
+     * between two live runs would at worst serialise their recovery probes, never
+     * merge reports).
+     */
+    private static final int RUN_LOCK_CLASS = 0x5245434F; // 'RECO'
 
     // ------------------------------------------------------------------ API
 
@@ -262,8 +323,8 @@ public class ReconciliationService {
                 return new ImportOutcome(existing.get(0), false);
             }
             UUID reportId = UUID.randomUUID();
-            jdbc.update(INSERT_REPORT,
-                    params.addValue("id", reportId).addValue("createdBy", createdBy).addValue("bytes", uploadBytes));
+            jdbc.update(INSERT_REPORT, params.addValue("id", reportId).addValue("createdBy", createdBy)
+                    .addValue("bytes", uploadBytes).addValue("runLockKey", runLockKey(reportId)));
             return new ImportOutcome(reportId, true);
         });
     }
@@ -500,10 +561,97 @@ public class ReconciliationService {
 
     // ------------------------------------------------------------------ run
 
+    /**
+     * #1394 ownership key space: session-level {@code pg_advisory_lock(int4, int4)}
+     * — the (int4, int4) two-arg form shares nothing with the single-arg
+     * {@code pg_advisory_xact_lock(bigint)} used by {@code findOrCreateReport} and
+     * the audit chain, so a run lock can never block or be mistaken for an
+     * import-identity critical section. Class id is arbitrary but fixed; the
+     * per-run component is CRC32 of {@code report_id} (a collision between two live
+     * runs would at worst serialise their recovery probes, never merge reports).
+     */
+    public static long runLockKey(UUID reportId) {
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        ByteBuffer buffer = ByteBuffer.allocate(16);
+        buffer.putLong(reportId.getMostSignificantBits());
+        buffer.putLong(reportId.getLeastSignificantBits());
+        crc.update(buffer.array());
+        // Packed (class, crc32(report_id)): both halves are int4 in
+        // pg_advisory_lock(int4, int4); the probe casts the packed key back.
+        return ((long) RUN_LOCK_CLASS << 32) | (crc.getValue() & 0xFFFFFFFFL);
+    }
+
+    /**
+     * Startup-recovery probe (#1394): try the two-arg advisory lock on a private
+     * connection — true means nobody anywhere holds it, so the row is ours to mark;
+     * false means a neighbour replica's live run owns it. The probe connection
+     * closes in this method, releasing whatever it acquired, so the probe never
+     * keeps a lock.
+     */
+    private boolean acquireRunLock(long key) {
+        try (java.sql.Connection connection = dataSource.getConnection();
+                java.sql.Statement statement = connection.createStatement()) {
+            java.sql.ResultSet rs = statement
+                    .executeQuery("SELECT pg_try_advisory_lock(" + RUN_LOCK_CLASS + ", " + (int) key + ")");
+            rs.next();
+            return rs.getBoolean(1);
+        } catch (java.sql.SQLException e) {
+            // Cannot probe → assume not ours: recovery stays conservative, a
+            // possibly-live neighbour row is never killed by a broken probe.
+            LOG.warn("reconciliation: run-lock probe failed for key {}: {}", key, e.getMessage());
+            return false;
+        }
+    }
+
+    private void releaseRunLock(long key) {
+        try (java.sql.Connection connection = dataSource.getConnection();
+                java.sql.Statement statement = connection.createStatement()) {
+            statement.execute("SELECT pg_advisory_unlock(" + RUN_LOCK_CLASS + ", " + (int) key + ")");
+        } catch (java.sql.SQLException e) {
+            // The probe connection already closed, releasing what it held; the
+            // explicit unlock is belt-and-braces and may no-op safely.
+        }
+    }
+
+    /**
+     * Runs live on this dedicated connection: the session-level advisory lock is
+     * released exactly when the connection closes — process death, OOM kill and
+     * crash all release it server-side, which is precisely the liveness signal
+     * startup recovery probes (#1394).
+     */
     private void run(UUID tenantId, UUID reportId, byte[] content) {
+        try (java.sql.Connection connection = dataSource.getConnection()) {
+            try (java.sql.Statement lock = connection.createStatement()) {
+                lock.execute("SELECT pg_advisory_lock(" + RUN_LOCK_CLASS + ", " + (int) runLockKey(reportId) + ")");
+            }
+            try {
+                executeRun(tenantId, reportId, content);
+            } finally {
+                try (java.sql.Statement unlock = connection.createStatement()) {
+                    unlock.execute(
+                            "SELECT pg_advisory_unlock(" + RUN_LOCK_CLASS + ", " + (int) runLockKey(reportId) + ")");
+                }
+            }
+        } catch (java.sql.SQLException e) {
+            LOG.warn("Reconciliation {}: run lock connection failed, falling back to direct execution", reportId, e);
+            executeRun(tenantId, reportId, content);
+        }
+    }
+
+    private void executeRun(UUID tenantId, UUID reportId, byte[] content) {
         try {
-            jdbc.update("UPDATE reconciliation_reports SET status = 'RUNNING' WHERE id = :id",
+            // #1394: claim PENDING→RUNNING, not unconditionally — this instance is
+            // the lock owner for this report, so a FAILED written over it (the old
+            // unconditional completion UPDATE below let a run silently overwrite a
+            // foreign state change) can only mean the row was tampered with
+            // externally; rerunning onto such a row would double-import.
+            int claimed = jdbc.update(
+                    "UPDATE reconciliation_reports SET status = 'RUNNING' WHERE id = :id AND status = 'PENDING'",
                     new MapSqlParameterSource("id", reportId));
+            if (claimed == 0) {
+                LOG.warn("Reconciliation {}: report no longer PENDING (marked externally); run aborted", reportId);
+                return;
+            }
             Map<String, Object> meta = jdbc.queryForMap(
                     "SELECT provider_code, currency, window_from, window_to FROM reconciliation_reports WHERE id = :id",
                     new MapSqlParameterSource("id", reportId));
@@ -536,17 +684,27 @@ public class ReconciliationService {
                         new MapSqlParameterSource("id", reportId));
                 throw e;
             }
-            jdbc.update("""
+            // #1394: completion carries a status predicate. This run owns the row
+            // (it holds the advisory lock); if the state moved underneath anyway
+            // (a foreign FAILED, a manual touch), the result must not silently
+            // overwrite it — the operator then sees a consistent FAILED instead of
+            // a post-hoc SUCCEEDED that erases the incident.
+            int completed = jdbc.update("""
                     UPDATE reconciliation_reports
                     SET status = 'SUCCEEDED', total_rows = :total, matched = :matched, partial_buckets = :partial,
                         unmatched_provider = :unmatchedProvider, unmatched_local = :unmatchedLocal,
                         line_error_count = :lineErrors, amount_diff = :amountDiff, error_message = NULL,
                         finished_at = now()
-                    WHERE id = :id
+                    WHERE id = :id AND status IN ('PENDING', 'RUNNING')
                     """, new MapSqlParameterSource("total", report.total()).addValue("matched", report.matched())
                     .addValue("partial", report.partial()).addValue("unmatchedProvider", report.unmatchedProvider())
                     .addValue("unmatchedLocal", report.unmatchedLocal()).addValue("lineErrors", parsed.errors().size())
                     .addValue("amountDiff", report.amountDiff()).addValue("id", reportId));
+            if (completed == 0) {
+                LOG.warn("Reconciliation {}: result not written — report left RUNNING by a foreign state change",
+                        reportId);
+                return;
+            }
             auditService.record(tenantId, null, "RECONCILIATION_SUCCEEDED", "RECONCILIATION", reportId,
                     AuditSummaries.summary("providerCode", String.valueOf(meta.get("provider_code")), "total",
                             String.valueOf(report.total()), "matched", String.valueOf(report.matched()),
@@ -560,9 +718,12 @@ public class ReconciliationService {
     }
 
     private void fail(UUID tenantId, UUID reportId, String message) {
+        // Same #1394 predicate as the completion path: a genuine failure may only
+        // claim a row this run owns (PENDING/RUNNING), never overwrite a foreign
+        // state.
         jdbc.update("""
                 UPDATE reconciliation_reports SET status = 'FAILED', error_message = :error, finished_at = now()
-                WHERE id = :id
+                WHERE id = :id AND status IN ('PENDING', 'RUNNING')
                 """, new MapSqlParameterSource("error", message).addValue("id", reportId));
         auditService.record(tenantId, null, "RECONCILIATION_FAILED", "RECONCILIATION", reportId,
                 AuditSummaries.summary("error", message == null ? "unknown" : message), null);

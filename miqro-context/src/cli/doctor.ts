@@ -5,7 +5,9 @@
  *
  * The degraded story is "Agent Failure / Direct Gateway Degraded" (R8): when
  * the agent is down, point ANTHROPIC_BASE_URL straight at the gateway — a
- * single-bound key keeps working (SOLE_BINDING); a multi-bound key without
+ * single-bound key keeps working (its resolution_status is RESOLVED_SUFFIX when
+ * the key's suffix matches the only binding — the normal mint — and
+ * SOLE_BINDING only when the suffix does not match); a multi-bound key without
  * context fails closed with CONTEXT_REQUIRED until the agent is back.
  */
 import { execFile } from "node:child_process";
