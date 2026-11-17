@@ -62,8 +62,32 @@ def ref_name(ref: str) -> str:
     return str(ref).rsplit("/", 1)[-1]
 
 
+def nullable_wrapper_branches(node: dict) -> list | None:
+    """The branches of a nullable wrapper, or None when this is not one.
+
+    springdoc (via the #1212 customizer) writes an optional $ref property as
+    `anyOf: [$ref, {"type": "null"}]` because a bare `$ref` cannot carry
+    sibling keywords. That wrapper says "the referenced shape, or null" -- the
+    same contract as the reference plus a widened type -- so the comparison
+    must look through it instead of seeing a property-less head and crying
+    "property removed" for everything inside the referenced component.
+    """
+    if "anyOf" not in node or "properties" in node:
+        return None
+    branches = node["anyOf"]
+    if not isinstance(branches, list) or len(branches) != 2:
+        return None
+    null_branch = next((b for b in branches
+                        if isinstance(b, dict) and b.get("type") == "null"),
+                       None)
+    if null_branch is None:
+        return None
+    return [b for b in branches if b is not null_branch]
+
+
 def resolve(node, schemas: dict, seen: tuple = ()):
-    """Follow `$ref` and merge `allOf` so that only the contract is compared.
+    """Follow `$ref`, look through a nullable `anyOf` wrapper (#1212) and merge
+    `allOf` so that only the contract is compared.
 
     A component rename (`.../QuotaRuleView` -> `.../QuotaRuleViewV2`) is not a
     breaking change by itself, so nothing here ever compares ref *names*: the
@@ -71,6 +95,18 @@ def resolve(node, schemas: dict, seen: tuple = ()):
     """
     if not isinstance(node, dict):
         return {}
+    wrapped = nullable_wrapper_branches(node)
+    if wrapped is not None:
+        inner = resolve(wrapped[0], schemas, seen)
+        inner_types = inner.get("type")
+        if isinstance(inner_types, str):
+            types = {inner_types, "null"}
+        elif isinstance(inner_types, list):
+            types = set(inner_types) | {"null"}
+        else:
+            types = {"null"}
+        inner["type"] = sorted(types)
+        return inner
     if "$ref" in node:
         name = ref_name(node["$ref"])
         if name in seen:

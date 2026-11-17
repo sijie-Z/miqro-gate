@@ -1803,6 +1803,80 @@ export const DICT: Record<string, string> = {
     'Choose Claude Code or Codex as the target: the gateway URL and key are filled in, and your currently active CC Switch provider is left untouched; confirm in the CC Switch dialog to finish.',
 };
 
+// #1238: the #1201 batch (模型广场 plaza + 试调台 playground) shipped without
+// dictionary entries; this batch covers the two views, their page guides, the
+// shell nav labels, the interpolated count halves and the 429 retry suffix.
+// Interpolated counts are rendered as adjacent text nodes: 已识别 {{n}} 个可用
+// 模型。 splits into two lookups, so both halves get entries.
+export const DICT_1238: Record<string, string> = {
+  '模型广场': 'Model Plaza',
+  '试调台': 'Playground',
+  '去试调台': 'Open Playground',
+  '返回模型广场': 'Back to Model Plaza',
+  '你名下「可用」密钥能调用的全部模型：单价、上下文与可调用范围一目了然；选中模型可直接去试调。': 'Every model your ACTIVE keys can call: unit prices, context and callable scope at a glance; pick one to try it in the playground.',
+  '暂无可用模型': 'No models available yet',
+  '两种常见原因：': 'Two common reasons:',
+  '你还没有「可用」状态的虚拟密钥 —— 先到「我的密钥」创建一把。': 'You have no Virtual Key in the "Active" state yet — create one under "My Keys" first.',
+  '管理员还没有为你的项目圈定模型范围 —— 可在「模型申请」提交申请，或联系管理员。': 'Your admin has not scoped models for your project yet — submit a request under "Model Requests" or contact your admin.',
+  '前往「模型申请」': 'Go to Model Requests',
+  '前往「试调台」': 'Go to Playground',
+  '可用模型': 'Available models',
+  '搜索模型 ID / 名称': 'Search model ID / name',
+  '全部产品': 'All products',
+  '没有匹配的模型': 'No matching models',
+  '调整搜索词或产品筛选试试。': 'Try adjusting the search text or the product filter.',
+  '输入价（每百万 tokens）': 'Input price (per million tokens)',
+  '输出价（每百万 tokens）': 'Output price (per million tokens)',
+  '上下文': 'Context',
+  '可用密钥': 'Usable keys',
+  '申请于密钥': 'Requested on key',
+  '试调用最多生成 512 tokens（stream=false）。': 'Test calls generate at most 512 tokens (stream=false).',
+  '粘贴你的 Virtual Key，选一个模型真实调用一次。密钥只保存在本页内存、不写日志；调用与正常流量同规计费、审计并计入配额。':
+    'Paste a Virtual Key and make one real call against a model of your choice. The key stays in this page\'s memory only and is never logged; the call is metered, audited and quota-counted like any other traffic.',
+  '1 · 接入': '1 · Connect',
+  '2 · 发送': '2 · Send',
+  '3 · 结果': '3 · Result',
+  '读取可用模型': 'Load available models',
+  '清除': 'Clear',
+  '隐藏': 'Hide',
+  '显示': 'Show',
+  '请先粘贴 Virtual Key': 'Paste a Virtual Key first',
+  '这把密钥当前没有可调用的模型（授权范围为空或已停用）。': 'This key currently has no callable models (the granted scope is empty or the key is disabled).',
+  '无法连接网关（/v1/models 不可达）。': 'Cannot reach the gateway (/v1/models unreachable).',
+  '请先粘贴 Virtual Key 并读取可用模型。': 'Paste a Virtual Key and load the available models first.',
+  '请选择模型。': 'Select a model.',
+  '请输入要发送的内容。': 'Enter the content to send.',
+  '（模型仅返回思考内容，无可见回复）': '(The model returned reasoning only — no visible reply)',
+  '（上游未返回可显示的文本内容）': '(The upstream returned no displayable text content)',
+  '请求未到达网关（网络错误）。': 'The request never reached the gateway (network error).',
+  '先读取可用模型': 'Load available models first',
+  '内容': 'Content',
+  '写一句话试试，例如：用一句话解释什么是 API 网关。': 'Write a sentence to try, e.g. explain what an API gateway is in one sentence.',
+  '发送': 'Send',
+  '估算成本 ≈': 'Estimated cost ≈',
+  '实际以用量报表为准': 'The usage report is authoritative',
+  '出于安全考虑，密钥不会通过链接带入——请在「我的密钥」重新复制后粘贴。': 'For security the key is never carried through the link — copy it again from "My Keys" and paste it here.',
+  '去申请': 'Request it',
+  '找到你能用的模型': 'Find the models you can use',
+  '看可用模型': 'See available models',
+  '这里汇总你名下「可用」密钥能调用的全部模型，含输入/输出单价（与成本报表同价）。': 'Everything your ACTIVE keys can call, with input/output unit prices (same prices the cost report charges).',
+  '不写代码试一发': 'Try one without code',
+  '在「试调台」粘贴你的 Virtual Key，选模型直接发起真实调用。': 'Paste your Virtual Key in the Playground and fire a real call at a model directly.',
+  '缺模型就申请': 'Missing a model? Request it',
+  '「可申请模型」里的模型可一键提交申请；管理员审批通过后数秒内生效。': 'Models listed under "Requestable models" can be requested in one click; approval takes effect within seconds.',
+  '接进你的工具': 'Plug it into your tools',
+  '这些模型已在供应商目录中、但还不在你的密钥上；提交申请，管理员审批通过后数秒内生效。':
+    'These models are in the provider catalog but not on your keys yet; submit a request — approval takes effect within seconds.',
+  '把密钥与模型 ID 填进 Claude Code / Codex 等客户端即可；用量、审计、配额与试调台完全一致。': 'Fill the key and model ID into Claude Code / Codex or any client; usage, audit and quota match the Playground exactly.',
+  '三步试调一次模型': 'Call a model in three steps',
+  '粘贴密钥': 'Paste the key',
+  '填入「我的密钥」创建时展示的 Virtual Key；它只在这个页面内使用，不会被保存。': 'Enter the Virtual Key shown when it was created under "My Keys"; it is used only on this page and never stored.',
+  '点「读取可用模型」，网关返回这把 Key 真正能调用的模型清单。': 'Click "Load available models" — the gateway returns the list of models this key can actually call.',
+  '选模型、写一句话、点发送——调用与正常流量同规计费、审计并计入配额。': 'Pick a model, write a sentence, click Send — the call is metered, audited and quota-counted like any other traffic.',
+};
+
+Object.assign(DICT, DICT_1238);
+
 export const PATTERNS: Array<[RegExp, string]> = [
   [/^基于当前 (.+?) 条记录$/, 'Based on the current $1 records'],
   [/^修改「(.+?)」的显示名。$/, 'Change the display name for "$1".'],
@@ -1994,4 +2068,10 @@ export const PATTERNS: Array<[RegExp, string]> = [
     '$1 product instances are not currently VERIFIED.',
   ],
   [/^打开 CC Switch 的「(.+?)」分组，即可看到新增的「MiQroKey · (.+?)」。$/, 'Open the “$1” group in CC Switch — the new “MiQroKey · $2” entry is right there.'],
+  // #1238: 可申请模型（{{ requestable.length }}） is a single text node, so the
+  // count title needs a pattern; and NextPlaygroundView.errorText appends its
+  // 429 retry suffix to an upstream message (head left untranslated).
+  [/^可申请模型（(.+?)）$/, 'Requestable models ($1)'],
+  [/^已识别\ (.+?)\ 个可用模型。$/, 'Found $1 available models.'],
+  [/，请\ (.+?)\ 秒后重试$/, '— retry after $1 s'],
 ];

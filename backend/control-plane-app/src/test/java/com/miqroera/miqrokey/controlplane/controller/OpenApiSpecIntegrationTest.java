@@ -191,6 +191,104 @@ class OpenApiSpecIntegrationTest {
     }
 
     /**
+     * #1212: the wire always serializes nullable record components — Jackson
+     * Include.ALWAYS, no default-property-inclusion override — so a nullable field
+     * arrives as {@code "field": null}, never as an absent key. The generated
+     * schema must say the same thing: an optional property (not in
+     * {@code required}) accepts and can carry {@code null}, i.e. it is nullable.
+     * Without this, a schema-validating client rejects perfectly normal responses
+     * ({@code "projectTag": null} fails {@code type: string}), and the TypeScript
+     * client generated from the spec writes {@code projectTag?: string} for a key
+     * that is in fact always present.
+     */
+    @Test
+    @DisplayName("#1212: optional properties are nullable — the wire sends null, not absence")
+    void optionalPropertiesAreNullable() throws Exception {
+        MvcResult result = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode spec = objectMapper.readTree(result.getResponse().getContentAsByteArray());
+        JsonNode schemas = spec.path("components").path("schemas");
+
+        List<String> offenders = new ArrayList<>();
+        int optionalChecked = 0;
+        for (String name : iterableOf(schemas.propertyNames())) {
+            JsonNode schema = schemas.path(name);
+            Set<String> requiredNames = new TreeSet<>();
+            schema.path("required").forEach(n -> requiredNames.add(n.asText()));
+            JsonNode properties = schema.path("properties");
+            for (String prop : iterableOf(properties.propertyNames())) {
+                optionalChecked++;
+                if (requiredNames.contains(prop)) {
+                    continue;
+                }
+                JsonNode ps = properties.path(prop);
+                if (ps.has("$ref")) {
+                    // A bare $ref cannot carry sibling keywords; the wrapper
+                    // shapes are asserted by nullableOptionalRefPropertiesAreWrapped.
+                    continue;
+                }
+                boolean nullable = ps.path("nullable").asBoolean(false)
+                        || (ps.path("type").isArray() && toStringList(ps.path("type")).contains("null"))
+                        || ps.has("anyOf") || ps.has("oneOf");
+                if (!nullable) {
+                    offenders.add(name + "." + prop);
+                }
+            }
+        }
+        assertThat(optionalChecked).isGreaterThan(900);
+        assertThat(offenders)
+                .as("optional non-nullable properties (first 20): %s", offenders.stream().limit(20).toList()).isEmpty();
+    }
+
+    /**
+     * #1212, the {@code $ref} half: an optional property whose schema is a bare
+     * reference cannot carry {@code nullable} as a sibling keyword in the generated
+     * document, so the customizer wraps it (anyOf over $ref and a null type).
+     * Whatever shape the wrapper takes, the property must accept null.
+     */
+    @Test
+    @DisplayName("#1212: optional $ref properties accept null")
+    void nullableOptionalRefPropertiesAreWrapped() throws Exception {
+        MvcResult result = mockMvc.perform(get("/v3/api-docs").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode spec = objectMapper.readTree(result.getResponse().getContentAsByteArray());
+        JsonNode schemas = spec.path("components").path("schemas");
+
+        List<String> offenders = new ArrayList<>();
+        for (String name : iterableOf(schemas.propertyNames())) {
+            JsonNode schema = schemas.path(name);
+            Set<String> requiredNames = new TreeSet<>();
+            schema.path("required").forEach(n -> requiredNames.add(n.asText()));
+            JsonNode properties = schema.path("properties");
+            for (String prop : iterableOf(properties.propertyNames())) {
+                if (requiredNames.contains(prop)) {
+                    continue;
+                }
+                JsonNode ps = properties.path(prop);
+                if (!ps.has("$ref")) {
+                    continue;
+                }
+                boolean nullable = ps.path("nullable").asBoolean(false)
+                        || (ps.path("type").isArray() && toStringList(ps.path("type")).contains("null"))
+                        || ps.has("anyOf") || ps.has("oneOf");
+                if (!nullable) {
+                    offenders.add(name + "." + prop);
+                }
+            }
+        }
+        assertThat(offenders).as("optional non-nullable $ref properties: %s", offenders).isEmpty();
+    }
+
+    private static List<String> iterableOf(java.util.Collection<String> names) {
+        return new ArrayList<>(names);
+    }
+
+    private static List<String> toStringList(JsonNode array) {
+        List<String> out = new ArrayList<>();
+        array.forEach(n -> out.add(n.asText()));
+        return out;
+    }
+    /**
      * Compares required-fields and, per property, the constraint keywords — by
      * name, so a keyword present on one face and absent on the other fails rather
      * than passing a substring check.
@@ -229,7 +327,17 @@ class OpenApiSpecIntegrationTest {
         for (String keyword : List.of("type", "minLength", "maxLength", "minimum", "maximum", "pattern")) {
             JsonNode value = property.path(keyword);
             if (!value.isMissingNode()) {
-                constraints.put(keyword, value.asText());
+                // #1212: a nullable property carries `type` as a JSON array
+                // (["string", "null"]); sort and join so the twin comparison
+                // stays a set comparison, not a serialization-order one.
+                if (value.isArray()) {
+                    List<String> items = new ArrayList<>();
+                    value.forEach(n -> items.add(n.asText()));
+                    items.sort(String::compareTo);
+                    constraints.put(keyword, String.join(",", items));
+                } else {
+                    constraints.put(keyword, value.asText());
+                }
             }
         }
         return constraints;
