@@ -2826,26 +2826,26 @@ export interface components {
     schemas: {
         UpsertPolicyRequest: {
             /** Format: uuid */
-            credentialId?: string | null;
+            credentialId?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
-            models?: string[] | null;
+            providerProductId?: string;
+            models?: string[];
         };
         PolicyView: {
-            configured?: boolean | null;
+            configured?: boolean;
             /** Format: uuid */
-            projectId?: string | null;
+            projectId?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
-            providerProductCode?: string | null;
-            providerProductName?: string | null;
+            providerProductId?: string;
+            providerProductCode?: string;
+            providerProductName?: string;
             /** Format: uuid */
-            credentialId?: string | null;
-            credentialName?: string | null;
-            models?: string[] | null;
+            credentialId?: string;
+            credentialName?: string;
+            models?: string[];
             /** Format: date-time */
-            updatedAt?: string | null;
-            warning?: string | null;
+            updatedAt?: string;
+            warning?: string;
         };
         SkillAccessScopeRequest: {
             scopeType: string;
@@ -2854,30 +2854,30 @@ export interface components {
         };
         SkillAccess: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            skillId?: string | null;
-            scopeType?: string | null;
+            skillId?: string;
+            scopeType?: string;
             /** Format: uuid */
-            scopeId?: string | null;
+            scopeId?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         RetentionConfigUpdateRequest: {
-            enabled?: boolean | null;
+            enabled?: boolean;
             /** Format: int32 */
-            maxContentBytes?: number | null;
+            maxContentBytes?: number;
         };
         RetentionConfig: {
-            enabled?: boolean | null;
-            contentScope?: string | null;
-            keyVersion?: string | null;
+            enabled?: boolean;
+            contentScope?: string;
+            keyVersion?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: int32 */
-            maxContentBytes?: number | null;
+            maxContentBytes?: number;
         };
         UpsertQuotaRuleRequest: {
             /** @enum {string} */
@@ -2891,66 +2891,66 @@ export interface components {
             /** Format: int64 */
             limitValue: number;
             /** Format: int32 */
-            warnPercent?: number | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | null;
-            /** @enum {string|null} */
-            action?: "ALERT" | "REJECT" | null;
+            warnPercent?: number;
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED";
+            /** @enum {string} */
+            action?: "ALERT" | "REJECT";
         };
         PricingGap: {
             /** Format: int64 */
-            inputTokens?: number | null;
+            inputTokens?: number;
             /** Format: int64 */
-            outputTokens?: number | null;
+            outputTokens?: number;
             /** Format: int64 */
-            cacheReadTokens?: number | null;
+            cacheReadTokens?: number;
             /** Format: int64 */
-            cacheCreationTokens?: number | null;
+            cacheCreationTokens?: number;
             /** Format: int64 */
-            unpricedEvents?: number | null;
+            unpricedEvents?: number;
             /** Format: int64 */
-            unavailableEvents?: number | null;
+            unavailableEvents?: number;
             /** Format: int64 */
-            unpricedHitEvents?: number | null;
-            empty?: boolean | null;
+            unpricedHitEvents?: number;
+            empty?: boolean;
         };
         QuotaRuleView: {
             /** Format: uuid */
-            id?: string | null;
-            /** @enum {string|null} */
-            scopeType?: "USER" | "PROJECT" | null;
+            id?: string;
+            /** @enum {string} */
+            scopeType?: "USER" | "PROJECT";
             /** Format: uuid */
-            scopeId?: string | null;
-            scopeName?: string | null;
-            scopeTag?: string | null;
-            /** @enum {string|null} */
-            metric?: "TOKENS" | "REQUESTS" | "COST" | null;
-            /** @enum {string|null} */
-            period?: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | null;
-            /** @enum {string|null} */
-            action?: "ALERT" | "REJECT" | null;
+            scopeId?: string;
+            scopeName?: string;
+            scopeTag?: string;
+            /** @enum {string} */
+            metric?: "TOKENS" | "REQUESTS" | "COST";
+            /** @enum {string} */
+            period?: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
+            /** @enum {string} */
+            action?: "ALERT" | "REJECT";
             /** Format: int64 */
-            limitValue?: number | null;
+            limitValue?: number;
             /** Format: int32 */
-            warnPercent?: number | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | null;
-            used?: number | null;
-            usedPct?: number | null;
-            level?: string | null;
-            /** @enum {string|null} */
-            pricingStatus?: "COMPLETE" | "PARTIAL" | "UNAVAILABLE" | null;
-            unpriced?: components["schemas"]["PricingGap"] | null;
+            warnPercent?: number;
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED";
+            used?: number;
+            usedPct?: number;
+            level?: string;
+            /** @enum {string} */
+            pricingStatus?: "COMPLETE" | "PARTIAL" | "UNAVAILABLE";
+            unpriced?: components["schemas"]["PricingGap"];
             /** Format: date-time */
-            windowFrom?: string | null;
+            windowFrom?: string;
             /** Format: date-time */
-            windowTo?: string | null;
+            windowTo?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
         };
         ConfigureQuotaDefaultTemplateRequest: {
             /** @enum {string} */
@@ -2961,162 +2961,162 @@ export interface components {
             limitValue: number;
         };
         QuotaDefaultTemplateView: {
-            enabled?: boolean | null;
-            /** @enum {string|null} */
-            metric?: "TOKENS" | "REQUESTS" | "COST" | null;
-            /** @enum {string|null} */
-            period?: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | null;
+            enabled?: boolean;
+            /** @enum {string} */
+            metric?: "TOKENS" | "REQUESTS" | "COST";
+            /** @enum {string} */
+            period?: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
             /** Format: int64 */
-            limitValue?: number | null;
+            limitValue?: number;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: uuid */
-            updatedBy?: string | null;
+            updatedBy?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         PutBudgetRequest: {
             month: string;
             amount: number;
-            currency?: string | null;
-            alertThresholdPct?: number | null;
+            currency?: string;
+            alertThresholdPct?: number;
         };
         BudgetView: {
             /** Format: uuid */
-            projectId?: string | null;
-            projectCode?: string | null;
-            projectName?: string | null;
-            month?: string | null;
-            amount?: number | null;
-            currency?: string | null;
-            alertThresholdPct?: number | null;
-            status?: string | null;
-            spent?: number | null;
-            spentPct?: number | null;
-            level?: string | null;
+            projectId?: string;
+            projectCode?: string;
+            projectName?: string;
+            month?: string;
+            amount?: number;
+            currency?: string;
+            alertThresholdPct?: number;
+            status?: string;
+            spent?: number;
+            spentPct?: number;
+            level?: string;
         };
         UpstreamTimeoutRequest: {
             /** Format: int32 */
-            upstreamTimeoutMs?: number | null;
+            upstreamTimeoutMs?: number;
         };
         McpService: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
-            name?: string | null;
-            description?: string | null;
-            endpoint?: string | null;
-            transport?: string | null;
-            status?: string | null;
-            healthStatus?: string | null;
+            tenantId?: string;
+            name?: string;
+            description?: string;
+            endpoint?: string;
+            transport?: string;
+            status?: string;
+            healthStatus?: string;
             /** Format: date-time */
-            healthCheckedAt?: string | null;
+            healthCheckedAt?: string;
             /** Format: int32 */
-            consecutiveFailures?: number | null;
+            consecutiveFailures?: number;
             /** Format: int32 */
-            consecutiveSuccesses?: number | null;
+            consecutiveSuccesses?: number;
             /** Format: int32 */
-            checkIntervalSeconds?: number | null;
+            checkIntervalSeconds?: number;
             /** Format: int32 */
-            checkTimeoutSeconds?: number | null;
+            checkTimeoutSeconds?: number;
             /** Format: int32 */
-            failThreshold?: number | null;
+            failThreshold?: number;
             /** Format: int32 */
-            recoverThreshold?: number | null;
-            checkPath?: string | null;
+            recoverThreshold?: number;
+            checkPath?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: uuid */
-            createdBy?: string | null;
+            createdBy?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
-            backendAuthMode?: string | null;
+            updatedAt?: string;
+            backendAuthMode?: string;
             /** Format: date-time */
-            backendSecretUpdatedAt?: string | null;
+            backendSecretUpdatedAt?: string;
             /** Format: int32 */
-            upstreamTimeoutMs?: number | null;
-            checkMode?: string | null;
+            upstreamTimeoutMs?: number;
+            checkMode?: string;
         };
         ToolRetryPolicyRequest: {
-            retryEnabled?: boolean | null;
+            retryEnabled?: boolean;
             /** Format: int32 */
-            retryMax?: number | null;
-            retryConditions?: string[] | null;
-            idempotencyConfirmed?: boolean | null;
+            retryMax?: number;
+            retryConditions?: string[];
+            idempotencyConfirmed?: boolean;
         };
         McpToolRetryPolicy: {
-            retryEnabled?: boolean | null;
+            retryEnabled?: boolean;
             /** Format: int32 */
-            retryMax?: number | null;
-            retryConditions?: ("SERVER_5XX" | "CONNECTION_FAILURE" | "TIMEOUT")[] | null;
-            idempotencyConfirmed?: boolean | null;
+            retryMax?: number;
+            retryConditions?: ("SERVER_5XX" | "CONNECTION_FAILURE" | "TIMEOUT")[];
+            idempotencyConfirmed?: boolean;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
         };
         ResiliencePolicyRequest: {
-            retryEnabled?: boolean | null;
+            retryEnabled?: boolean;
             /** Format: int32 */
-            retryMax?: number | null;
-            retryConditions?: string[] | null;
-            idempotencyConfirmed?: boolean | null;
-            breakerEnabled?: boolean | null;
+            retryMax?: number;
+            retryConditions?: string[];
+            idempotencyConfirmed?: boolean;
+            breakerEnabled?: boolean;
             /** Format: int32 */
-            breakerWindowSeconds?: number | null;
+            breakerWindowSeconds?: number;
             /** Format: int32 */
-            breakerMinRequests?: number | null;
-            breakerErrorEnabled?: boolean | null;
+            breakerMinRequests?: number;
+            breakerErrorEnabled?: boolean;
             /** Format: int32 */
-            breakerErrorRatio?: number | null;
-            breakerErrorStatusCodes?: number[] | null;
-            breakerSlowEnabled?: boolean | null;
+            breakerErrorRatio?: number;
+            breakerErrorStatusCodes?: number[];
+            breakerSlowEnabled?: boolean;
             /** Format: int32 */
-            breakerSlowCallMs?: number | null;
+            breakerSlowCallMs?: number;
             /** Format: int32 */
-            breakerSlowRatio?: number | null;
+            breakerSlowRatio?: number;
             /** Format: int32 */
-            breakerOpenSeconds?: number | null;
+            breakerOpenSeconds?: number;
             /** Format: int32 */
-            breakerProbeCount?: number | null;
+            breakerProbeCount?: number;
             /** Format: int32 */
-            breakerProbeSuccess?: number | null;
-            breakerSkipRetry?: boolean | null;
+            breakerProbeSuccess?: number;
+            breakerSkipRetry?: boolean;
         };
         McpResiliencePolicy: {
-            retryEnabled?: boolean | null;
+            retryEnabled?: boolean;
             /** Format: int32 */
-            retryMax?: number | null;
-            retryConditions?: ("SERVER_5XX" | "CONNECTION_FAILURE" | "TIMEOUT")[] | null;
-            idempotencyConfirmed?: boolean | null;
-            breakerEnabled?: boolean | null;
+            retryMax?: number;
+            retryConditions?: ("SERVER_5XX" | "CONNECTION_FAILURE" | "TIMEOUT")[];
+            idempotencyConfirmed?: boolean;
+            breakerEnabled?: boolean;
             /** Format: int32 */
-            breakerWindowSeconds?: number | null;
+            breakerWindowSeconds?: number;
             /** Format: int32 */
-            breakerMinRequests?: number | null;
-            breakerErrorEnabled?: boolean | null;
+            breakerMinRequests?: number;
+            breakerErrorEnabled?: boolean;
             /** Format: int32 */
-            breakerErrorRatio?: number | null;
-            breakerErrorStatusCodes?: number[] | null;
-            breakerSlowEnabled?: boolean | null;
+            breakerErrorRatio?: number;
+            breakerErrorStatusCodes?: number[];
+            breakerSlowEnabled?: boolean;
             /** Format: int32 */
-            breakerSlowCallMs?: number | null;
+            breakerSlowCallMs?: number;
             /** Format: int32 */
-            breakerSlowRatio?: number | null;
+            breakerSlowRatio?: number;
             /** Format: int32 */
-            breakerOpenSeconds?: number | null;
+            breakerOpenSeconds?: number;
             /** Format: int32 */
-            breakerProbeCount?: number | null;
+            breakerProbeCount?: number;
             /** Format: int32 */
-            breakerProbeSuccess?: number | null;
-            breakerSkipRetry?: boolean | null;
+            breakerProbeSuccess?: number;
+            breakerSkipRetry?: boolean;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
         };
         BackendAuthRequest: {
             mode: string;
-            secret?: string | null;
+            secret?: string;
         };
         SetMcpAccessModeRequest: {
             /** @enum {string} */
@@ -3124,29 +3124,29 @@ export interface components {
         };
         ConsumerRef: {
             /** Format: uuid */
-            id?: string | null;
-            name?: string | null;
+            id?: string;
+            name?: string;
         };
         McpAccessView: {
             /** Format: uuid */
-            serviceId?: string | null;
-            serviceName?: string | null;
-            /** @enum {string|null} */
-            mode?: "NONE" | "ALLOW" | "DENY" | null;
-            serverConsumers?: components["schemas"]["ConsumerRef"][] | null;
-            tools?: components["schemas"]["ToolAccess"][] | null;
+            serviceId?: string;
+            serviceName?: string;
+            /** @enum {string} */
+            mode?: "NONE" | "ALLOW" | "DENY";
+            serverConsumers?: components["schemas"]["ConsumerRef"][];
+            tools?: components["schemas"]["ToolAccess"][];
         };
         ToolAccess: {
             /** Format: uuid */
-            toolId?: string | null;
-            toolName?: string | null;
-            /** @enum {string|null} */
-            mode?: "NONE" | "ALLOW" | "DENY" | null;
-            consumers?: components["schemas"]["ConsumerRef"][] | null;
+            toolId?: string;
+            toolName?: string;
+            /** @enum {string} */
+            mode?: "NONE" | "ALLOW" | "DENY";
+            consumers?: components["schemas"]["ConsumerRef"][];
         };
         SetMcpAccessGrantsRequest: {
             /** Format: uuid */
-            toolId?: string | null;
+            toolId?: string;
             /** @enum {string} */
             mode: "NONE" | "ALLOW" | "DENY";
             consumerIds: string[];
@@ -3155,142 +3155,142 @@ export interface components {
             group: string;
             key: string;
             value: string;
-            description?: string | null;
+            description?: string;
         };
         ConfigEntry: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
-            groupName?: string | null;
-            key?: string | null;
-            value?: string | null;
-            description?: string | null;
+            tenantId?: string;
+            groupName?: string;
+            key?: string;
+            value?: string;
+            description?: string;
             /** Format: uuid */
-            updatedBy?: string | null;
+            updatedBy?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         SetJwtKeyRequest: {
             publicKeyPem: string;
         };
         ApiConsumerView: {
             /** Format: uuid */
-            id?: string | null;
-            name?: string | null;
-            keyPrefix?: string | null;
-            status?: string | null;
-            jwtKeyFingerprint?: string | null;
+            id?: string;
+            name?: string;
+            keyPrefix?: string;
+            status?: string;
+            jwtKeyFingerprint?: string;
             /** Format: date-time */
-            jwtKeySetAt?: string | null;
+            jwtKeySetAt?: string;
             /** Format: date-time */
-            createdAt?: string | null;
-            capabilities?: string[] | null;
+            createdAt?: string;
+            capabilities?: string[];
             /** Format: date-time */
-            expiresAt?: string | null;
+            expiresAt?: string;
         };
         CreateVirtualKeyRequest: {
-            name?: string | null;
+            name?: string;
             /** Format: uuid */
             projectId: string;
-            projectIds?: string[] | null;
+            projectIds?: string[];
             /** Format: uuid */
             providerProductId: string;
             /** Format: uuid */
             credentialGrantId: string;
             /** @enum {string} */
             purpose: "CLAUDE_CODE" | "CLAUDE_DESKTOP" | "CODEX" | "CUSTOM";
-            allowedModels?: string[] | null;
-            cachePolicy?: string | null;
+            allowedModels?: string[];
+            cachePolicy?: string;
         };
         BoundProjectView: {
             /** Format: uuid */
-            projectId?: string | null;
-            projectTag?: string | null;
+            projectId?: string;
+            projectTag?: string;
         };
         CreateVirtualKeyResponse: {
             /** Format: uuid */
-            id?: string | null;
-            secret?: string | null;
-            baseUrl?: string | null;
-            display?: string | null;
-            shownOnce?: boolean | null;
+            id?: string;
+            secret?: string;
+            baseUrl?: string;
+            display?: string;
+            shownOnce?: boolean;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: int64 */
-            version?: number | null;
-            boundProjects?: components["schemas"]["BoundProjectView"][] | null;
+            version?: number;
+            boundProjects?: components["schemas"]["BoundProjectView"][];
         };
         VirtualKeyView: {
             /** Format: uuid */
-            id?: string | null;
-            name?: string | null;
-            /** @enum {string|null} */
-            purpose?: "CLAUDE_CODE" | "CLAUDE_DESKTOP" | "CODEX" | "CUSTOM" | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "ROTATING" | "REVOKED" | "DISABLED" | null;
-            displayPrefix?: string | null;
-            lastFour?: string | null;
-            display?: string | null;
-            modelIds?: string[] | null;
+            id?: string;
+            name?: string;
+            /** @enum {string} */
+            purpose?: "CLAUDE_CODE" | "CLAUDE_DESKTOP" | "CODEX" | "CUSTOM";
+            /** @enum {string} */
+            status?: "ACTIVE" | "ROTATING" | "REVOKED" | "DISABLED";
+            displayPrefix?: string;
+            lastFour?: string;
+            display?: string;
+            modelIds?: string[];
             /** Format: uuid */
-            projectId?: string | null;
-            projectTag?: string | null;
-            boundProjects?: components["schemas"]["BoundProjectView"][] | null;
-            cachePolicy?: string | null;
-            baseUrl?: string | null;
+            projectId?: string;
+            projectTag?: string;
+            boundProjects?: components["schemas"]["BoundProjectView"][];
+            cachePolicy?: string;
+            baseUrl?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            lastUsedAt?: string | null;
+            lastUsedAt?: string;
             /** Format: date-time */
-            revokedAt?: string | null;
+            revokedAt?: string;
         };
         SubmitModelApprovalRequest: {
             /** Format: uuid */
             virtualKeyId: string;
             modelId: string;
-            reason?: string | null;
+            reason?: string;
         };
         ModelApprovalView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            virtualKeyId?: string | null;
-            keyName?: string | null;
-            keyDisplay?: string | null;
-            projectTag?: string | null;
-            modelId?: string | null;
-            reason?: string | null;
-            /** @enum {string|null} */
-            status?: "PENDING" | "APPROVED" | "REJECTED" | null;
+            virtualKeyId?: string;
+            keyName?: string;
+            keyDisplay?: string;
+            projectTag?: string;
+            modelId?: string;
+            reason?: string;
+            /** @enum {string} */
+            status?: "PENDING" | "APPROVED" | "REJECTED";
             /** Format: uuid */
-            requesterId?: string | null;
-            requesterName?: string | null;
-            reviewNote?: string | null;
-            reviewedByName?: string | null;
+            requesterId?: string;
+            requesterName?: string;
+            reviewNote?: string;
+            reviewedByName?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         RegisterRequest: {
             username: string;
-            displayName?: string | null;
+            displayName?: string;
             password: string;
         };
         LoginResponse: {
-            id?: string | null;
-            username?: string | null;
-            displayName?: string | null;
-            role?: string | null;
-            mustChangePassword?: boolean | null;
+            id?: string;
+            username?: string;
+            displayName?: string;
+            role?: string;
+            mustChangePassword?: boolean;
             /** Format: date-time */
-            sessionExpiresAt?: string | null;
+            sessionExpiresAt?: string;
         };
         PasswordChangeRequest: {
             currentPassword: string;
@@ -3306,468 +3306,468 @@ export interface components {
             displayName: string;
         };
         BootstrapResponse: {
-            userId?: string | null;
-            username?: string | null;
-            temporaryPassword?: string | null;
-            shownOnce?: boolean | null;
+            userId?: string;
+            username?: string;
+            temporaryPassword?: string;
+            shownOnce?: boolean;
             /** Format: date-time */
-            sessionExpiresAt?: string | null;
+            sessionExpiresAt?: string;
         };
         WebhookCreateRequest: {
             name: string;
             url: string;
             secret: string;
             /** Format: int32 */
-            timeoutMs?: number | null;
+            timeoutMs?: number;
         };
         WebhookEndpointView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
-            name?: string | null;
-            url?: string | null;
-            enabled?: boolean | null;
+            tenantId?: string;
+            name?: string;
+            url?: string;
+            enabled?: boolean;
             /** Format: int32 */
-            timeoutMs?: number | null;
+            timeoutMs?: number;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         TestResult: {
             /** Format: int32 */
-            httpStatus?: number | null;
-            errorMessage?: string | null;
+            httpStatus?: number;
+            errorMessage?: string;
         };
         UserCreateRequest: {
-            username?: string | null;
-            displayName?: string | null;
-            /** @enum {string|null} */
-            role?: "SYSTEM_ADMIN" | "USER" | null;
+            username?: string;
+            displayName?: string;
+            /** @enum {string} */
+            role?: "SYSTEM_ADMIN" | "USER";
         };
         AdminUserView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
-            username?: string | null;
-            displayName?: string | null;
-            /** @enum {string|null} */
-            role?: "SYSTEM_ADMIN" | "USER" | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | "LOCKED" | null;
-            mustChangePassword?: boolean | null;
+            tenantId?: string;
+            username?: string;
+            displayName?: string;
+            /** @enum {string} */
+            role?: "SYSTEM_ADMIN" | "USER";
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED" | "LOCKED";
+            mustChangePassword?: boolean;
             /** Format: int32 */
-            failedLoginCount?: number | null;
+            failedLoginCount?: number;
             /** Format: date-time */
-            lockedUntil?: string | null;
+            lockedUntil?: string;
             /** Format: date-time */
-            lastLoginAt?: string | null;
+            lastLoginAt?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         UserCreated: {
-            user?: components["schemas"]["AdminUserView"] | null;
-            temporaryPassword?: string | null;
+            user?: components["schemas"]["AdminUserView"];
+            temporaryPassword?: string;
         };
         UserPasswordReset: {
-            user?: components["schemas"]["AdminUserView"] | null;
-            temporaryPassword?: string | null;
+            user?: components["schemas"]["AdminUserView"];
+            temporaryPassword?: string;
         };
         UsagePriceBackfillResult: {
             /** Format: int64 */
-            scanned?: number | null;
+            scanned?: number;
             /** Format: int64 */
-            complete?: number | null;
+            complete?: number;
             /** Format: int64 */
-            partial?: number | null;
+            partial?: number;
             /** Format: int64 */
-            unavailable?: number | null;
+            unavailable?: number;
             /** Format: int64 */
-            baseCostFilled?: number | null;
+            baseCostFilled?: number;
             /** Format: int64 */
-            reclassified?: number | null;
+            reclassified?: number;
         };
         DeletionRequest: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: int64 */
-            previewCount?: number | null;
-            confirmToken?: string | null;
+            previewCount?: number;
+            confirmToken?: string;
             /** Format: date-time */
-            expiresAt?: string | null;
+            expiresAt?: string;
         };
         ConfirmRequest: {
-            confirmToken?: string | null;
+            confirmToken?: string;
         };
         UsageDeletionView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            requestedBy?: string | null;
+            requestedBy?: string;
             /** Format: date-time */
-            periodFrom?: string | null;
+            periodFrom?: string;
             /** Format: date-time */
-            periodTo?: string | null;
+            periodTo?: string;
             /** Format: int64 */
-            previewCount?: number | null;
-            /** @enum {string|null} */
-            status?: "PENDING_CONFIRMATION" | "CONFIRMED" | "EXECUTED" | "EXPIRED" | null;
+            previewCount?: number;
+            /** @enum {string} */
+            status?: "PENDING_CONFIRMATION" | "CONFIRMED" | "EXECUTED" | "EXPIRED";
             /** Format: int64 */
-            deletedCount?: number | null;
+            deletedCount?: number;
             /** Format: date-time */
-            executedAt?: string | null;
+            executedAt?: string;
             /** Format: date-time */
-            expiresAt?: string | null;
+            expiresAt?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         UsageAdjustmentRequest: {
-            gatewayRequestId?: string | null;
+            gatewayRequestId?: string;
             /** Format: int64 */
-            inputTokensDelta?: number | null;
+            inputTokensDelta?: number;
             /** Format: int64 */
-            outputTokensDelta?: number | null;
+            outputTokensDelta?: number;
             /** Format: int64 */
-            cacheReadTokensDelta?: number | null;
+            cacheReadTokensDelta?: number;
             /** Format: int64 */
-            cacheCreationTokensDelta?: number | null;
-            reason?: string | null;
-            reasonCode?: string | null;
+            cacheCreationTokensDelta?: number;
+            reason?: string;
+            reasonCode?: string;
             /** Format: uuid */
-            reversalOfId?: string | null;
-            idempotencyKey?: string | null;
+            reversalOfId?: string;
+            idempotencyKey?: string;
         };
         UsageAdjustmentView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            usageEventId?: string | null;
-            adjustmentType?: string | null;
+            usageEventId?: string;
+            adjustmentType?: string;
             /** Format: int64 */
-            inputTokensDelta?: number | null;
+            inputTokensDelta?: number;
             /** Format: int64 */
-            outputTokensDelta?: number | null;
+            outputTokensDelta?: number;
             /** Format: int64 */
-            cacheReadTokensDelta?: number | null;
+            cacheReadTokensDelta?: number;
             /** Format: int64 */
-            cacheCreationTokensDelta?: number | null;
-            amountDelta?: number | null;
-            currencyCode?: string | null;
-            reason?: string | null;
-            reasonCode?: string | null;
+            cacheCreationTokensDelta?: number;
+            amountDelta?: number;
+            currencyCode?: string;
+            reason?: string;
+            reasonCode?: string;
             /** Format: uuid */
-            reconciliationRowId?: string | null;
+            reconciliationRowId?: string;
             /** Format: uuid */
-            reversalOfId?: string | null;
+            reversalOfId?: string;
             /** Format: uuid */
-            createdBy?: string | null;
+            createdBy?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         TeamCreateRequest: {
             name: string;
-            description?: string | null;
+            description?: string;
         };
         Team: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
-            name?: string | null;
-            description?: string | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | null;
+            tenantId?: string;
+            name?: string;
+            description?: string;
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED";
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         TeamMemberRequest: {
             /** Format: uuid */
-            userId?: string | null;
+            userId?: string;
         };
         SubscriptionCreateRequest: {
             /** Format: uuid */
-            providerProductId?: string | null;
-            name?: string | null;
-            /** @enum {string|null} */
-            billingMode?: "PAYG" | "FIXED_SUBSCRIPTION" | "TOKEN_PACKAGE" | "CREDIT_POOL" | "HYBRID" | null;
-            /** @enum {string|null} */
-            planScope?: "NONE" | "PERSONAL" | "TEAM" | "ENTERPRISE" | null;
-            subscriptionPrice?: number | null;
-            currency?: string | null;
+            providerProductId?: string;
+            name?: string;
+            /** @enum {string} */
+            billingMode?: "PAYG" | "FIXED_SUBSCRIPTION" | "TOKEN_PACKAGE" | "CREDIT_POOL" | "HYBRID";
+            /** @enum {string} */
+            planScope?: "NONE" | "PERSONAL" | "TEAM" | "ENTERPRISE";
+            subscriptionPrice?: number;
+            currency?: string;
             /** Format: int64 */
-            quotaTotal?: number | null;
-            quotaUnit?: string | null;
+            quotaTotal?: number;
+            quotaUnit?: string;
             /** Format: date-time */
-            periodStart?: string | null;
+            periodStart?: string;
             /** Format: date-time */
-            periodEnd?: string | null;
+            periodEnd?: string;
             /** Format: date-time */
-            renewalAt?: string | null;
+            renewalAt?: string;
         };
         UpstreamSubscription: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
-            name?: string | null;
-            externalAccountRef?: string | null;
-            /** @enum {string|null} */
-            billingMode?: "PAYG" | "FIXED_SUBSCRIPTION" | "TOKEN_PACKAGE" | "CREDIT_POOL" | "HYBRID" | null;
-            /** @enum {string|null} */
-            planScope?: "NONE" | "PERSONAL" | "TEAM" | "ENTERPRISE" | null;
-            subscriptionPrice?: number | null;
-            currency?: string | null;
+            providerProductId?: string;
+            name?: string;
+            externalAccountRef?: string;
+            /** @enum {string} */
+            billingMode?: "PAYG" | "FIXED_SUBSCRIPTION" | "TOKEN_PACKAGE" | "CREDIT_POOL" | "HYBRID";
+            /** @enum {string} */
+            planScope?: "NONE" | "PERSONAL" | "TEAM" | "ENTERPRISE";
+            subscriptionPrice?: number;
+            currency?: string;
             /** Format: date-time */
-            periodStart?: string | null;
+            periodStart?: string;
             /** Format: date-time */
-            periodEnd?: string | null;
+            periodEnd?: string;
             /** Format: date-time */
-            renewalAt?: string | null;
+            renewalAt?: string;
             /** Format: int64 */
-            quotaTotal?: number | null;
-            quotaUnit?: string | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "EXPIRED" | "CANCELLED" | "SUSPENDED" | null;
+            quotaTotal?: number;
+            quotaUnit?: string;
+            /** @enum {string} */
+            status?: "ACTIVE" | "EXPIRED" | "CANCELLED" | "SUSPENDED";
             /** Format: date-time */
-            lastStatusSyncAt?: string | null;
-            /** @enum {string|null} */
-            statusSource?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "MANUAL_UNKNOWN" | null;
+            lastStatusSyncAt?: string;
+            /** @enum {string} */
+            statusSource?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "MANUAL_UNKNOWN";
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         SeatRequest: {
-            externalSeatRef?: string | null;
-            displayName?: string | null;
+            externalSeatRef?: string;
+            displayName?: string;
             /** Format: uuid */
-            assignedUserId?: string | null;
+            assignedUserId?: string;
         };
         SeatView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            subscriptionId?: string | null;
-            externalSeatRef?: string | null;
+            subscriptionId?: string;
+            externalSeatRef?: string;
             /** Format: uuid */
-            assignedUserId?: string | null;
-            username?: string | null;
-            userDisplay?: string | null;
-            displayName?: string | null;
-            seatStatus?: string | null;
+            assignedUserId?: string;
+            username?: string;
+            userDisplay?: string;
+            displayName?: string;
+            seatStatus?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
         };
         QuotaSnapshot: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            subscriptionId?: string | null;
+            subscriptionId?: string;
             /** Format: uuid */
-            seatId?: string | null;
+            seatId?: string;
             /** Format: uuid */
-            credentialId?: string | null;
-            /** @enum {string|null} */
-            windowType?: "PERIOD" | "ROLLING_5H" | "WEEKLY" | "MONTHLY" | "UNKNOWN" | null;
-            total?: number | null;
-            used?: number | null;
-            remaining?: number | null;
-            /** @enum {string|null} */
-            unit?: "POINTS" | "TOKENS" | "REQUESTS" | "CURRENCY" | "UNKNOWN" | null;
-            sharedPool?: boolean | null;
-            /** @enum {string|null} */
-            source?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "UNAVAILABLE" | null;
-            providerStatusJson?: string | null;
+            credentialId?: string;
+            /** @enum {string} */
+            windowType?: "PERIOD" | "ROLLING_5H" | "WEEKLY" | "MONTHLY" | "UNKNOWN";
+            total?: number;
+            used?: number;
+            remaining?: number;
+            /** @enum {string} */
+            unit?: "POINTS" | "TOKENS" | "REQUESTS" | "CURRENCY" | "UNKNOWN";
+            sharedPool?: boolean;
+            /** @enum {string} */
+            source?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "UNAVAILABLE";
+            providerStatusJson?: string;
             /** Format: date-time */
-            syncedAt?: string | null;
-            errorMessage?: string | null;
+            syncedAt?: string;
+            errorMessage?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         CostAllocation: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            subscriptionId?: string | null;
+            subscriptionId?: string;
             /** Format: date-time */
-            periodStart?: string | null;
+            periodStart?: string;
             /** Format: date-time */
-            periodEnd?: string | null;
-            /** @enum {string|null} */
-            targetType?: "PROJECT" | "USER" | null;
+            periodEnd?: string;
+            /** @enum {string} */
+            targetType?: "PROJECT" | "USER";
             /** Format: uuid */
-            targetId?: string | null;
-            fixedCost?: number | null;
-            usageCost?: number | null;
+            targetId?: string;
+            fixedCost?: number;
+            usageCost?: number;
             /** Format: int64 */
-            weightTokens?: number | null;
-            allocatedAmount?: number | null;
-            currency?: string | null;
-            algorithmVersion?: string | null;
+            weightTokens?: number;
+            allocatedAmount?: number;
+            currency?: string;
+            algorithmVersion?: string;
             /** Format: date-time */
-            generatedAt?: string | null;
+            generatedAt?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         SkillView: {
             /** Format: uuid */
-            id?: string | null;
-            name?: string | null;
-            description?: string | null;
-            version?: string | null;
-            author?: string | null;
-            license?: string | null;
-            tags?: string[] | null;
-            contentSha256?: string | null;
+            id?: string;
+            name?: string;
+            description?: string;
+            version?: string;
+            author?: string;
+            license?: string;
+            tags?: string[];
+            contentSha256?: string;
             /** Format: int64 */
-            contentBytes?: number | null;
-            status?: string | null;
+            contentBytes?: number;
+            status?: string;
             /** Format: date-time */
-            createdAt?: string | null;
-            examples?: string[] | null;
+            createdAt?: string;
+            examples?: string[];
             /** Format: uuid */
-            createdBy?: string | null;
-            createdByName?: string | null;
+            createdBy?: string;
+            createdByName?: string;
         };
         SkillRevisionView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            skillId?: string | null;
+            skillId?: string;
             /** Format: int64 */
-            revision?: number | null;
-            version?: string | null;
-            description?: string | null;
-            author?: string | null;
-            license?: string | null;
-            tags?: string[] | null;
-            examples?: string[] | null;
-            contentSha256?: string | null;
+            revision?: number;
+            version?: string;
+            description?: string;
+            author?: string;
+            license?: string;
+            tags?: string[];
+            examples?: string[];
+            contentSha256?: string;
             /** Format: int64 */
-            contentBytes?: number | null;
+            contentBytes?: number;
             /** Format: uuid */
-            createdBy?: string | null;
+            createdBy?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            activatedAt?: string | null;
+            activatedAt?: string;
         };
         ServiceCreateRequest: {
             name: string;
-            kind?: string | null;
-            description?: string | null;
+            kind?: string;
+            description?: string;
             baseUrl: string;
         };
         InternalService: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
-            name?: string | null;
-            kind?: string | null;
-            description?: string | null;
-            baseUrl?: string | null;
-            status?: string | null;
+            tenantId?: string;
+            name?: string;
+            kind?: string;
+            description?: string;
+            baseUrl?: string;
+            status?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: uuid */
-            createdBy?: string | null;
+            createdBy?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
-            healthStatus?: string | null;
+            updatedAt?: string;
+            healthStatus?: string;
             /** Format: date-time */
-            healthCheckedAt?: string | null;
+            healthCheckedAt?: string;
             /** Format: int32 */
-            consecutiveFailures?: number | null;
+            consecutiveFailures?: number;
             /** Format: int32 */
-            consecutiveSuccesses?: number | null;
+            consecutiveSuccesses?: number;
             /** Format: int32 */
-            checkIntervalSeconds?: number | null;
+            checkIntervalSeconds?: number;
             /** Format: int32 */
-            checkTimeoutSeconds?: number | null;
+            checkTimeoutSeconds?: number;
             /** Format: int32 */
-            failThreshold?: number | null;
+            failThreshold?: number;
             /** Format: int32 */
-            recoverThreshold?: number | null;
-            checkPath?: string | null;
+            recoverThreshold?: number;
+            checkPath?: string;
         };
         ServiceHealthConfigRequest: {
             /** Format: int32 */
-            checkIntervalSeconds?: number | null;
+            checkIntervalSeconds?: number;
             /** Format: int32 */
-            checkTimeoutSeconds?: number | null;
+            checkTimeoutSeconds?: number;
             /** Format: int32 */
-            failThreshold?: number | null;
+            failThreshold?: number;
             /** Format: int32 */
-            recoverThreshold?: number | null;
-            checkPath?: string | null;
+            recoverThreshold?: number;
+            checkPath?: string;
         };
         ProjectCreateRequest: {
             code: string;
             name: string;
-            projectTag?: string | null;
+            projectTag?: string;
         };
         Project: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
-            code?: string | null;
-            name?: string | null;
-            description?: string | null;
-            costCenter?: string | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | null;
-            projectTag?: string | null;
+            tenantId?: string;
+            code?: string;
+            name?: string;
+            description?: string;
+            costCenter?: string;
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED";
+            projectTag?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
-            system?: boolean | null;
+            updatedAt?: string;
+            system?: boolean;
         };
         RepoKeyRequest: {
-            repoKey?: string | null;
+            repoKey?: string;
         };
         ProjectRepoMappingView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            projectId?: string | null;
-            repoKey?: string | null;
+            projectId?: string;
+            repoKey?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         ProjectMemberRequest: {
             /** Format: uuid */
-            userId?: string | null;
+            userId?: string;
         };
         PriceCreateRequest: {
             /** Format: uuid */
@@ -3780,299 +3780,299 @@ export interface components {
         };
         PriceSnapshotView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
-            modelId?: string | null;
-            tokenType?: string | null;
-            currency?: string | null;
-            unitPrice?: number | null;
+            providerProductId?: string;
+            modelId?: string;
+            tokenType?: string;
+            currency?: string;
+            unitPrice?: number;
             /** Format: date-time */
-            effectiveFrom?: string | null;
-            source?: string | null;
+            effectiveFrom?: string;
+            source?: string;
             /** Format: uuid */
-            createdBy?: string | null;
+            createdBy?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         ModelCatalogAddRequest: {
             /** Format: uuid */
             providerProductId: string;
             modelId: string;
-            displayName?: string | null;
+            displayName?: string;
             /** Format: int32 */
-            contextWindow?: number | null;
+            contextWindow?: number;
             /** Format: int32 */
-            maxOutputTokens?: number | null;
+            maxOutputTokens?: number;
         };
         ModelCatalogView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
-            modelId?: string | null;
-            displayName?: string | null;
+            providerProductId?: string;
+            modelId?: string;
+            displayName?: string;
             /** Format: int32 */
-            contextWindow?: number | null;
+            contextWindow?: number;
             /** Format: int32 */
-            maxOutputTokens?: number | null;
-            status?: string | null;
-            source?: string | null;
+            maxOutputTokens?: number;
+            status?: string;
+            source?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         TestRunRequest: {
             /** Format: uuid */
             providerProductId: string;
             modelId: string;
-            prompt?: string | null;
+            prompt?: string;
         };
         ProbeRequest: {
             /** Format: uuid */
             providerProductId: string;
         };
         ReviewModelApprovalRequest: {
-            reviewNote?: string | null;
+            reviewNote?: string;
         };
         McpServiceCreateRequest: {
             name: string;
-            description?: string | null;
+            description?: string;
             endpoint: string;
-            transport?: string | null;
+            transport?: string;
             /** Format: int32 */
-            checkIntervalSeconds?: number | null;
+            checkIntervalSeconds?: number;
             /** Format: int32 */
-            checkTimeoutSeconds?: number | null;
+            checkTimeoutSeconds?: number;
             /** Format: int32 */
-            failThreshold?: number | null;
+            failThreshold?: number;
             /** Format: int32 */
-            recoverThreshold?: number | null;
-            checkPath?: string | null;
+            recoverThreshold?: number;
+            checkPath?: string;
             /** Format: int32 */
-            upstreamTimeoutMs?: number | null;
+            upstreamTimeoutMs?: number;
         };
         McpServiceVerifyView: {
             /** Format: uuid */
-            serviceId?: string | null;
-            reachable?: boolean | null;
-            checkMode?: string | null;
+            serviceId?: string;
+            reachable?: boolean;
+            checkMode?: string;
             /** Format: int64 */
-            latencyMs?: number | null;
-            detail?: string | null;
+            latencyMs?: number;
+            detail?: string;
             /** Format: date-time */
-            checkedAt?: string | null;
+            checkedAt?: string;
         };
         McpToolCreateRequest: {
             toolName: string;
-            description?: string | null;
-            method?: string | null;
+            description?: string;
+            method?: string;
             path: string;
         };
         McpTool: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            mcpServiceId?: string | null;
-            toolName?: string | null;
-            description?: string | null;
-            method?: string | null;
-            path?: string | null;
-            status?: string | null;
+            mcpServiceId?: string;
+            toolName?: string;
+            description?: string;
+            method?: string;
+            path?: string;
+            status?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: uuid */
-            createdBy?: string | null;
+            createdBy?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         PublishRequest: {
-            description?: string | null;
-            method?: string | null;
-            path?: string | null;
+            description?: string;
+            method?: string;
+            path?: string;
         };
         McpToolRevision: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            toolId?: string | null;
+            toolId?: string;
             /** Format: int64 */
-            revision?: number | null;
-            description?: string | null;
-            method?: string | null;
-            path?: string | null;
+            revision?: number;
+            description?: string;
+            method?: string;
+            path?: string;
             /** Format: uuid */
-            createdBy?: string | null;
+            createdBy?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            activatedAt?: string | null;
-            changedFields?: string[] | null;
+            activatedAt?: string;
+            changedFields?: string[];
         };
         JsonNode: unknown;
         ImportResult: {
-            created?: components["schemas"]["McpTool"][] | null;
-            skipped?: components["schemas"]["ImportSkip"][] | null;
-            parseSkips?: components["schemas"]["SkipNote"][] | null;
+            created?: components["schemas"]["McpTool"][];
+            skipped?: components["schemas"]["ImportSkip"][];
+            parseSkips?: components["schemas"]["SkipNote"][];
         };
         ImportSkip: {
-            toolName?: string | null;
-            reason?: string | null;
+            toolName?: string;
+            reason?: string;
         };
         SkipNote: {
-            toolName?: string | null;
-            reason?: string | null;
+            toolName?: string;
+            reason?: string;
         };
         HeaderConditionRequest: {
             name: string;
-            mode?: string | null;
-            value?: string | null;
+            mode?: string;
+            value?: string;
         };
         McpRouteRuleUpsertRequest: {
             name: string;
-            description?: string | null;
+            description?: string;
             /** Format: int32 */
-            priority?: number | null;
-            pathMode?: string | null;
-            pathValue?: string | null;
-            hostMode?: string | null;
-            hostValue?: string | null;
-            methods?: string[] | null;
-            headers?: components["schemas"]["HeaderConditionRequest"][] | null;
+            priority?: number;
+            pathMode?: string;
+            pathValue?: string;
+            hostMode?: string;
+            hostValue?: string;
+            methods?: string[];
+            headers?: components["schemas"]["HeaderConditionRequest"][];
         };
         McpHeaderCondition: {
-            name?: string | null;
-            mode?: string | null;
-            value?: string | null;
+            name?: string;
+            mode?: string;
+            value?: string;
         };
         McpRouteRule: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            mcpServiceId?: string | null;
-            name?: string | null;
-            description?: string | null;
+            mcpServiceId?: string;
+            name?: string;
+            description?: string;
             /** Format: int32 */
-            priority?: number | null;
-            pathMode?: string | null;
-            pathValue?: string | null;
-            hostMode?: string | null;
-            hostValue?: string | null;
-            methods?: string | null;
-            headerConditions?: components["schemas"]["McpHeaderCondition"][] | null;
-            status?: string | null;
+            priority?: number;
+            pathMode?: string;
+            pathValue?: string;
+            hostMode?: string;
+            hostValue?: string;
+            methods?: string;
+            headerConditions?: components["schemas"]["McpHeaderCondition"][];
+            status?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: uuid */
-            createdBy?: string | null;
+            createdBy?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
-            matchExpression?: string | null;
-            default?: boolean | null;
+            updatedAt?: string;
+            matchExpression?: string;
+            default?: boolean;
         };
         McpServiceHealthConfigRequest: {
             /** Format: int32 */
-            checkIntervalSeconds?: number | null;
+            checkIntervalSeconds?: number;
             /** Format: int32 */
-            checkTimeoutSeconds?: number | null;
+            checkTimeoutSeconds?: number;
             /** Format: int32 */
-            failThreshold?: number | null;
+            failThreshold?: number;
             /** Format: int32 */
-            recoverThreshold?: number | null;
-            checkPath?: string | null;
-            checkMode?: string | null;
+            recoverThreshold?: number;
+            checkPath?: string;
+            checkMode?: string;
         };
         GrantCreateRequest: {
             /** Format: uuid */
-            projectId?: string | null;
+            projectId?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
+            providerProductId?: string;
             /** Format: uuid */
-            credentialId?: string | null;
-            models?: string[] | null;
+            credentialId?: string;
+            models?: string[];
         };
         ProjectProviderGrant: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            projectId?: string | null;
+            projectId?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
+            providerProductId?: string;
             /** Format: uuid */
-            upstreamCredentialId?: string | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | "EXPIRED" | null;
+            upstreamCredentialId?: string;
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED" | "EXPIRED";
             /** Format: uuid */
-            createdBy?: string | null;
+            createdBy?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         ModelsRequest: {
-            models?: string[] | null;
+            models?: string[];
         };
         ExportTaskView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            createdBy?: string | null;
-            /** @enum {string|null} */
-            format?: "CSV" | "JSONL" | null;
+            createdBy?: string;
+            /** @enum {string} */
+            format?: "CSV" | "JSONL";
             /** Format: date-time */
-            periodFrom?: string | null;
+            periodFrom?: string;
             /** Format: date-time */
-            periodTo?: string | null;
-            /** @enum {string|null} */
-            status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "EXPIRED" | null;
-            sha256?: string | null;
+            periodTo?: string;
+            /** @enum {string} */
+            status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "EXPIRED";
+            sha256?: string;
             /** Format: int64 */
-            rowCount?: number | null;
+            rowCount?: number;
             /** Format: int64 */
-            byteCount?: number | null;
-            errorMessage?: string | null;
+            byteCount?: number;
+            errorMessage?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            finishedAt?: string | null;
+            finishedAt?: string;
             /** Format: date-time */
-            expiresAt?: string | null;
-            reconcileLevel?: string | null;
-            adjustmentLevel?: string | null;
+            expiresAt?: string;
+            reconcileLevel?: string;
+            adjustmentLevel?: string;
         };
         CryptoReencryptReport: {
-            activeKeyVersion?: string | null;
+            activeKeyVersion?: string;
             /** Format: int32 */
-            scanned?: number | null;
+            scanned?: number;
             /** Format: int32 */
-            reencrypted?: number | null;
+            reencrypted?: number;
             /** Format: int32 */
-            skipped?: number | null;
+            skipped?: number;
             /** Format: int32 */
-            failed?: number | null;
+            failed?: number;
             /** Format: int64 */
-            remaining?: number | null;
-            failures?: components["schemas"]["Failure"][] | null;
+            remaining?: number;
+            failures?: components["schemas"]["Failure"][];
         };
         Failure: {
-            table?: string | null;
+            table?: string;
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
         };
         AdminCredentialCreateRequest: {
             name: string;
@@ -4080,40 +4080,40 @@ export interface components {
             subscriptionId: string;
             secret: string;
             /** Format: uuid */
-            seatId?: string | null;
+            seatId?: string;
         };
         CredentialView: {
             /** Format: uuid */
-            id?: string | null;
-            name?: string | null;
+            id?: string;
+            name?: string;
             /** Format: uuid */
-            subscriptionId?: string | null;
+            subscriptionId?: string;
             /** Format: uuid */
-            seatId?: string | null;
-            status?: string | null;
+            seatId?: string;
+            status?: string;
             /** Format: uuid */
-            activeVersionId?: string | null;
-            fingerprintPrefix?: string | null;
+            activeVersionId?: string;
+            fingerprintPrefix?: string;
             /** Format: date-time */
-            lastValidatedAt?: string | null;
-            lastValidationError?: string | null;
+            lastValidatedAt?: string;
+            lastValidationError?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         ValidateCredentialRequest: {
             secret: string;
         };
         ValidateCredentialResponse: {
-            matchesActive?: boolean | null;
-            message?: string | null;
-            providerStatus?: string | null;
-            providerMessage?: string | null;
+            matchesActive?: boolean;
+            message?: string;
+            providerStatus?: string;
+            providerMessage?: string;
             /** Format: date-time */
-            checkedAt?: string | null;
+            checkedAt?: string;
         };
         RotateCredentialRequest: {
             secret: string;
@@ -4123,804 +4123,805 @@ export interface components {
         };
         AdminApiKeyView: {
             /** Format: uuid */
-            id?: string | null;
-            name?: string | null;
-            prefix?: string | null;
+            id?: string;
+            name?: string;
+            prefix?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            expiresAt?: string | null;
+            expiresAt?: string;
             /** Format: date-time */
-            revokedAt?: string | null;
-            active?: boolean | null;
-            capabilities?: string[] | null;
+            revokedAt?: string;
+            active?: boolean;
+            capabilities?: string[];
         };
         ApiConsumerCreateRequest: {
             name: string;
-            expiresAt?: string | null;
+            expiresAt?: string;
         };
         CreateApiConsumerResponse: {
-            consumer?: components["schemas"]["ApiConsumerView"] | null;
-            apiKey?: string | null;
-            shownOnce?: boolean | null;
+            consumer?: components["schemas"]["ApiConsumerView"];
+            apiKey?: string;
+            shownOnce?: boolean;
         };
         AlertRuleCreateRequest: {
             name: string;
-            type?: string | null;
+            type?: string;
             threshold: number;
             /** Format: int32 */
-            dedupeMinutes?: number | null;
+            dedupeMinutes?: number;
             /** Format: uuid */
-            webhookEndpointId?: string | null;
-            scopeJson?: string | null;
+            webhookEndpointId?: string;
+            scopeJson?: string;
         };
         AlertRule: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
-            name?: string | null;
-            type?: string | null;
-            scopeJson?: string | null;
-            threshold?: number | null;
+            tenantId?: string;
+            name?: string;
+            type?: string;
+            scopeJson?: string;
+            threshold?: number;
             /** Format: int32 */
-            dedupeMinutes?: number | null;
-            enabled?: boolean | null;
+            dedupeMinutes?: number;
+            enabled?: boolean;
             /** Format: uuid */
-            webhookEndpointId?: string | null;
+            webhookEndpointId?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         AgentCreateRequest: {
             name: string;
-            description?: string | null;
+            description?: string;
             /** Format: uuid */
             credentialId: string;
         };
         AgentView: {
             /** Format: uuid */
-            id?: string | null;
-            name?: string | null;
-            description?: string | null;
+            id?: string;
+            name?: string;
+            description?: string;
             /** Format: uuid */
-            credentialId?: string | null;
-            credentialName?: string | null;
+            credentialId?: string;
+            credentialName?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
-            providerProductName?: string | null;
-            status?: string | null;
+            providerProductId?: string;
+            providerProductName?: string;
+            status?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         OpenAdminWebhookCreateRequest: {
             name: string;
             url: string;
             secret: string;
             /** Format: int32 */
-            timeoutMs?: number | null;
+            timeoutMs?: number;
         };
         DelegatedCreateRequest: {
             /** Format: uuid */
             userId: string;
-            name?: string | null;
+            name?: string;
             /** Format: uuid */
             projectId: string;
-            projectIds?: string[] | null;
+            projectIds?: string[];
             /** Format: uuid */
             providerProductId: string;
             /** Format: uuid */
             credentialGrantId: string;
             /** @enum {string} */
             purpose: "CLAUDE_CODE" | "CLAUDE_DESKTOP" | "CODEX" | "CUSTOM";
-            allowedModels?: string[] | null;
-            cachePolicy?: string | null;
+            allowedModels?: string[];
+            cachePolicy?: string;
         };
         ExportTask: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            createdBy?: string | null;
-            /** @enum {string|null} */
-            format?: "CSV" | "JSONL" | null;
+            createdBy?: string;
+            /** @enum {string} */
+            format?: "CSV" | "JSONL";
             /** Format: date-time */
-            periodFrom?: string | null;
+            periodFrom?: string;
             /** Format: date-time */
-            periodTo?: string | null;
-            /** @enum {string|null} */
-            status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "EXPIRED" | null;
-            sha256?: string | null;
+            periodTo?: string;
+            /** @enum {string} */
+            status?: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "EXPIRED";
+            sha256?: string;
             /** Format: int64 */
-            rowCount?: number | null;
+            rowCount?: number;
             /** Format: int64 */
-            byteCount?: number | null;
+            byteCount?: number;
             /** Format: byte */
-            fileBytes?: string | null;
-            errorMessage?: string | null;
+            fileBytes?: string;
+            errorMessage?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            finishedAt?: string | null;
+            finishedAt?: string;
             /** Format: date-time */
-            expiresAt?: string | null;
-            reconcileLevel?: string | null;
-            adjustmentLevel?: string | null;
+            expiresAt?: string;
+            reconcileLevel?: string;
+            adjustmentLevel?: string;
         };
         OpenAdminAlertRuleCreateRequest: {
             name: string;
-            type?: string | null;
+            type?: string;
             threshold: number;
             /** Format: int32 */
-            dedupeMinutes?: number | null;
+            dedupeMinutes?: number;
             /** Format: uuid */
-            webhookEndpointId?: string | null;
-            scopeJson?: string | null;
+            webhookEndpointId?: string;
+            scopeJson?: string;
         };
         UpdateVirtualKeyRequest: {
             name: string;
         };
         WebhookUpdateRequest: {
-            name?: string | null;
-            enabled?: boolean | null;
+            name?: string;
+            enabled?: boolean;
             /** Format: int32 */
-            timeoutMs?: number | null;
+            timeoutMs?: number;
         };
         UpdateUserRequest: {
-            displayName?: string | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | "LOCKED" | null;
+            displayName?: string;
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED" | "LOCKED";
         };
         TeamUpdateRequest: {
-            name?: string | null;
-            description?: string | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | null;
+            name?: string;
+            description?: string;
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED";
         };
         SubscriptionUpdateRequest: {
-            name?: string | null;
-            subscriptionPrice?: number | null;
-            currency?: string | null;
+            name?: string;
+            subscriptionPrice?: number;
+            currency?: string;
             /** Format: int64 */
-            quotaTotal?: number | null;
-            quotaUnit?: string | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "EXPIRED" | "CANCELLED" | "SUSPENDED" | null;
+            quotaTotal?: number;
+            quotaUnit?: string;
+            /** @enum {string} */
+            status?: "ACTIVE" | "EXPIRED" | "CANCELLED" | "SUSPENDED";
             /** Format: date-time */
-            periodStart?: string | null;
+            periodStart?: string;
             /** Format: date-time */
-            periodEnd?: string | null;
+            periodEnd?: string;
             /** Format: date-time */
-            renewalAt?: string | null;
+            renewalAt?: string;
         };
         SeatUpdateRequest: {
             /** Format: uuid */
-            assignedUserId?: string | null;
-            /** @enum {string|null} */
-            status?: "AVAILABLE" | "ASSIGNED" | "DISABLED" | "RELEASED" | null;
-            displayName?: string | null;
+            assignedUserId?: string;
+            /** @enum {string} */
+            status?: "AVAILABLE" | "ASSIGNED" | "DISABLED" | "RELEASED";
+            displayName?: string;
             /** Format: int64 */
             version: number;
         };
         ProjectUpdateRequest: {
-            name?: string | null;
-            projectTag?: string | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | null;
+            name?: string;
+            projectTag?: string;
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED";
         };
         ApiKeyScopeRequest: {
-            capabilities?: string[] | null;
+            capabilities?: string[];
         };
         ApiConsumerScopeRequest: {
-            capabilities?: string[] | null;
+            capabilities?: string[];
         };
         AlertRuleUpdateRequest: {
-            name?: string | null;
-            threshold?: number | null;
+            name?: string;
+            threshold?: number;
             /** Format: int32 */
-            dedupeMinutes?: number | null;
-            enabled?: boolean | null;
+            dedupeMinutes?: number;
+            enabled?: boolean;
             /** Format: uuid */
-            webhookEndpointId?: string | null;
-            scopeJson?: string | null;
+            webhookEndpointId?: string;
+            scopeJson?: string;
         };
         AgentUpdateRequest: {
             name: string;
-            description?: string | null;
+            description?: string;
             /** Format: int64 */
             version: number;
         };
         OpenAdminWebhookUpdateRequest: {
-            name?: string | null;
-            enabled?: boolean | null;
+            name?: string;
+            enabled?: boolean;
             /** Format: int32 */
-            timeoutMs?: number | null;
+            timeoutMs?: number;
         };
         OpenAdminAlertRuleUpdateRequest: {
-            name?: string | null;
-            threshold?: number | null;
+            name?: string;
+            threshold?: number;
             /** Format: int32 */
-            dedupeMinutes?: number | null;
-            enabled?: boolean | null;
+            dedupeMinutes?: number;
+            enabled?: boolean;
             /** Format: uuid */
-            webhookEndpointId?: string | null;
-            scopeJson?: string | null;
+            webhookEndpointId?: string;
+            scopeJson?: string;
         };
         Cost: {
-            upstreamPaid?: number | null;
-            gatewayObserved?: number | null;
-            projectAllocated?: number | null;
-            savedByGatewayCache?: number | null;
-            upstreamPaidParts?: components["schemas"]["CostParts"] | null;
-            gatewayObservedParts?: components["schemas"]["CostParts"] | null;
+            upstreamPaid?: number;
+            gatewayObserved?: number;
+            projectAllocated?: number;
+            savedByGatewayCache?: number;
+            upstreamPaidParts?: components["schemas"]["CostParts"];
+            gatewayObservedParts?: components["schemas"]["CostParts"];
         };
         CostParts: {
-            input?: number | null;
-            output?: number | null;
-            cacheRead?: number | null;
-            cacheCreation?: number | null;
+            input?: number;
+            output?: number;
+            cacheRead?: number;
+            cacheCreation?: number;
         };
         GroupSummary: {
-            groupKey?: string | null;
-            label?: string | null;
-            requests?: components["schemas"]["Requests"] | null;
-            tokens?: components["schemas"]["Tokens"] | null;
-            cost?: components["schemas"]["Cost"] | null;
-            /** @enum {string|null} */
-            pricingStatus?: "COMPLETE" | "PARTIAL" | "UNAVAILABLE" | null;
-            unpriced?: components["schemas"]["PricingGap"] | null;
-            outcomes?: components["schemas"]["Outcomes"] | null;
+            groupKey?: string;
+            label?: string;
+            requests?: components["schemas"]["Requests"];
+            tokens?: components["schemas"]["Tokens"];
+            cost?: components["schemas"]["Cost"];
+            /** @enum {string} */
+            pricingStatus?: "COMPLETE" | "PARTIAL" | "UNAVAILABLE";
+            unpriced?: components["schemas"]["PricingGap"];
+            outcomes?: components["schemas"]["Outcomes"];
         };
         Outcomes: {
             /** Format: int64 */
-            succeeded?: number | null;
+            succeeded?: number;
             /** Format: int64 */
-            failed?: number | null;
+            failed?: number;
             /** Format: int64 */
-            cancelled?: number | null;
+            cancelled?: number;
             /** Format: int64 */
-            avgDurationMs?: number | null;
+            avgDurationMs?: number;
             /** Format: int64 */
-            avgTtfbMs?: number | null;
+            avgTtfbMs?: number;
         };
         Requests: {
             /** Format: int64 */
-            upstream?: number | null;
+            upstream?: number;
             /** Format: int64 */
-            coalesced?: number | null;
+            coalesced?: number;
             /** Format: int64 */
-            l1Hit?: number | null;
+            l1Hit?: number;
             /** Format: int64 */
-            l2Hit?: number | null;
+            l2Hit?: number;
         };
         Tokens: {
             /** Format: int64 */
-            input?: number | null;
+            input?: number;
             /** Format: int64 */
-            output?: number | null;
+            output?: number;
             /** Format: int64 */
-            cacheRead?: number | null;
+            cacheRead?: number;
             /** Format: int64 */
-            cacheCreation?: number | null;
+            cacheCreation?: number;
         };
         UsageSummary: {
-            groupBy?: string | null;
-            groups?: components["schemas"]["GroupSummary"][] | null;
-            totals?: components["schemas"]["GroupSummary"] | null;
+            groupBy?: string;
+            groups?: components["schemas"]["GroupSummary"][];
+            totals?: components["schemas"]["GroupSummary"];
         };
         UsageRecordPage: {
-            items?: components["schemas"]["UsageRecordView"][] | null;
+            items?: components["schemas"]["UsageRecordView"][];
             /** Format: int64 */
-            page?: number | null;
+            page?: number;
             /** Format: int64 */
-            size?: number | null;
+            size?: number;
             /** Format: int64 */
-            total?: number | null;
-            nextCursor?: string | null;
+            total?: number;
+            nextCursor?: string;
         };
         UsageRecordView: {
             /** Format: date-time */
-            occurredAt?: string | null;
-            modelId?: string | null;
-            /** @enum {string|null} */
-            cacheLevel?: "UPSTREAM" | "COALESCED" | "L1_HIT" | "L2_HIT" | null;
+            occurredAt?: string;
+            modelId?: string;
+            /** @enum {string} */
+            cacheLevel?: "UPSTREAM" | "COALESCED" | "L1_HIT" | "L2_HIT";
             /** Format: int64 */
-            inputTokens?: number | null;
+            inputTokens?: number;
             /** Format: int64 */
-            outputTokens?: number | null;
+            outputTokens?: number;
             /** Format: int64 */
-            cacheReadInputTokens?: number | null;
+            cacheReadInputTokens?: number;
             /** Format: int64 */
-            cacheCreationInputTokens?: number | null;
+            cacheCreationInputTokens?: number;
             /** Format: int64 */
-            totalTokens?: number | null;
+            totalTokens?: number;
             /** Format: int64 */
-            latencyMs?: number | null;
+            latencyMs?: number;
             /** Format: int32 */
-            upstreamStatusCode?: number | null;
-            providerRequestId?: string | null;
-            gatewayRequestId?: string | null;
-            isComplete?: boolean | null;
-            usageMissing?: boolean | null;
+            upstreamStatusCode?: number;
+            providerRequestId?: string;
+            gatewayRequestId?: string;
+            isComplete?: boolean;
+            usageMissing?: boolean;
             /** Format: uuid */
-            virtualKeyId?: string | null;
-            clientIp?: string | null;
+            virtualKeyId?: string;
+            clientIp?: string;
             /** Format: int64 */
-            netInputTokens?: number | null;
+            netInputTokens?: number;
             /** Format: int64 */
-            netOutputTokens?: number | null;
+            netOutputTokens?: number;
             /** Format: int64 */
-            netCacheReadInputTokens?: number | null;
+            netCacheReadInputTokens?: number;
             /** Format: int64 */
-            netCacheCreationInputTokens?: number | null;
-            adjusted?: boolean | null;
-            providerProductName?: string | null;
+            netCacheCreationInputTokens?: number;
+            adjusted?: boolean;
+            providerProductName?: string;
             /** Format: int64 */
-            ttfbMs?: number | null;
-            wireProtocol?: string | null;
-            requestStatus?: string | null;
-            cost?: number | null;
-            priced?: boolean | null;
-            resolutionStatus?: string | null;
+            ttfbMs?: number;
+            wireProtocol?: string;
+            requestStatus?: string;
+            cost?: number;
+            priced?: boolean;
+            resolutionStatus?: string;
             /** Format: int32 */
-            resolutionCandidates?: number | null;
-            claimSource?: string | null;
-            claimConfidence?: string | null;
+            resolutionCandidates?: number;
+            claimSource?: string;
+            claimConfidence?: string;
+            claimStatus?: string;
         };
         MePlazaView: {
-            models?: components["schemas"]["PlazaModel"][] | null;
-            requestable?: components["schemas"]["RequestableModel"][] | null;
+            models?: components["schemas"]["PlazaModel"][];
+            requestable?: components["schemas"]["RequestableModel"][];
         };
         PlazaKeyRef: {
             /** Format: uuid */
-            id?: string | null;
-            name?: string | null;
-            display?: string | null;
+            id?: string;
+            name?: string;
+            display?: string;
         };
         PlazaModel: {
-            modelId?: string | null;
-            displayName?: string | null;
+            modelId?: string;
+            displayName?: string;
             /** Format: int32 */
-            contextWindow?: number | null;
+            contextWindow?: number;
             /** Format: int32 */
-            maxOutputTokens?: number | null;
+            maxOutputTokens?: number;
             /** Format: uuid */
-            providerProductId?: string | null;
-            providerProductCode?: string | null;
-            providerProductName?: string | null;
-            price?: components["schemas"]["PlazaPrice"] | null;
-            keys?: components["schemas"]["PlazaKeyRef"][] | null;
+            providerProductId?: string;
+            providerProductCode?: string;
+            providerProductName?: string;
+            price?: components["schemas"]["PlazaPrice"];
+            keys?: components["schemas"]["PlazaKeyRef"][];
         };
         PlazaPrice: {
-            inputPerMillion?: number | null;
-            outputPerMillion?: number | null;
-            cacheReadPerMillion?: number | null;
-            cacheCreationPerMillion?: number | null;
-            currency?: string | null;
+            inputPerMillion?: number;
+            outputPerMillion?: number;
+            cacheReadPerMillion?: number;
+            cacheCreationPerMillion?: number;
+            currency?: string;
         };
         RequestableModel: {
-            modelId?: string | null;
-            displayName?: string | null;
+            modelId?: string;
+            displayName?: string;
             /** Format: int32 */
-            contextWindow?: number | null;
+            contextWindow?: number;
             /** Format: int32 */
-            maxOutputTokens?: number | null;
+            maxOutputTokens?: number;
             /** Format: uuid */
-            providerProductId?: string | null;
-            providerProductCode?: string | null;
-            providerProductName?: string | null;
+            providerProductId?: string;
+            providerProductCode?: string;
+            providerProductName?: string;
             /** Format: uuid */
-            keyId?: string | null;
-            keyName?: string | null;
+            keyId?: string;
+            keyName?: string;
         };
         GrantOption: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            projectId?: string | null;
+            projectId?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
-            models?: string[] | null;
-            providerProductCode?: string | null;
-            providerProductName?: string | null;
+            providerProductId?: string;
+            models?: string[];
+            providerProductCode?: string;
+            providerProductName?: string;
         };
         MeGrantsResponse: {
-            projects?: components["schemas"]["ProjectOption"][] | null;
-            grants?: components["schemas"]["GrantOption"][] | null;
-            purposes?: string[] | null;
+            projects?: components["schemas"]["ProjectOption"][];
+            grants?: components["schemas"]["GrantOption"][];
+            purposes?: string[];
         };
         ProjectOption: {
             /** Format: uuid */
-            id?: string | null;
-            code?: string | null;
-            name?: string | null;
-            projectTag?: string | null;
+            id?: string;
+            code?: string;
+            name?: string;
+            projectTag?: string;
         };
         QuotaEntryView: {
             /** Format: uuid */
-            seatId?: string | null;
+            seatId?: string;
             /** Format: uuid */
-            credentialId?: string | null;
-            /** @enum {string|null} */
-            windowType?: "PERIOD" | "ROLLING_5H" | "WEEKLY" | "MONTHLY" | "UNKNOWN" | null;
-            total?: number | null;
-            used?: number | null;
-            remaining?: number | null;
-            /** @enum {string|null} */
-            unit?: "POINTS" | "TOKENS" | "REQUESTS" | "CURRENCY" | "UNKNOWN" | null;
-            sharedPool?: boolean | null;
-            /** @enum {string|null} */
-            source?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "UNAVAILABLE" | null;
+            credentialId?: string;
+            /** @enum {string} */
+            windowType?: "PERIOD" | "ROLLING_5H" | "WEEKLY" | "MONTHLY" | "UNKNOWN";
+            total?: number;
+            used?: number;
+            remaining?: number;
+            /** @enum {string} */
+            unit?: "POINTS" | "TOKENS" | "REQUESTS" | "CURRENCY" | "UNKNOWN";
+            sharedPool?: boolean;
+            /** @enum {string} */
+            source?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "UNAVAILABLE";
             /** Format: date-time */
-            syncedAt?: string | null;
+            syncedAt?: string;
         };
         SubscriptionQuotaView: {
             /** Format: uuid */
-            subscriptionId?: string | null;
-            subscriptionName?: string | null;
-            snapshots?: components["schemas"]["QuotaEntryView"][] | null;
+            subscriptionId?: string;
+            subscriptionName?: string;
+            snapshots?: components["schemas"]["QuotaEntryView"][];
         };
         RegistrationStatusResponse: {
-            enabled?: boolean | null;
+            enabled?: boolean;
         };
         ProviderInfo: {
-            code?: string | null;
-            name?: string | null;
+            code?: string;
+            name?: string;
         };
         UserResponse: {
-            id?: string | null;
-            username?: string | null;
-            displayName?: string | null;
-            role?: string | null;
-            status?: string | null;
-            mustChangePassword?: boolean | null;
+            id?: string;
+            username?: string;
+            displayName?: string;
+            role?: string;
+            status?: string;
+            mustChangePassword?: boolean;
             /** Format: date-time */
-            lastLoginAt?: string | null;
+            lastLoginAt?: string;
             /** Format: date-time */
-            sessionExpiresAt?: string | null;
+            sessionExpiresAt?: string;
         };
         CsrfResponse: {
-            token?: string | null;
+            token?: string;
             /** Format: date-time */
-            expiresAt?: string | null;
+            expiresAt?: string;
         };
         DeliveryAttempt: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            eventId?: string | null;
+            eventId?: string;
             /** Format: uuid */
-            endpointId?: string | null;
+            endpointId?: string;
             /** Format: int32 */
-            attempt?: number | null;
+            attempt?: number;
             /** Format: int32 */
-            httpStatus?: number | null;
+            httpStatus?: number;
             /** Format: date-time */
-            nextRetryAt?: string | null;
-            errorMessage?: string | null;
+            nextRetryAt?: string;
+            errorMessage?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         UserProjectMembershipView: {
             /** Format: uuid */
-            projectId?: string | null;
-            projectCode?: string | null;
-            projectName?: string | null;
-            projectStatus?: string | null;
+            projectId?: string;
+            projectCode?: string;
+            projectName?: string;
+            projectStatus?: string;
             /** Format: date-time */
-            joinedAt?: string | null;
+            joinedAt?: string;
         };
         Attribution: {
             /** Format: uuid */
-            userId?: string | null;
+            userId?: string;
             /** Format: uuid */
-            projectId?: string | null;
+            projectId?: string;
             /** Format: uuid */
-            virtualKeyId?: string | null;
+            virtualKeyId?: string;
             /** Format: uuid */
-            providerId?: string | null;
+            providerId?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
+            providerProductId?: string;
             /** Format: uuid */
-            credentialId?: string | null;
+            credentialId?: string;
         };
         ModelCallTimelineView: {
-            gatewayRequestId?: string | null;
-            upstreamRequestId?: string | null;
-            modelId?: string | null;
-            wireProtocol?: string | null;
-            streaming?: boolean | null;
-            status?: string | null;
+            gatewayRequestId?: string;
+            upstreamRequestId?: string;
+            modelId?: string;
+            wireProtocol?: string;
+            streaming?: boolean;
+            status?: string;
             /** Format: int32 */
-            httpStatus?: number | null;
-            clientCancelled?: boolean | null;
-            partialResponse?: boolean | null;
+            httpStatus?: number;
+            clientCancelled?: boolean;
+            partialResponse?: boolean;
             /** Format: int32 */
-            retryCount?: number | null;
+            retryCount?: number;
             /** Format: date-time */
-            startedAt?: string | null;
+            startedAt?: string;
             /** Format: date-time */
-            firstByteAt?: string | null;
+            firstByteAt?: string;
             /** Format: date-time */
-            completedAt?: string | null;
+            completedAt?: string;
             /** Format: int64 */
-            durationMs?: number | null;
+            durationMs?: number;
             /** Format: int64 */
-            timeToFirstByteMs?: number | null;
-            tokens?: components["schemas"]["Tokens"] | null;
-            attribution?: components["schemas"]["Attribution"] | null;
-            phases?: components["schemas"]["Phase"][] | null;
+            timeToFirstByteMs?: number;
+            tokens?: components["schemas"]["Tokens"];
+            attribution?: components["schemas"]["Attribution"];
+            phases?: components["schemas"]["Phase"][];
         };
         Phase: {
-            key?: string | null;
-            label?: string | null;
+            key?: string;
+            label?: string;
             /** Format: date-time */
-            at?: string | null;
+            at?: string;
             /** Format: int64 */
-            elapsedMs?: number | null;
+            elapsedMs?: number;
         };
         RoiDay: {
-            date?: string | null;
+            date?: string;
             /** Format: int64 */
-            upstreamRequests?: number | null;
+            upstreamRequests?: number;
             /** Format: int64 */
-            hitRequests?: number | null;
-            hitRatePct?: number | null;
-            paidCost?: number | null;
-            savedCost?: number | null;
+            hitRequests?: number;
+            hitRatePct?: number;
+            paidCost?: number;
+            savedCost?: number;
         };
         RoiReportView: {
             /** Format: date-time */
-            from?: string | null;
+            from?: string;
             /** Format: date-time */
-            to?: string | null;
-            totals?: components["schemas"]["RoiTotals"] | null;
-            byDay?: components["schemas"]["RoiDay"][] | null;
+            to?: string;
+            totals?: components["schemas"]["RoiTotals"];
+            byDay?: components["schemas"]["RoiDay"][];
         };
         RoiTotals: {
             /** Format: int64 */
-            upstreamRequests?: number | null;
+            upstreamRequests?: number;
             /** Format: int64 */
-            coalescedRequests?: number | null;
+            coalescedRequests?: number;
             /** Format: int64 */
-            l1Hits?: number | null;
+            l1Hits?: number;
             /** Format: int64 */
-            l2Hits?: number | null;
-            hitRatePct?: number | null;
-            paidCost?: number | null;
-            savedCost?: number | null;
-            savedPct?: number | null;
-            /** @enum {string|null} */
-            pricingStatus?: "COMPLETE" | "PARTIAL" | "UNAVAILABLE" | null;
-            unpriced?: components["schemas"]["PricingGap"] | null;
+            l2Hits?: number;
+            hitRatePct?: number;
+            paidCost?: number;
+            savedCost?: number;
+            savedPct?: number;
+            /** @enum {string} */
+            pricingStatus?: "COMPLETE" | "PARTIAL" | "UNAVAILABLE";
+            unpriced?: components["schemas"]["PricingGap"];
         };
         HourlyUsageReport: {
-            date?: string | null;
+            date?: string;
             /** Format: int32 */
-            days?: number | null;
-            dimension?: string | null;
+            days?: number;
+            dimension?: string;
             /** Format: int32 */
-            tzOffsetMinutes?: number | null;
-            rows?: components["schemas"]["HourlyUsageRow"][] | null;
+            tzOffsetMinutes?: number;
+            rows?: components["schemas"]["HourlyUsageRow"][];
         };
         HourlyUsageRow: {
             /** Format: date-time */
-            hourStart?: string | null;
+            hourStart?: string;
             /** Format: uuid */
-            projectId?: string | null;
-            projectLabel?: string | null;
+            projectId?: string;
+            projectLabel?: string;
             /** Format: uuid */
-            dimensionId?: string | null;
-            dimensionLabel?: string | null;
+            dimensionId?: string;
+            dimensionLabel?: string;
             /** Format: int64 */
-            requests?: number | null;
+            requests?: number;
             /** Format: int64 */
-            inputTokens?: number | null;
+            inputTokens?: number;
             /** Format: int64 */
-            outputTokens?: number | null;
+            outputTokens?: number;
             /** Format: int64 */
-            cacheReadTokens?: number | null;
+            cacheReadTokens?: number;
             /** Format: int64 */
-            cacheCreationTokens?: number | null;
+            cacheCreationTokens?: number;
             /** Format: int64 */
-            totalTokens?: number | null;
+            totalTokens?: number;
         };
         Preview: {
             /** Format: int64 */
-            count?: number | null;
+            count?: number;
         };
         TeamMemberView: {
             /** Format: uuid */
-            userId?: string | null;
-            username?: string | null;
-            displayName?: string | null;
+            userId?: string;
+            username?: string;
+            displayName?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         SubscriptionView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            providerProductId?: string | null;
-            productName?: string | null;
-            name?: string | null;
-            billingMode?: string | null;
-            planScope?: string | null;
-            subscriptionPrice?: number | null;
-            currency?: string | null;
+            providerProductId?: string;
+            productName?: string;
+            name?: string;
+            billingMode?: string;
+            planScope?: string;
+            subscriptionPrice?: number;
+            currency?: string;
             /** Format: int64 */
-            quotaTotal?: number | null;
-            quotaUnit?: string | null;
-            status?: string | null;
+            quotaTotal?: number;
+            quotaUnit?: string;
+            status?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         AdminRetentionLogView: {
             /** Format: uuid */
-            eventId?: string | null;
+            eventId?: string;
             /** Format: uuid */
-            userId?: string | null;
-            userName?: string | null;
+            userId?: string;
+            userName?: string;
             /** Format: uuid */
-            virtualKeyId?: string | null;
-            wireProtocol?: string | null;
-            direction?: string | null;
-            gatewayRequestId?: string | null;
+            virtualKeyId?: string;
+            wireProtocol?: string;
+            direction?: string;
+            gatewayRequestId?: string;
             /** Format: date-time */
-            occurredAt?: string | null;
+            occurredAt?: string;
             /** Format: int32 */
-            textCharCount?: number | null;
-            truncated?: boolean | null;
-            dataMd5?: string | null;
-            text?: string | null;
+            textCharCount?: number;
+            truncated?: boolean;
+            dataMd5?: string;
+            text?: string;
         };
         ProductView: {
             /** Format: uuid */
-            id?: string | null;
-            providerSlug?: string | null;
-            providerName?: string | null;
-            productCode?: string | null;
-            displayName?: string | null;
-            billingMode?: string | null;
-            protocols?: string | null;
-            baseUrlHost?: string | null;
-            implementationStatus?: string | null;
-            balanceAuthority?: string | null;
+            id?: string;
+            providerSlug?: string;
+            providerName?: string;
+            productCode?: string;
+            displayName?: string;
+            billingMode?: string;
+            protocols?: string;
+            baseUrlHost?: string;
+            implementationStatus?: string;
+            balanceAuthority?: string;
         };
         ProviderProduct: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            providerId?: string | null;
-            productCode?: string | null;
-            displayName?: string | null;
-            /** @enum {string|null} */
-            billingMode?: "PAYG" | "FIXED_SUBSCRIPTION" | "TOKEN_PACKAGE" | "CREDIT_POOL" | "HYBRID" | null;
-            /** @enum {string|null} */
-            planScope?: "NONE" | "PERSONAL" | "TEAM" | "ENTERPRISE" | null;
-            /** @enum {string|null} */
-            credentialTopology?: "SINGLE_SHARED" | "MULTI_KEY_SHARED_POOL" | "PER_SEAT_KEY" | "PER_MEMBER_SUBSCRIPTION_KEY" | null;
-            /** @enum {string|null} */
-            quotaTopology?: "NONE" | "GLOBAL_SHARED" | "MEMBER_ISOLATED" | "DEDICATED_PLUS_SHARED" | "KEY_CAPPED" | null;
-            supportedWireProtocols?: string | null;
-            baseUrlTemplates?: string | null;
-            authScheme?: string | null;
-            modelCatalogStrategy?: string | null;
-            planStatusStrategy?: string | null;
-            /** @enum {string|null} */
-            balanceAuthority?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "UNAVAILABLE" | null;
-            /** @enum {string|null} */
-            implementationStatus?: "DRAFT" | "DOCUMENTED" | "IMPLEMENTED" | "VERIFIED" | "DEGRADED" | "DISABLED" | null;
-            catalogVersion?: string | null;
+            providerId?: string;
+            productCode?: string;
+            displayName?: string;
+            /** @enum {string} */
+            billingMode?: "PAYG" | "FIXED_SUBSCRIPTION" | "TOKEN_PACKAGE" | "CREDIT_POOL" | "HYBRID";
+            /** @enum {string} */
+            planScope?: "NONE" | "PERSONAL" | "TEAM" | "ENTERPRISE";
+            /** @enum {string} */
+            credentialTopology?: "SINGLE_SHARED" | "MULTI_KEY_SHARED_POOL" | "PER_SEAT_KEY" | "PER_MEMBER_SUBSCRIPTION_KEY";
+            /** @enum {string} */
+            quotaTopology?: "NONE" | "GLOBAL_SHARED" | "MEMBER_ISOLATED" | "DEDICATED_PLUS_SHARED" | "KEY_CAPPED";
+            supportedWireProtocols?: string;
+            baseUrlTemplates?: string;
+            authScheme?: string;
+            modelCatalogStrategy?: string;
+            planStatusStrategy?: string;
+            /** @enum {string} */
+            balanceAuthority?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "UNAVAILABLE";
+            /** @enum {string} */
+            implementationStatus?: "DRAFT" | "DOCUMENTED" | "IMPLEMENTED" | "VERIFIED" | "DEGRADED" | "DISABLED";
+            catalogVersion?: string;
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         Provider: {
             /** Format: uuid */
-            id?: string | null;
-            slug?: string | null;
-            displayName?: string | null;
-            officialSiteUrl?: string | null;
-            documentationUrl?: string | null;
-            catalogVersion?: string | null;
-            /** @enum {string|null} */
-            status?: "ACTIVE" | "DISABLED" | null;
+            id?: string;
+            slug?: string;
+            displayName?: string;
+            officialSiteUrl?: string;
+            documentationUrl?: string;
+            catalogVersion?: string;
+            /** @enum {string} */
+            status?: "ACTIVE" | "DISABLED";
             /** Format: int64 */
-            version?: number | null;
+            version?: number;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: date-time */
-            updatedAt?: string | null;
+            updatedAt?: string;
         };
         ProjectMemberView: {
             /** Format: uuid */
-            userId?: string | null;
-            username?: string | null;
-            displayName?: string | null;
+            userId?: string;
+            username?: string;
+            displayName?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         ModelApprovalPage: {
-            items?: components["schemas"]["ModelApprovalView"][] | null;
-            nextCursor?: string | null;
+            items?: components["schemas"]["ModelApprovalView"][];
+            nextCursor?: string;
         };
         McpServiceAccessView: {
             /** Format: uuid */
-            serviceId?: string | null;
-            name?: string | null;
-            mcpUrl?: string | null;
-            sseUrl?: string | null;
-            authHint?: string | null;
+            serviceId?: string;
+            name?: string;
+            mcpUrl?: string;
+            sseUrl?: string;
+            authHint?: string;
         };
         McpAccessLogEntry: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            tenantId?: string | null;
+            tenantId?: string;
             /** Format: uuid */
-            serviceId?: string | null;
-            serviceName?: string | null;
+            serviceId?: string;
+            serviceName?: string;
             /** Format: uuid */
-            consumerId?: string | null;
-            consumerName?: string | null;
-            rpcMethod?: string | null;
-            toolName?: string | null;
-            /** @enum {string|null} */
-            status?: "FORWARDED" | "SERVICE_DENIED" | "TOOL_DENIED" | "TOOL_UNAVAILABLE" | "INVALID_ENVELOPE" | "UPSTREAM_FAILURE" | "CIRCUIT_OPEN" | null;
+            consumerId?: string;
+            consumerName?: string;
+            rpcMethod?: string;
+            toolName?: string;
+            /** @enum {string} */
+            status?: "FORWARDED" | "SERVICE_DENIED" | "TOOL_DENIED" | "TOOL_UNAVAILABLE" | "INVALID_ENVELOPE" | "UPSTREAM_FAILURE" | "CIRCUIT_OPEN";
             /** Format: int32 */
-            httpStatus?: number | null;
-            gatewayRequestId?: string | null;
+            httpStatus?: number;
+            gatewayRequestId?: string;
             /** Format: date-time */
-            occurredAt?: string | null;
-            sessionId?: string | null;
+            occurredAt?: string;
+            sessionId?: string;
             /** Format: int64 */
-            ttfbMs?: number | null;
+            ttfbMs?: number;
         };
         CredentialDetailView: {
-            credential?: components["schemas"]["CredentialView"] | null;
-            versions?: components["schemas"]["CredentialVersionView"][] | null;
+            credential?: components["schemas"]["CredentialView"];
+            versions?: components["schemas"]["CredentialVersionView"][];
         };
         CredentialVersionView: {
             /** Format: uuid */
-            id?: string | null;
-            status?: string | null;
-            encryptionKeyVersion?: string | null;
-            fingerprintPrefix?: string | null;
+            id?: string;
+            status?: string;
+            encryptionKeyVersion?: string;
+            fingerprintPrefix?: string;
             /** Format: date-time */
-            validFrom?: string | null;
+            validFrom?: string;
             /** Format: date-time */
-            retiredAt?: string | null;
+            retiredAt?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
         };
         AuditEventView: {
             /** Format: uuid */
-            id?: string | null;
+            id?: string;
             /** Format: uuid */
-            actorId?: string | null;
-            actorName?: string | null;
-            action?: string | null;
-            targetType?: string | null;
+            actorId?: string;
+            actorName?: string;
+            action?: string;
+            targetType?: string;
             /** Format: uuid */
-            targetId?: string | null;
-            changeSummary?: string | null;
+            targetId?: string;
+            changeSummary?: string;
             /** Format: date-time */
-            createdAt?: string | null;
+            createdAt?: string;
             /** Format: int64 */
-            chainPosition?: number | null;
-            targetName?: string | null;
+            chainPosition?: number;
+            targetName?: string;
         };
     };
     responses: never;
