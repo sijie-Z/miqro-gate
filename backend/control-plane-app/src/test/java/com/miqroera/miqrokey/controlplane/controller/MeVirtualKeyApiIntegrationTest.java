@@ -25,6 +25,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -364,6 +365,49 @@ class MeVirtualKeyApiIntegrationTest {
         postJson("/api/v1/me/virtual-keys/" + keyId + "/revoke", Map.of()).andExpect(status().isOk());
         patchJson("/api/v1/me/virtual-keys/" + keyId, Map.of("name", "too-late")).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("KEY_NOT_RENAMEABLE"));
+    }
+
+    /**
+     * #1152 (residue): the rename used to write the whole entity back, including
+     * {@code last_used_at}. Reads build that field as
+     * {@code COALESCE(virtual_keys.last_used_at, MAX(usage_event.occurred_at))}, so
+     * the rename froze the derived maximum into the column: after any later usage
+     * the list endpoint kept reporting the moment of the rename. Same failure mode
+     * as the rest of the family — the call succeeded, the response looked right,
+     * and a column the caller never touched moved.
+     */
+    @Test
+    @DisplayName("rename does not freeze the derived last-used timestamp (#1152)")
+    void renameDoesNotFreezeLastUsed() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant(TAG);
+        UUID keyId = createKey(TAG);
+
+        // One usage event an hour ago: the read mirrors it while the column is NULL.
+        Instant usedAt = Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS);
+        jdbc.update("""
+                INSERT INTO usage_event (id, tenant_id, provider_request_id, virtual_key_id, project_id,
+                    provider_product_id, credential_id, model_id, cache_level, input_tokens, output_tokens,
+                    total_tokens, latency_ms, upstream_status_code, is_complete, usage_missing,
+                    gateway_request_id, occurred_at)
+                VALUES (:id, :tenantId, 'ren-req', :keyId, :projectId, :productId, :credentialId, 'claude-3-7-sonnet',
+                        'UPSTREAM', 1, 1, 2, 10, 200, TRUE, FALSE, 'ren-greq', :occurredAt)
+                """, new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", fx.tenantId)
+                .addValue("keyId", keyId).addValue("projectId", fx.projectId).addValue("productId", fx.productId)
+                .addValue("credentialId", fx.credentialId).addValue("occurredAt", java.sql.Timestamp.from(usedAt)));
+
+        patchJson("/api/v1/me/virtual-keys/" + keyId, Map.of("name", "renamed-after-use")).andExpect(status().isOk());
+
+        assertThat(jdbc.queryForObject("SELECT last_used_at FROM virtual_keys WHERE id = :id",
+                new MapSqlParameterSource("id", keyId), java.sql.Timestamp.class))
+                .as("the derived value is not frozen into the physical column").isNull();
+
+        // A later usage event must still move what the API reports.
+        Instant later = usedAt.plus(30, ChronoUnit.MINUTES);
+        jdbc.update("UPDATE usage_event SET occurred_at = :ts WHERE virtual_key_id = :id",
+                new MapSqlParameterSource("ts", java.sql.Timestamp.from(later)).addValue("id", keyId));
+        mockMvc.perform(get("/api/v1/me/virtual-keys").cookie(sessionCookie)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].lastUsedAt").value(later.toString()));
     }
 
     /**

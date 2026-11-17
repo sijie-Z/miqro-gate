@@ -134,13 +134,30 @@ public class VirtualKeyRepositoryImpl implements VirtualKeyRepository {
         return key;
     }
 
+    /**
+     * Narrow update of the lifecycle columns the admin and user flows actually
+     * change: name, status, revocation and the rotation pointer.
+     *
+     * <p>
+     * {@code last_used_at} is deliberately <em>not</em> written here (#1152). Reads
+     * expose that field as {@code COALESCE(virtual_keys.last_used_at,
+     * MAX(usage_event.occurred_at))}, i.e. the column is an override on top of a
+     * derived value. A whole-entity write would take whatever the read returned —
+     * the derived maximum when the column is NULL — and freeze it into the column,
+     * so the API would report the moment of the unrelated rename instead of the
+     * next request's usage; it would also revert a real override from a value read
+     * moments earlier. The field has no writer today (nothing sets the override),
+     * so like the other immutable columns it stays out of this statement rather
+     * than being replayed from a stale snapshot.
+     * </p>
+     */
     @Override
     @Transactional
-    public VirtualKey update(VirtualKey key) {
+    public VirtualKey updateLifecycle(VirtualKey key) {
         long expectedVersion = key.version() - 1;
         var params = toParams(key).addValue("expectedVersion", expectedVersion);
         int rows = jdbc.update("""
-                UPDATE virtual_keys SET name = :name, status = :status, last_used_at = :lastUsedAt,
+                UPDATE virtual_keys SET name = :name, status = :status,
                     revoked_at = :revokedAt, replaced_by_key_id = :replacedByKeyId,
                     version = version + 1
                 WHERE id = :id AND tenant_id = :tenantId AND version = :expectedVersion
