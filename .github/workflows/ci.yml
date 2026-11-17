@@ -407,6 +407,16 @@ jobs:
     defaults:
       run:
         working-directory: frontend
+    env:
+      # Pin a non-UTC zone for the unit tests (#1301). The runner defaults to
+      # UTC, and several regressions are only observable where the local
+      # calendar differs from UTC: #1296 built the budget month name with local
+      # getters, so between 00:00 and 08:00 local at UTC+8 the panel asked for a
+      # UTC month that had not started — yet the unfixed code passed in CI while
+      # the regression test went red only on a UTC+8 developer box. Pinning
+      # Asia/Shanghai makes that class of bug fail here, not just locally.
+      # Do not "simplify" this back to the runner default: it silences tests.
+      TZ: Asia/Shanghai
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Node.js
