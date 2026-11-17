@@ -191,4 +191,53 @@ describe('AttributionChip', () => {
       expect(note).not.toContain('从中选定');
     });
   });
+
+  // #1426: the client's own verdict (X-Miqro-Claim-Status) lands in the bubble so a
+  // POLICY_ROUTED row names which of the two unattributed facts it is — the
+  // countability the external review required, visible without SQL.
+  describe('claimStatus (#1426)', () => {
+    it('tells the two POLICY_ROUTED facts apart in words', () => {
+      const ambiguous = render({ resolutionStatus: 'POLICY_ROUTED', claimStatus: 'AMBIGUOUS' })
+        .findComponent(UiTooltip)
+        .props('text');
+      expect(ambiguous).toContain('客户端判定歧义');
+
+      const unattributed = render({
+        resolutionStatus: 'POLICY_ROUTED',
+        claimStatus: 'UNATTRIBUTED',
+      })
+        .findComponent(UiTooltip)
+        .props('text');
+      expect(unattributed).toContain('客户端判定无从归属');
+    });
+
+    it('says a resolved verdict plainly, and keeps the unverified disclaimer', () => {
+      // RESOLVED_SUFFIX + 1 candidate stays quiet on its own (#1139), so give the
+      // chip a claim that opens it — then the verdict rides along.
+      const note = render({
+        resolutionStatus: 'RESOLVED_SUFFIX',
+        resolutionCandidates: 1,
+        claimSource: 'suffix',
+        claimStatus: 'RESOLVED',
+      })
+        .findComponent(UiTooltip)
+        .props('text');
+      expect(note).toContain('客户端判定已归属');
+      expect(note).toContain('声明未经验证');
+    });
+
+    it('never claims the client spoke when the column is null', () => {
+      const note = render({ resolutionStatus: 'POLICY_ROUTED' })
+        .findComponent(UiTooltip)
+        .props('text');
+      expect(note).not.toContain('客户端判定');
+    });
+
+    it('shows an unknown verdict raw rather than dropping it', () => {
+      const note = render({ resolutionStatus: 'POLICY_ROUTED', claimStatus: 'FUTURE_VALUE' })
+        .findComponent(UiTooltip)
+        .props('text');
+      expect(note).toContain('FUTURE_VALUE');
+    });
+  });
 });
