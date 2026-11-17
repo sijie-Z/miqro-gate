@@ -2,6 +2,7 @@ package com.miqroera.miqrokey.controlplane.controller;
 
 import tools.jackson.databind.exc.InvalidFormatException;
 import com.miqroera.miqrokey.controlplane.security.AuthenticationException;
+import com.miqroera.miqrokey.controlplane.security.LogValues;
 import com.miqroera.miqrokey.controlplane.security.ResourceOwnershipException;
 import com.miqroera.miqrokey.controlplane.service.ApiException;
 import com.miqroera.miqrokey.controlplane.service.ResourceInUseException;
@@ -82,9 +83,11 @@ public class GlobalExceptionHandler {
         String requestId = resolveRequestId(request);
         int status = e.getStatus().value();
         if (e.getStatus().is5xxServerError()) {
-            LOG.error("API request failed [requestId={}, status={}, code={}]", requestId, status, e.getCode(), e);
+            LOG.error("API request failed [requestId={}, status={}, code={}]", forLog(requestId), status, e.getCode(),
+                    e);
         } else {
-            LOG.debug("API request rejected [requestId={}, status={}, code={}]", requestId, status, e.getCode());
+            LOG.debug("API request rejected [requestId={}, status={}, code={}]", forLog(requestId), status,
+                    e.getCode());
         }
         Map<String, Object> body = problemDetail(status, e.getCode(), e.getCode().replace('_', ' ').toLowerCase(),
                 e.getMessage(), requestId);
@@ -177,7 +180,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleIntegrity(DataIntegrityViolationException e,
             HttpServletRequest request) {
         String requestId = resolveRequestId(request);
-        LOG.warn("Data integrity conflict [requestId={}]", requestId, e);
+        LOG.warn("Data integrity conflict [requestId={}]", forLog(requestId), e);
         Map<String, Object> body = problemDetail(409, "RESOURCE_CONFLICT", "Resource conflict",
                 "请求与现有数据约束冲突（重复或引用不允许），请刷新后重试。", requestId);
         return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(body);
@@ -192,7 +195,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleConcurrency(ConcurrencyFailureException e,
             HttpServletRequest request) {
         String requestId = resolveRequestId(request);
-        LOG.warn("Concurrency conflict [requestId={}]", requestId, e);
+        LOG.warn("Concurrency conflict [requestId={}]", forLog(requestId), e);
         Map<String, Object> body = problemDetail(409, "CONCURRENT_MODIFICATION", "Concurrent modification",
                 "并发操作冲突，请刷新后重试。", requestId);
         return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(body);
@@ -244,7 +247,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleNotAcceptable(HttpMediaTypeNotAcceptableException e,
             HttpServletRequest request) {
         String requestId = resolveRequestId(request);
-        LOG.warn("Not acceptable [requestId={}] mediaTypes={}", requestId, e.getSupportedMediaTypes());
+        LOG.warn("Not acceptable [requestId={}] mediaTypes={}", forLog(requestId), e.getSupportedMediaTypes());
         Map<String, Object> body = problemDetail(406, "UNSUPPORTED_ACCEPT", "Not acceptable", "请求的 Accept 无法由该端点满足。",
                 requestId);
         return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE).contentType(MediaType.APPLICATION_PROBLEM_JSON)
@@ -262,7 +265,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGeneral(Exception e, HttpServletRequest request) {
         String requestId = resolveRequestId(request);
-        LOG.error("Unhandled exception [requestId={}]", requestId, e);
+        LOG.error("Unhandled exception [requestId={}]", forLog(requestId), e);
         Map<String, Object> body = problemDetail(500, "INTERNAL_ERROR", "Internal server error", "服务内部错误，请稍后重试。",
                 requestId);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).contentType(MediaType.APPLICATION_PROBLEM_JSON)
@@ -278,11 +281,36 @@ public class GlobalExceptionHandler {
                         resolveRequestId(request)));
     }
 
+    /**
+     * Resolves the request correlation id: the caller's {@code X-Request-Id} header
+     * verbatim, or a random UUID when absent or blank.
+     *
+     * <p>
+     * The header is caller-controlled, so this value is safe for the response
+     * envelope (the body is serialized, never spliced) but not for a log line:
+     * {@code [ ] , =} in the header close a {@code [key=value, …]} structure early
+     * and control characters forge extra physical lines (#1385). Every logging
+     * outlet therefore renders it through {@link #forLog}, which applies the same
+     * flattening rule the billing channel already applies to this very header.
+     * </p>
+     */
     private static String resolveRequestId(HttpServletRequest request) {
         String header = request.getHeader("X-Request-Id");
         if (header != null && !header.isBlank())
             return header;
         return UUID.randomUUID().toString();
+    }
+
+    /**
+     * Renders a caller-supplied value for one of this handler's structured log
+     * lines: control characters, line separators and the {@code [ ] , =} delimiters
+     * of the surrounding {@code [key=value, …]} structure become {@code ?}, and the
+     * result is bounded so an oversized header cannot turn every rejection into log
+     * amplification. The response envelope is untouched — it keeps echoing the
+     * caller's value verbatim, so correlation from the caller's side still works.
+     */
+    private static String forLog(String value) {
+        return LogValues.forLog(value);
     }
 
     private static Map<String, Object> problemDetail(int status, String code, String title, String detail,
