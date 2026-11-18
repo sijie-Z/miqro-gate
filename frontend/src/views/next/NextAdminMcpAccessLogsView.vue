@@ -177,7 +177,7 @@ function toLocalInput(date: Date): string {
   )}:${pad(date.getMinutes())}`;
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -331,7 +331,8 @@ onMounted(load);
             :tone="STATUS_META[(row as McpAccessLogEntry).status ?? '']?.tone ?? 'neutral'"
             :label="
               STATUS_META[(row as McpAccessLogEntry).status ?? '']?.label ??
-              (row as McpAccessLogEntry).status
+              (row as McpAccessLogEntry).status ??
+              ''
             "
           />
         </template>
@@ -339,9 +340,11 @@ onMounted(load);
           <span class="ui-mono">{{ (row as McpAccessLogEntry).httpStatus ?? '—' }}</span>
         </template>
         <template #sessionId="{ row }">
-          <span class="ui-mono ui-muted" :title="(row as McpAccessLogEntry).sessionId">{{
-            (row as McpAccessLogEntry).sessionId?.slice(0, 12) ?? '—'
-          }}</span>
+          <span
+            class="ui-mono ui-muted"
+            :title="(row as McpAccessLogEntry).sessionId ?? undefined"
+            >{{ (row as McpAccessLogEntry).sessionId?.slice(0, 12) ?? '—' }}</span
+          >
         </template>
         <template #ttfbMs="{ row }">
           <span class="ui-num">{{
@@ -351,9 +354,11 @@ onMounted(load);
           }}</span>
         </template>
         <template #gatewayRequestId="{ row }">
-          <span class="ui-mono ui-muted" :title="(row as McpAccessLogEntry).gatewayRequestId">{{
-            (row as McpAccessLogEntry).gatewayRequestId?.slice(0, 8) ?? '—'
-          }}</span>
+          <span
+            class="ui-mono ui-muted"
+            :title="(row as McpAccessLogEntry).gatewayRequestId ?? undefined"
+            >{{ (row as McpAccessLogEntry).gatewayRequestId?.slice(0, 8) ?? '—' }}</span
+          >
         </template>
       </UiTable>
     </section>

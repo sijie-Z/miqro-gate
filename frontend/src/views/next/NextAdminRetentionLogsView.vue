@@ -194,7 +194,7 @@ async function exportCsv() {
   }
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -351,7 +351,7 @@ onMounted(() => {
           formatTime((row as AdminRetentionLogView).occurredAt)
         }}</template>
         <template #direction="{ row }">{{
-          directionLabel((row as AdminRetentionLogView).direction)
+          directionLabel((row as AdminRetentionLogView).direction ?? undefined)
         }}</template>
         <template #userName="{ row }">{{
           (row as AdminRetentionLogView).userName || '—'
@@ -384,7 +384,7 @@ onMounted(() => {
       v-if="viewing"
       :open="!!viewing"
       title="留痕详情"
-      :description="`${directionLabel(viewing.direction)} · ${viewing.wireProtocol} · ${formatTime(viewing.occurredAt)}`"
+      :description="`${directionLabel(viewing.direction ?? undefined)} · ${viewing.wireProtocol} · ${formatTime(viewing.occurredAt)}`"
       width="640px"
       data-testid="retention-detail"
       @update:open="viewing = null"

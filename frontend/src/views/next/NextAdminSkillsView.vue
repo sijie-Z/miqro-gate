@@ -243,7 +243,7 @@ function formatBytes(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -458,9 +458,9 @@ onMounted(() => {
           >
             <UiCheckbox
               v-for="p in projects"
-              :key="p.id"
+              :key="p.id ?? undefined"
               v-model="accessProjectIds"
-              :value="p.id"
+              :value="p.id ?? ''"
               data-testid="skill-access-project"
             >
               {{ p.name }}（{{ p.code }}）
@@ -474,9 +474,9 @@ onMounted(() => {
           <div v-if="teams.length" class="next-skills__check-list" data-testid="skill-access-teams">
             <UiCheckbox
               v-for="t in teams"
-              :key="t.id"
+              :key="t.id ?? undefined"
               v-model="accessTeamIds"
-              :value="t.id"
+              :value="t.id ?? ''"
               data-testid="skill-access-team"
             >
               {{ t.name }}

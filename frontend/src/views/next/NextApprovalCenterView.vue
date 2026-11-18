@@ -35,7 +35,9 @@ const statusText: Record<string, string> = {
   REJECTED: '已驳回',
 };
 
-function statusTone(status?: ModelApprovalStatus): 'success' | 'warning' | 'danger' | 'neutral' {
+function statusTone(
+  status?: ModelApprovalStatus | null,
+): 'success' | 'warning' | 'danger' | 'neutral' {
   if (status === 'APPROVED') return 'success';
   if (status === 'REJECTED') return 'danger';
   return 'warning';
@@ -74,7 +76,7 @@ async function load() {
       return; // a newer request won — this response is stale
     }
     items.value = page.items ?? [];
-    nextCursor.value = page.nextCursor;
+    nextCursor.value = page.nextCursor ?? undefined;
   } catch (err) {
     if (seq === listRequestSeq) {
       loadError.value = err instanceof Error ? err.message : '加载失败';
@@ -106,7 +108,7 @@ async function loadMore() {
       return; // a newer request won — this page is stale
     }
     items.value = items.value.concat(page.items ?? []);
-    nextCursor.value = page.nextCursor;
+    nextCursor.value = page.nextCursor ?? undefined;
   } catch (err) {
     if (seq === listRequestSeq) {
       loadError.value = err instanceof Error ? err.message : '加载更多失败';
@@ -155,7 +157,7 @@ async function confirmReview() {
   }
 }
 
-function formatDate(iso?: string): string {
+function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -281,7 +283,8 @@ onMounted(load);
             :tone="statusTone((row as ModelApprovalView).status)"
             :label="
               statusText[(row as ModelApprovalView).status ?? ''] ??
-              (row as ModelApprovalView).status
+              (row as ModelApprovalView).status ??
+              ''
             "
           />
         </template>

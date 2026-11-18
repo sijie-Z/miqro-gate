@@ -139,7 +139,7 @@ const stats = computed<StatCard[]>(() => {
 const usageBars = computed(() => {
   const ranked = usageGroups.value
     .map((g) => ({
-      label: g.label,
+      label: g.label ?? '',
       value: (g.tokens?.input ?? 0) + (g.tokens?.output ?? 0),
     }))
     .sort((a, b) => b.value - a.value)
@@ -248,14 +248,14 @@ const STATUS_META: Record<
   DISABLED: { tone: 'neutral', label: '停用' },
 };
 
-function keyStatusMeta(status?: string): {
+function keyStatusMeta(status?: string | null): {
   tone: 'success' | 'warning' | 'danger' | 'neutral';
   label: string;
 } {
   return STATUS_META[status ?? ''] ?? { tone: 'neutral', label: status ?? '—' };
 }
 
-function purposeMeta(purpose?: string): { icon: unknown; color: string } {
+function purposeMeta(purpose?: string | null): { icon: unknown; color: string } {
   return PURPOSE_META[purpose ?? ''] ?? { icon: LayersIcon, color: '#0960bd' };
 }
 
@@ -276,7 +276,7 @@ const APPROVAL_STATUS_LABELS: Record<string, string> = {
   REJECTED: '已驳回',
 };
 
-function relativeTime(iso?: string): string {
+function relativeTime(iso?: string | null): string {
   if (!iso) return '';
   const diff = Date.now() - new Date(iso).getTime();
   const minutes = Math.floor(diff / 60000);
@@ -318,7 +318,7 @@ async function loadFeed(
     if (isAdmin.value) {
       const events = await api.auditEvents({});
       feed.value = events.slice(0, 6).map((e) => ({
-        text: `${e.actorName || (e.actorId ? String(e.actorId).slice(0, 8) : '系统')} ${actionLabel(e.action)}${
+        text: `${e.actorName || (e.actorId ? String(e.actorId).slice(0, 8) : '系统')} ${actionLabel(e.action ?? undefined)}${
           e.targetName ? ` · ${e.targetName}` : ''
         }`,
         time: relativeTime(e.createdAt),
@@ -362,11 +362,11 @@ function retryFeed() {
   return loadFeed(keys.value, isAdmin.value ? null : api.listMyModelApprovals());
 }
 
-function purposeLabel(purpose?: string): string {
+function purposeLabel(purpose?: string | null): string {
   return PURPOSE_LABELS[purpose ?? ''] ?? (purpose || '—');
 }
 
-function createdLabel(iso?: string): string {
+function createdLabel(iso?: string | null): string {
   // PH37: a key created 00:30 local time was labelled with the previous UTC day.
   return localDayKey(iso) || '—';
 }
@@ -377,7 +377,7 @@ const PLAN_SCOPE_LABELS: Record<string, string> = {
   ENTERPRISE: '企业套餐',
 };
 
-function planScopeLabel(scope?: string): string {
+function planScopeLabel(scope?: string | null): string {
   return scope ? (PLAN_SCOPE_LABELS[scope] ?? scope) : '—';
 }
 
@@ -616,7 +616,7 @@ onMounted(load);
             <div v-if="recentKeys.length" class="next-overview__key-grid">
               <router-link
                 v-for="key in recentKeys"
-                :key="key.id"
+                :key="key.id ?? undefined"
                 to="/app/keys"
                 class="next-overview__key-tile"
               >
@@ -633,7 +633,9 @@ onMounted(load);
                     :label="keyStatusMeta(key.status).label"
                   />
                 </div>
-                <span class="next-overview__key-name" :title="key.name">{{ key.name }}</span>
+                <span class="next-overview__key-name" :title="key.name ?? undefined">{{
+                  key.name
+                }}</span>
                 <span class="next-overview__key-desc">
                   {{ purposeLabel(key.purpose)
                   }}<template v-if="(key.modelIds ?? []).length">
@@ -698,8 +700,14 @@ onMounted(load);
             </div>
             <div class="ui-panel-body">
               <div v-if="usageBars.length" class="next-overview__bars">
-                <div v-for="bar in usageBars" :key="bar.label" class="next-overview__bar-row">
-                  <span class="next-overview__bar-label" :title="bar.label">{{ bar.label }}</span>
+                <div
+                  v-for="bar in usageBars"
+                  :key="bar.label ?? undefined"
+                  class="next-overview__bar-row"
+                >
+                  <span class="next-overview__bar-label" :title="bar.label ?? undefined">{{
+                    bar.label
+                  }}</span>
                   <div class="next-overview__bar-track">
                     <div
                       class="next-overview__bar-fill"

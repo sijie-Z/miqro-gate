@@ -106,7 +106,7 @@ const grantCountByProject = computed(() => {
   return counts;
 });
 
-function grantCountOf(projectId: string | undefined): number {
+function grantCountOf(projectId: string | null | undefined): number {
   return projectId ? (grantCountByProject.value.get(projectId) ?? 0) : 0;
 }
 
@@ -355,7 +355,7 @@ async function saveEdit() {
   }
 }
 
-function formatDate(iso?: string): string {
+function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');

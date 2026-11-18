@@ -115,7 +115,7 @@ const seriesOptions: Array<{ value: 'day' | 'month'; label: string }> = [
   { value: 'month', label: '按月' },
 ];
 
-function tokenTotal(g: UsageGroup | undefined): number {
+function tokenTotal(g: UsageGroup | null | undefined): number {
   const t = g?.tokens;
   return (t?.input ?? 0) + (t?.output ?? 0) + (t?.cacheRead ?? 0) + (t?.cacheCreation ?? 0);
 }
@@ -150,7 +150,7 @@ const trendSeries = computed<UiTrendSeries[]>(() => {
   // loadSeries() also drops a held series whose granularity no longer matches
   // the tab, so this is the invariant stated where the labels are made.
   const dataDim = series.value?.groupBy === 'month' ? 'month' : 'day';
-  const label = (key?: string) =>
+  const label = (key?: string | null) =>
     dataDim === 'month' ? String(key ?? '') : String(key ?? '').slice(5);
   const pointsOf = (pick: (g: UsageGroup) => number) =>
     groups.map((g) => ({ label: label(g.groupKey), value: pick(g) }));
@@ -474,7 +474,7 @@ function todayLocalIso(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function formatHour(iso?: string): string {
+function formatHour(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -860,11 +860,11 @@ function fmtNum(value: number | null | undefined): string {
   return (value ?? 0).toLocaleString();
 }
 
-function fmtMoney(value: number | string | undefined): string {
+function fmtMoney(value: number | string | null | undefined): string {
   return Number(value ?? 0).toFixed(4);
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -962,7 +962,7 @@ const timelineMissing = ref(false);
 // next row), which would paint one call's body under another's header.
 let timelineRequestSeq = 0;
 
-async function openTimeline(gatewayRequestId?: string) {
+async function openTimeline(gatewayRequestId?: string | null) {
   if (!gatewayRequestId) return;
   const seq = ++timelineRequestSeq;
   timelineGatewayRequestId.value = gatewayRequestId;
@@ -1012,7 +1012,7 @@ function phaseOf(key: string): ModelCallTimelinePhase | undefined {
 interface PhaseSlot {
   key: string;
   label: string;
-  at?: string;
+  at?: string | null;
   elapsedMs?: number | null;
   present: boolean;
 }
@@ -1065,7 +1065,7 @@ function formatNumber(value?: number | null): string {
   return value.toLocaleString();
 }
 
-function formatInstant(iso?: string): string {
+function formatInstant(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -1075,7 +1075,7 @@ function formatInstant(iso?: string): string {
 }
 
 /** Short form for the attribution chain; the full UUID stays in the tooltip. */
-function shortId(id?: string): string {
+function shortId(id?: string | null): string {
   return id ? id.slice(0, 8) : '—';
 }
 
@@ -1415,7 +1415,9 @@ onMounted(() => {
         <template #cacheLevel="{ row }">
           <UiStatusBadge
             :label="
-              cacheLabel[(row as UsageRecord).cacheLevel ?? ''] ?? (row as UsageRecord).cacheLevel
+              cacheLabel[(row as UsageRecord).cacheLevel ?? ''] ??
+              (row as UsageRecord).cacheLevel ??
+              ''
             "
           />
         </template>
@@ -1433,7 +1435,7 @@ onMounted(() => {
             v-if="(row as UsageRecord).gatewayRequestId"
             type="button"
             class="ui-link-action next-admin-usage__reqid"
-            :title="(row as UsageRecord).gatewayRequestId"
+            :title="(row as UsageRecord).gatewayRequestId ?? undefined"
             :data-testid="`usage-timeline-${(row as UsageRecord).gatewayRequestId}`"
             @click="openTimeline((row as UsageRecord).gatewayRequestId)"
           >
@@ -1755,37 +1757,37 @@ onMounted(() => {
               <dl class="next-admin-usage__tl-meta">
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>用户</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.userId">
+                  <dd class="ui-mono" :title="timeline.attribution?.userId ?? undefined">
                     {{ shortId(timeline.attribution?.userId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>项目</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.projectId">
+                  <dd class="ui-mono" :title="timeline.attribution?.projectId ?? undefined">
                     {{ shortId(timeline.attribution?.projectId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>虚拟密钥</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.virtualKeyId">
+                  <dd class="ui-mono" :title="timeline.attribution?.virtualKeyId ?? undefined">
                     {{ shortId(timeline.attribution?.virtualKeyId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>供应商</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.providerId">
+                  <dd class="ui-mono" :title="timeline.attribution?.providerId ?? undefined">
                     {{ shortId(timeline.attribution?.providerId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>供应商产品</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.providerProductId">
+                  <dd class="ui-mono" :title="timeline.attribution?.providerProductId ?? undefined">
                     {{ shortId(timeline.attribution?.providerProductId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>凭证</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.credentialId">
+                  <dd class="ui-mono" :title="timeline.attribution?.credentialId ?? undefined">
                     {{ shortId(timeline.attribution?.credentialId) }}
                   </dd>
                 </div>
