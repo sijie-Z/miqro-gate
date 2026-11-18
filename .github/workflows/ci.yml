@@ -567,7 +567,15 @@ jobs:
         working-directory: frontend
         # npm >= 11 audits via the bulk advisory endpoint; the legacy
         # /security/audits/quick endpoint was retired upstream (2026-09-04).
+        #
+        # Exemptions live in deploy/security/.npm-audit-ignore, the npm
+        # counterpart of .trivyignore-deps: an advisory with no patched
+        # version yet cannot be fixed by this repo, and without a recorded
+        # exemption it blocks every pull request indefinitely. Suppressed
+        # rows are still printed below, so the waiver hides an advisory from
+        # the exit code, never from the log.
         run: |
+          export IGNORE_FILE="${GITHUB_WORKSPACE}/deploy/security/.npm-audit-ignore"
           # Retry + explicit outcome (#1008): the advisory endpoint returns 503 during
           # npm maintenance windows, and a bare `npm audit` then exits 1 with only the
           # registry's error text — from the job summary that is indistinguishable from
@@ -584,8 +592,47 @@ jobs:
               sleep 15
               continue
             fi
-            echo "::error::npm audit found HIGH+ advisories — a real finding, not an endpoint outage."
-            exit 1
+            # A real HIGH+ finding — but first subtract the recorded exemptions.
+            # An advisory listed in .npm-audit-ignore has no patched version
+            # (or is provably unreachable), so no change in this repo can clear
+            # it; without this subtraction it blocks every PR forever.
+            remaining=$(npx --yes npm@11 audit --json 2>/dev/null | node -e '
+              const fs = require("fs");
+              const ignorePath = process.env.IGNORE_FILE;
+              const waived = new Set(
+                fs.existsSync(ignorePath)
+                  ? fs.readFileSync(ignorePath, "utf8").split("\n")
+                      .map((l) => l.trim())
+                      .filter((l) => l && !l.startsWith("#"))
+                  : []
+              );
+              let audit;
+              try {
+                audit = JSON.parse(fs.readFileSync(0, "utf8"));
+              } catch {
+                console.log("PARSE_FAILED");
+                process.exit(0);
+              }
+              const bad = [];
+              for (const [name, v] of Object.entries(audit.vulnerabilities || {})) {
+                if (v.severity !== "high" && v.severity !== "critical") continue;
+                const keys = (v.via || [])
+                  .filter((x) => typeof x === "object" && x.url)
+                  .map((x) => (x.url.match(/GHSA-[\w-]+/) || [])[0])
+                  .filter(Boolean);
+                // A row with no GHSA (or a chain via another package) cannot be
+                // waived by advisory key; keep it.
+                if (keys.length > 0 && keys.every((k) => waived.has(k))) continue;
+                bad.push(`${name} (${v.severity})`);
+              }
+              console.log(bad.length ? `UNWAIVED: ${bad.join(", ")}` : "ALL_WAIVED");
+            ')
+            if [ "$remaining" != "ALL_WAIVED" ]; then
+              echo "::error::npm audit found HIGH+ advisories — a real finding, not an endpoint outage. $remaining"
+              exit 1
+            fi
+            echo "::warning::every HIGH+ row is covered by deploy/security/.npm-audit-ignore — see that file for the rationale and the removal condition."
+            exit 0
           done
           echo "::error::npm audit could not run after 3 attempts: advisory endpoint unavailable (#1008). This is NOT a clean result — the dependency audit did not execute."
           exit 1

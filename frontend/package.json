@@ -48,6 +48,7 @@
     "vue-tsc": "^3.3.11"
   },
   "overrides": {
-    "js-yaml": "^4.3.2"
+    "js-yaml": "^4.3.2",
+    "picomatch": "^4.0.7"
   }
 }
