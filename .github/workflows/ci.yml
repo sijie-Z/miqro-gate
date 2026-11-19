@@ -631,7 +631,7 @@ jobs:
                 );
                 process.exit(0);
               }
-              // `metadata.vulnerabilities` is npm's own severity tally; when it is
+              // `metadata.vulnerabilities` is the tool own severity tally; when it is
               // absent the document is a partial write and the tally below cannot
               // be trusted either.
               if (!audit.metadata || !audit.metadata.vulnerabilities) {
@@ -642,8 +642,8 @@ jobs:
               // `via` mixes two shapes: an advisory object (the row IS the
               // finding, carrying the GHSA url and its own severity) and a bare
               // package name (the row is only flagged because that package is).
-              // npm computes a package's severity as the WORST of its chain,
-              // which is why vite shows as high while its own advisories are
+              // npm computes a package severity as the WORST of its chain,
+              // which is why vite shows as high while the direct advisories are
               // none: picomatch is high and vite depends on it.
               //
               // The waiver therefore collects ADVISORIES (GHSA id + severity)
@@ -695,8 +695,8 @@ jobs:
                 }
                 const highAdvisories = [...keys].filter(([, sev]) => HIGH.has(sev));
                 if (highAdvisories.length === 0) {
-                  // Nothing high behind this row: npm's label came from a
-                  // severity npm propagated upward. Not this gate's business.
+                  // Nothing high behind this row: the label came from a
+                  // severity npm propagated upward. Not this gate business.
                   continue;
                 }
                 if (highAdvisories.every(([k]) => waived.has(k))) continue;
