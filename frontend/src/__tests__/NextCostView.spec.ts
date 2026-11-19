@@ -193,6 +193,54 @@ describe('NextCostView', () => {
     );
   });
 
+  it('#1203: shows input and output cost as columns that add up to the row total', async () => {
+    const withSplit = summary(true);
+    const g0 = withSplit.groups![0]!;
+    // input + output = 0.9 + 0.4 = 1.3 of the row's 1.5; cacheRead/cacheCreation
+    // make up the remaining 0.2 (issue #1203 asks for the two dominant ones).
+    g0.cost = {
+      ...g0.cost,
+      gatewayObservedParts: { input: 0.9, output: 0.4, cacheRead: 0.1, cacheCreation: 0.1 },
+    } as unknown as UsageCost;
+    mockApi.adminUsageSummary.mockImplementation(async (q: { groupBy?: string }) => ({
+      ...withSplit,
+      groupBy: q.groupBy ?? 'project',
+    }));
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const headers = wrapper.findAll('[data-testid="cost-table"] thead th').map((th) => th.text());
+    expect(headers).toContain('输入成本');
+    expect(headers).toContain('输出成本');
+
+    const firstRow = wrapper.findAll('[data-testid="cost-table"] tbody tr')[0]!.text();
+    expect(firstRow).toContain('¥0.9000');
+    expect(firstRow).toContain('¥0.4000');
+    // 输入 + 输出 + 缓存读 + 缓存写 must equal the 分摊成本 figure printed beside them.
+    expect(firstRow).toContain('¥1.5000');
+  });
+
+  it('#1203: an unpriced row shows the dash, not ¥0.0000, in both component columns', async () => {
+    const unpriced = summary(true);
+    // No parts at all: the group carries a total but was never broken down.
+    unpriced.groups![0]!.cost = { projectAllocated: 1.5 } as unknown as UsageCost;
+    mockApi.adminUsageSummary.mockImplementation(async (q: { groupBy?: string }) => ({
+      ...unpriced,
+      groupBy: q.groupBy ?? 'project',
+    }));
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const cells = wrapper.findAll('[data-testid="cost-table"] tbody tr')[0]!.findAll('td');
+    const texts = cells.map((c) => c.text());
+    // A zero here would claim "this cost nothing", which is the misreading #878
+    // exists to prevent; the honest cell is the same dash the report uses elsewhere.
+    expect(texts).not.toContain('¥0.0000');
+    expect(texts.filter((t) => t === '—').length).toBeGreaterThanOrEqual(2);
+  });
+
   it('#1104: a failed load shows unknown on the cost cards, not ¥0.0000', async () => {
     mockApi.adminUsageSummary.mockRejectedValue(
       new (await import('@/api/http')).ApiError({

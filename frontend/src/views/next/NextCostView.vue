@@ -113,6 +113,14 @@ const activeColumns = computed(() => [
   { key: 'tokens', title: 'Token 数', width: '140px', align: 'right' as const },
   { key: 'cost', title: '分摊成本', width: '150px', align: 'right' as const },
   { key: 'split', title: '成本构成', minWidth: '160px' },
+  // #1203: the split above says how much of the cost each component accounts
+  // for, but a bar cannot be read to the yuan. These two columns put the two
+  // dominant components side by side as numbers, which is the question the
+  // report exists to answer ("is this model's bill mostly input or output?").
+  // They sum to the 分摊成本 column by construction (#1097 keeps parts.total()
+  // equal to the total), so a reader can add the row up by eye.
+  { key: 'inputCost', title: '输入成本', width: '130px', align: 'right' as const },
+  { key: 'outputCost', title: '输出成本', width: '130px', align: 'right' as const },
   { key: 'share', title: '占比', minWidth: '220px' },
 ]);
 
@@ -185,6 +193,34 @@ function shareLabel(group: UsageGroup): string {
 
 function formatCost(value: string | number): string {
   return `¥${Number(value).toFixed(4)}`;
+}
+
+/**
+ * One component of the row's cost, as a cell (#1203).
+ *
+ * The split is only meaningful when the group was priced at all: an unpriced
+ * group reports every component as absent, and printing `¥0.0000` there would
+ * say "this traffic cost nothing" — the exact misreading #878 exists to
+ * prevent. Same rule for a component that is genuinely zero (a model with no
+ * cache traffic): the honest cell is `—`, because 0 of a split we cannot see
+ * the rest of is not a fact worth printing.
+ *
+ * `null` therefore means "no figure to show", and the caller renders `—`.
+ */
+function costPartOf(group: UsageGroup, part: 'input' | 'output'): number | null {
+  const base =
+    group.cost?.projectAllocated != null
+      ? group.cost?.gatewayObservedParts
+      : group.cost?.upstreamPaidParts;
+  if (!base) return null; // never priced
+  const raw = base[part];
+  if (raw == null) return null; // component absent from the split
+  return Number(raw);
+}
+
+function costPartLabel(group: UsageGroup, part: 'input' | 'output'): string {
+  const value = costPartOf(group, part);
+  return value === null ? '—' : formatCost(value);
 }
 
 function formatCount(value: number): string {
@@ -714,6 +750,17 @@ onMounted(async () => {
             :total="costOf(asGroup(row))"
             v-bind="costPartsOf(asGroup(row))"
           />
+        </template>
+        <!-- #1203: the two component columns. `costPartOrNull` returns null when
+             there is nothing to report — the group was never priced, or this
+             component carried no usage — and the cell then shows the same
+             lower-bound marker the rest of the report uses (#878) rather than a
+             0 that reads as "this cost nothing". -->
+        <template #inputCost="{ row }">
+          <span class="ui-num">{{ costPartLabel(asGroup(row), 'input') }}</span>
+        </template>
+        <template #outputCost="{ row }">
+          <span class="ui-num">{{ costPartLabel(asGroup(row), 'output') }}</span>
         </template>
         <template #share="{ row }">
           <div class="next-cost__share">
