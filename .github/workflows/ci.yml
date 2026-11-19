@@ -596,7 +596,14 @@ jobs:
             # An advisory listed in .npm-audit-ignore has no patched version
             # (or is provably unreachable), so no change in this repo can clear
             # it; without this subtraction it blocks every PR forever.
-            remaining=$(npx --yes npm@11 audit --json 2>/dev/null | node -e '
+            #
+            # The JSON goes through a file, not a pipe: `npm audit --json`
+            # writes human-readable noise (deprecation notices, registry
+            # warnings) to stderr, and a pipe with `2>/dev/null` silently
+            # drops the case where the JSON itself failed to materialise.
+            export AUDIT_JSON=$(mktemp)
+            npx --yes npm@11 audit --json >"$AUDIT_JSON" 2>/dev/null || true
+            remaining=$(node -e '
               const fs = require("fs");
               const ignorePath = process.env.IGNORE_FILE;
               const waived = new Set(
@@ -608,7 +615,7 @@ jobs:
               );
               let audit;
               try {
-                audit = JSON.parse(fs.readFileSync(0, "utf8"));
+                audit = JSON.parse(fs.readFileSync(process.env.AUDIT_JSON, "utf8"));
               } catch {
                 console.log("PARSE_FAILED");
                 process.exit(0);
