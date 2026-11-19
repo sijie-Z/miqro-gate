@@ -259,6 +259,9 @@ const recordsColumns = [
   { key: 'adjust', title: '调整', width: '100px' },
   { key: 'cost', title: '成本', width: '110px', align: 'right' as const },
   { key: 'latency', title: '用时 / 首字', width: '140px', align: 'right' as const },
+  // #1299-adjacent: TTFT says when the stream started, TPOT says how fast it
+  // ran. Same row already carries both inputs, so this costs no collection.
+  { key: 'tpot', title: '每 token', width: '110px', align: 'right' as const },
   { key: 'upstreamStatus', title: '上游状态', width: '95px', align: 'right' as const },
   { key: 'clientIp', title: '来源 IP', width: '140px' },
   { key: 'providerRequestId', title: '供应商请求 ID', minWidth: '210px' },
@@ -606,6 +609,45 @@ function groupCostCaveat(row: unknown): string {
 
 function asRecord(row: unknown): UsageRecord {
   return row as UsageRecord;
+}
+
+/**
+ * Time per output token (TPOT) — how long the model spent on each generated
+ * token, excluding the wait for the first byte.
+ *
+ * <p>
+ * TTFT answers "how long before anything appeared"; TPOT answers "how fast did
+ * the rest stream", and they move independently — a model can start instantly
+ * and then crawl. Both inputs are already on the row (`latencyMs`,
+ * `ttfbMs`, `outputTokens`), so this is derived, not collected.
+ * </p>
+ *
+ * <p>
+ * Returns `null` when the figure would be meaningless rather than 0: no
+ * latency, no first-byte time, or no output tokens (a request that generated
+ * nothing has no per-token cost to report — printing 0ms/token would claim it
+ * was infinitely fast).
+ * </p>
+ */
+function tpotOf(record: UsageRecord): number | null {
+  const total = record.latencyMs;
+  const ttfb = record.ttfbMs;
+  const out = record.outputTokens;
+  if (total === null || total === undefined || ttfb === null || ttfb === undefined) return null;
+  if (!out || out <= 0) return null;
+  const streaming = total - ttfb;
+  // A negative window means the two clocks disagree (skew, or a coalesced row
+  // that reused another attempt's ttfb). Not a rate — report nothing.
+  if (streaming < 0) return null;
+  return streaming / out;
+}
+
+function formatTpot(record: UsageRecord): string {
+  const value = tpotOf(record);
+  if (value === null) return '—';
+  // Sub-millisecond rates are the norm for fast models, so two decimals keeps
+  // the column informative instead of collapsing everything to "0 ms".
+  return `${value.toFixed(2)} ms/tok`;
 }
 
 function formatCost(value?: string | number): string {
@@ -1014,6 +1056,9 @@ function formatTime(iso?: string): string {
                 ? '—'
                 : `${asRecord(row).ttfbMs}ms`
             }}
+          </template>
+          <template #tpot="{ row }">
+            <span class="ui-num">{{ formatTpot(asRecord(row)) }}</span>
           </template>
           <template #upstreamStatus="{ row }">{{
             asRecord(row).upstreamStatusCode ?? '—'

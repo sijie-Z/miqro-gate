@@ -902,4 +902,47 @@ describe('NextUsageView', () => {
       expect(timeCell).not.toContain(occurredAt);
     }
   });
+
+  it('#1299: shows time per output token, derived from latency minus first byte', async () => {
+    mockApi.usageRecords.mockResolvedValue({
+      ...records,
+      items: [{ ...records.items![0]!, latencyMs: 1512, ttfbMs: 512, outputTokens: 100 }],
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    // (1512 − 512) / 100 = 10 ms per output token. TTFT answers "when did it
+    // start", this answers "how fast did the rest stream" — the row already
+    // carries both inputs, so the column is derived and needs no new collection.
+    const headers = wrapper.findAll('thead th').map((th) => th.text());
+    expect(headers).toContain('每 token');
+    expect(wrapper.text()).toContain('10.00 ms/tok');
+  });
+
+  it('#1299: a row that generated no output tokens shows a dash, not 0 ms/tok', async () => {
+    mockApi.usageRecords.mockResolvedValue({
+      ...records,
+      items: [{ ...records.items![0]!, latencyMs: 900, ttfbMs: 400, outputTokens: 0 }],
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    // 0 tokens means there is no per-token rate to report. Printing 0.00 there
+    // would claim the request was infinitely fast.
+    expect(wrapper.text()).not.toContain('ms/tok');
+  });
+
+  it('#1299: a negative streaming window (ttfb after total) is not a rate', async () => {
+    mockApi.usageRecords.mockResolvedValue({
+      ...records,
+      items: [{ ...records.items![0]!, latencyMs: 300, ttfbMs: 500, outputTokens: 50 }],
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    // Two clocks that disagree (skew, or a coalesced row reusing another
+    // attempt's ttfb) must not produce a negative rate.
+    expect(wrapper.text()).not.toContain('-4.00 ms/tok');
+    expect(wrapper.text()).not.toContain('ms/tok');
+  });
 });
