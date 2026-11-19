@@ -98,3 +98,11 @@ CVE-2026-111943
 CVE-2026-78667
 CVE-2026-78669
 CVE-2026-97031
+#
+# 2026-11-19: CVE-2026-97054 — Go stdlib net/http MaxBytesReader DoS in the
+# gosu entrypoint binary of the pinned postgres:17.6-alpine image. Same
+# gobinary already exempted above: gosu only execs postgres as the right uid
+# and never runs an HTTP server, so the affected path is unreachable here.
+# The fix lands with Go 1.26.11 / 1.27.4 in a rebuilt image.
+# DROP with the next official digest refresh.
+CVE-2026-97054
