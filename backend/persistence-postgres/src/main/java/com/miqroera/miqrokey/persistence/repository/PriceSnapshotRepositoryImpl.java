@@ -24,7 +24,8 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
             (UUID) rs.getObject("id"), (UUID) rs.getObject("provider_product_id"), rs.getString("model_id"),
             PriceTokenType.valueOf(rs.getString("token_type")), rs.getString("currency"),
             rs.getBigDecimal("unit_price"), rs.getTimestamp("effective_from").toInstant(), rs.getString("source"),
-            (UUID) rs.getObject("created_by"), rs.getTimestamp("created_at").toInstant());
+            (UUID) rs.getObject("created_by"), rs.getTimestamp("created_at").toInstant(),
+            rs.getObject("tier_from_tokens", Long.class), rs.getObject("tier_to_tokens", Long.class));
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -37,9 +38,11 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
     public PriceSnapshot insert(PriceSnapshot snapshot) {
         jdbc.update("""
                 INSERT INTO price_snapshot (id, provider_product_id, model_id, token_type,
-                    currency, unit_price, effective_from, source, created_by, created_at)
+                    currency, unit_price, effective_from, source, created_by, created_at,
+                    tier_from_tokens, tier_to_tokens)
                 VALUES (:id, :providerProductId, :modelId, :tokenType,
-                    :currency, :unitPrice, :effectiveFrom, :source, :createdBy, :createdAt)
+                    :currency, :unitPrice, :effectiveFrom, :source, :createdBy, :createdAt,
+                    :tierFromTokens, :tierToTokens)
                 """,
                 new MapSqlParameterSource().addValue("id", snapshot.id())
                         .addValue("providerProductId", snapshot.providerProductId())
@@ -47,7 +50,9 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
                         .addValue("currency", snapshot.currency()).addValue("unitPrice", snapshot.unitPrice())
                         .addValue("effectiveFrom", Timestamp.from(snapshot.effectiveFrom()))
                         .addValue("source", snapshot.source()).addValue("createdBy", snapshot.createdBy())
-                        .addValue("createdAt", Timestamp.from(snapshot.createdAt())));
+                        .addValue("createdAt", Timestamp.from(snapshot.createdAt()))
+                        .addValue("tierFromTokens", snapshot.tierFromTokens())
+                        .addValue("tierToTokens", snapshot.tierToTokens()));
         return snapshot;
     }
 
@@ -66,6 +71,43 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
                     """,
                     new MapSqlParameterSource().addValue("productId", providerProductId).addValue("modelId", modelId)
                             .addValue("tokenType", tokenType.name()).addValue("at", Timestamp.from(at)),
+                    ROW_MAPPER));
+        } catch (EmptyResultDataAccessException e) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceTokenType tokenType,
+            Instant at, long cumulativeTokens) {
+        // Band selection (#1299): among the rows effective at `at`, keep the ones
+        // whose band covers the observed volume; a flat row (both tier columns
+        // NULL) always covers. Ordering picks the most specific band first — a
+        // banded row wins over a flat one at the same effective_from, and among
+        // bands the higher lower-bound wins — then falls back to the usual
+        // newest-effictive/id tie-break.
+        //
+        // When no row covers the volume and none is flat, this returns empty
+        // rather than guessing a neighbouring band: a price that does not define
+        // the volume it is asked about is not a price for it (the caller records
+        // the usage as unpriced, which is what #766 already does for "no price").
+        try {
+            return Optional.ofNullable(jdbc.queryForObject("""
+                    SELECT * FROM price_snapshot
+                    WHERE provider_product_id = :productId AND model_id = :modelId AND token_type = :tokenType
+                      AND effective_from <= :at
+                      AND (tier_from_tokens IS NULL
+                           OR (tier_from_tokens <= :cumulative
+                               AND (tier_to_tokens IS NULL OR :cumulative < tier_to_tokens)))
+                    ORDER BY effective_from DESC,
+                             (tier_from_tokens IS NULL),     -- false (banded) sorts first
+                             tier_from_tokens DESC NULLS LAST,
+                             id DESC
+                    LIMIT 1
+                    """,
+                    new MapSqlParameterSource().addValue("productId", providerProductId).addValue("modelId", modelId)
+                            .addValue("tokenType", tokenType.name()).addValue("at", Timestamp.from(at))
+                            .addValue("cumulative", cumulativeTokens),
                     ROW_MAPPER));
         } catch (EmptyResultDataAccessException e) {
             return Optional.empty();
