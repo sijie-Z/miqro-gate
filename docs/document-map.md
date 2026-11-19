@@ -25,6 +25,7 @@
 | `architecture.md` | 组件、依赖方向、运行时数据流 | 架构变化 |
 | `decisions/*.md` | 已接受架构决策 | 关键决策新增/替换 |
 | `ai-gateway-comparison.md` | 与腾讯/阿里 AI 网关的定位与能力对比 | 三家能力变化 |
+| `competitive-gap-analysis-2026-11-19.md` | 9 家竞品（含 New API/LiteLLM/Kong/Portkey/Cloudflare）的能力交集、刻意边界与**真实缺口**；含红线对照表 | 竞品范围扩大或新增缺口登记时 |
 | `tencent-ai-gateway-mapping.md` | 腾讯/阿里文档吸收记录与能力映射 | 吸收新文档 |
 | `live-integration-guide.md` | 真实供应商联调环境搭建、流程与踩坑记录 | 新供应商联调/环境变化 |
 | `platform-middleware-roadmap.md` | 平台中间件演进蓝图（用户同步/OAuth/计费 API/SkillHub）与分阶段建议 | leader 蓝图变化 |
