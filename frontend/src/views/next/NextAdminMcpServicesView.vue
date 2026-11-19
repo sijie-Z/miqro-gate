@@ -430,7 +430,7 @@ const confirmState = ref<{
 
 const consumerOptions = computed(() =>
   consumers.value.map((c) => ({
-    id: c.id,
+    id: c.id ?? '',
     label: `${c.name}（${c.keyPrefix}…）`,
   })),
 );
@@ -444,11 +444,11 @@ const canCreateTool = computed(
 );
 
 // hub 类型里 healthStatus 为可选；未上报健康状态时按「未知」渲染与旧行为一致。
-function healthLabel(status: string | undefined): string {
+function healthLabel(status: string | null | undefined): string {
   return status === 'HEALTHY' ? '健康' : status === 'UNHEALTHY' ? '不健康' : '未知';
 }
 
-function healthTone(status: string | undefined): 'success' | 'danger' | 'neutral' {
+function healthTone(status: string | null | undefined): 'success' | 'danger' | 'neutral' {
   return status === 'HEALTHY' ? 'success' : status === 'UNHEALTHY' ? 'danger' : 'neutral';
 }
 
@@ -939,22 +939,23 @@ async function setToolStatus(tool: McpToolView, status: string) {
  * 工具访问行（access view）恒携带 toolId；参数放宽到 string | undefined 仅
  * 为适配 hub 可选字段的模板传参，undefined 实际不会出现。
  */
-function toolDraft(toolId: string | undefined, mode: McpAclMode | null, ids: string[]) {
-  if (toolId === undefined) return;
+function toolDraft(toolId: string | null | undefined, mode: McpAclMode | null, ids: string[]) {
+  if (toolId === null || toolId === undefined) return;
   toolDrafts.value[toolId] = { mode, ids: [...ids] };
 }
 
 /** 模板只读入口：读某工具当前草稿（无草稿 = undefined）。 */
-function accessDraft(toolId: string | undefined) {
-  return toolId === undefined ? undefined : toolDrafts.value[toolId];
+function accessDraft(toolId: string | null | undefined) {
+  return toolId === null || toolId === undefined ? undefined : toolDrafts.value[toolId];
 }
 
 function toggleToolConsumer(
-  toolId: string | undefined,
-  consumerId: string | undefined,
+  toolId: string | null | undefined,
+  consumerId: string | null | undefined,
   checked: boolean,
 ) {
-  if (toolId === undefined || consumerId === undefined) return;
+  if (toolId === null || toolId === undefined || consumerId === null || consumerId === undefined)
+    return;
   const draft = toolDrafts.value[toolId];
   if (!draft) return;
   toolDraft(
@@ -1057,8 +1058,11 @@ async function resetServerAccess() {
   }
 }
 
-async function saveToolDraft(toolId: string | undefined, toolName: string | undefined) {
-  if (toolId === undefined) return;
+async function saveToolDraft(
+  toolId: string | null | undefined,
+  toolName: string | null | undefined,
+) {
+  if (toolId === null || toolId === undefined) return;
   if (!accessService.value) return;
   const draft = toolDrafts.value[toolId];
   if (!draft) return;
@@ -1787,7 +1791,7 @@ async function saveResilience() {
             variant="secondary"
             size="sm"
             data-testid="mcp-copy-mcp-url"
-            @click="copyAccessUrl(accessInfo?.mcpUrl)"
+            @click="copyAccessUrl(accessInfo?.mcpUrl ?? undefined)"
             >复制</UiButton
           >
         </div>
@@ -1798,7 +1802,7 @@ async function saveResilience() {
             variant="secondary"
             size="sm"
             data-testid="mcp-copy-sse-url"
-            @click="copyAccessUrl(accessInfo?.sseUrl)"
+            @click="copyAccessUrl(accessInfo?.sseUrl ?? undefined)"
             >复制</UiButton
           >
         </div>
@@ -1985,7 +1989,7 @@ async function saveResilience() {
       </div>
       <template v-else>
         <div v-if="tools.length" class="next-mcp__tool-list" data-testid="mcp-tool-list">
-          <div v-for="tool in tools" :key="tool.id" class="next-mcp__tool-row">
+          <div v-for="tool in tools" :key="tool.id ?? undefined" class="next-mcp__tool-row">
             <div class="next-mcp__tool-info">
               <span class="ui-mono next-mcp__tool-name">{{ tool.toolName }}</span>
               <span class="next-mcp__tool-desc">{{ tool.description || '—' }}</span>
@@ -2173,7 +2177,7 @@ async function saveResilience() {
         >
           <div
             v-for="rev in revisions"
-            :key="rev.revision"
+            :key="rev.revision ?? undefined"
             class="next-mcp__tool-row"
             :data-revision="rev.revision"
           >
@@ -2478,7 +2482,7 @@ async function saveResilience() {
           <div class="next-mcp__tool-access-list" data-testid="mcp-access-tools">
             <div
               v-for="tool in access.tools"
-              :key="tool.toolId"
+              :key="tool.toolId ?? undefined"
               class="next-mcp__tool-access"
               :data-tool-id="tool.toolId"
             >
@@ -2592,7 +2596,7 @@ async function saveResilience() {
       <div v-else-if="rules.length" class="next-mcp__route-list" data-testid="mcp-routes-list">
         <div
           v-for="rule in rules"
-          :key="rule.id"
+          :key="rule.id ?? undefined"
           class="next-mcp__route-row"
           :data-rule-id="rule.id"
         >

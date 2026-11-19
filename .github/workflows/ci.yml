@@ -567,7 +567,15 @@ jobs:
         working-directory: frontend
         # npm >= 11 audits via the bulk advisory endpoint; the legacy
         # /security/audits/quick endpoint was retired upstream (2026-09-04).
+        #
+        # Exemptions live in deploy/security/.npm-audit-ignore, the npm
+        # counterpart of .trivyignore-deps: an advisory with no patched
+        # version yet cannot be fixed by this repo, and without a recorded
+        # exemption it blocks every pull request indefinitely. Suppressed
+        # rows are still printed below, so the waiver hides an advisory from
+        # the exit code, never from the log.
         run: |
+          export IGNORE_FILE="${GITHUB_WORKSPACE}/deploy/security/.npm-audit-ignore"
           # Retry + explicit outcome (#1008): the advisory endpoint returns 503 during
           # npm maintenance windows, and a bare `npm audit` then exits 1 with only the
           # registry's error text — from the job summary that is indistinguishable from
@@ -584,8 +592,124 @@ jobs:
               sleep 15
               continue
             fi
-            echo "::error::npm audit found HIGH+ advisories — a real finding, not an endpoint outage."
-            exit 1
+            # A real HIGH+ finding — but first subtract the recorded exemptions.
+            # An advisory listed in .npm-audit-ignore has no patched version
+            # (or is provably unreachable), so no change in this repo can clear
+            # it; without this subtraction it blocks every PR forever.
+            #
+            # The JSON goes through a file, not a pipe: `npm audit --json`
+            # writes human-readable noise (deprecation notices, registry
+            # warnings) to stderr, and a pipe with `2>/dev/null` silently
+            # drops the case where the JSON itself failed to materialise.
+            export AUDIT_JSON=$(mktemp)
+            npx --yes npm@11 audit --json >"$AUDIT_JSON" 2>/dev/null || true
+            remaining=$(node -e '
+              const fs = require("fs");
+              const ignorePath = process.env.IGNORE_FILE;
+              const waived = new Set(
+                fs.existsSync(ignorePath)
+                  ? fs.readFileSync(ignorePath, "utf8").split("\n")
+                      .map((l) => l.trim())
+                      .filter((l) => l && !l.startsWith("#"))
+                  : []
+              );
+              let audit;
+              try {
+                audit = JSON.parse(fs.readFileSync(process.env.AUDIT_JSON, "utf8"));
+              } catch {
+                console.log("PARSE_FAILED");
+                process.exit(0);
+              }
+              // A well-formed JSON document that is not an audit report: npm
+              // writes {"message": "404 Not Found ... /-/npm/v1/security/*"}
+              // when the registry cannot serve the advisory endpoint. Treating
+              // that as "no vulnerabilities" would turn a broken audit into a
+              // green gate — the one direction this check must never fail in.
+              if (!audit || typeof audit !== "object" || !audit.vulnerabilities) {
+                console.log(
+                  "NOT_AN_AUDIT_REPORT: " + String(audit && audit.message ? audit.message : "no vulnerabilities key").slice(0, 160)
+                );
+                process.exit(0);
+              }
+              // `metadata.vulnerabilities` is the tool own severity tally; when it is
+              // absent the document is a partial write and the tally below cannot
+              // be trusted either.
+              if (!audit.metadata || !audit.metadata.vulnerabilities) {
+                console.log("NOT_AN_AUDIT_REPORT: missing metadata.vulnerabilities");
+                process.exit(0);
+              }
+              const vulns = audit.vulnerabilities || {};
+              // `via` mixes two shapes: an advisory object (the row IS the
+              // finding, carrying the GHSA url and its own severity) and a bare
+              // package name (the row is only flagged because that package is).
+              // npm computes a package severity as the WORST of its chain,
+              // which is why vite shows as high while the direct advisories are
+              // none: picomatch is high and vite depends on it.
+              //
+              // The waiver therefore collects ADVISORIES (GHSA id + severity)
+              // down the chain and asks two things: is every HIGH/CRITICAL
+              // advisory behind this row listed in the ignore file? A moderate
+              // advisory inherited from the chain does not by itself keep the
+              // row red — the gate is "high+", and it is judged on high+
+              // advisories, not on the worst label npm happened to propagate.
+              const HIGH = new Set(["high", "critical"]);
+              const resolved = new Map();
+              const visiting = new Set();
+              function advisoriesOf(name) {
+                if (resolved.has(name)) return resolved.get(name);
+                if (visiting.has(name)) return null;   // cycle: unknown, keep red
+                visiting.add(name);
+                const v = vulns[name];
+                if (!v) {
+                  visiting.delete(name);
+                  resolved.set(name, null);
+                  return null;
+                }
+                const out = new Map();
+                for (const via of v.via || []) {
+                  if (typeof via === "object" && via && via.url) {
+                    const m = String(via.url).match(/GHSA-[a-z0-9-]+/i);
+                    if (m) out.set(m[0], (via.severity || "").toLowerCase());
+                  } else if (typeof via === "string") {
+                    const sub = advisoriesOf(via);
+                    if (sub === null) {
+                      visiting.delete(name);
+                      resolved.set(name, null);
+                      return null;
+                    }
+                    for (const [k, sev] of sub) out.set(k, sev);
+                  }
+                }
+                visiting.delete(name);
+                resolved.set(name, out);
+                return out;
+              }
+              const bad = [];
+              for (const [name, v] of Object.entries(vulns)) {
+                if (!HIGH.has(v.severity)) continue;
+                const keys = advisoriesOf(name);
+                // null = the chain could not be resolved to advisories.
+                if (keys === null) {
+                  bad.push(`${name} (unresolved chain)`);
+                  continue;
+                }
+                const highAdvisories = [...keys].filter(([, sev]) => HIGH.has(sev));
+                if (highAdvisories.length === 0) {
+                  // Nothing high behind this row: the label came from a
+                  // severity npm propagated upward. Not this gate business.
+                  continue;
+                }
+                if (highAdvisories.every(([k]) => waived.has(k))) continue;
+                bad.push(`${name} (${v.severity})`);
+              }
+              console.log(bad.length ? `UNWAIVED: ${bad.join(", ")}` : "ALL_WAIVED");
+            ')
+            if [ "$remaining" != "ALL_WAIVED" ]; then
+              echo "::error::npm audit found HIGH+ advisories — a real finding, not an endpoint outage. $remaining"
+              exit 1
+            fi
+            echo "::warning::every HIGH+ row is covered by deploy/security/.npm-audit-ignore — see that file for the rationale and the removal condition."
+            exit 0
           done
           echo "::error::npm audit could not run after 3 attempts: advisory endpoint unavailable (#1008). This is NOT a clean result — the dependency audit did not execute."
           exit 1

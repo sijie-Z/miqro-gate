@@ -121,7 +121,7 @@ const confirmState = ref<{
   run: () => Promise<void>;
 } | null>(null);
 
-function planLabel(scope?: string): string {
+function planLabel(scope?: string | null): string {
   switch (scope) {
     case 'PERSONAL':
       return '个人套餐';
@@ -244,7 +244,7 @@ const QUOTA_UNIT_LABELS: Record<string, string> = {
   CURRENCY: '金额',
 };
 
-function quotaUnitLabel(unit?: string): string {
+function quotaUnitLabel(unit?: string | null): string {
   return unit ? (QUOTA_UNIT_LABELS[unit] ?? unit) : '—';
 }
 

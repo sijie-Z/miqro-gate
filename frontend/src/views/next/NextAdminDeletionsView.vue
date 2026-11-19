@@ -140,7 +140,7 @@ async function confirmDeletion() {
   }
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -235,7 +235,7 @@ onMounted(load);
           <UiStatusBadge
             variant="pill"
             :tone="statusTone[asDeletion(row).status ?? ''] ?? 'neutral'"
-            :label="statusText[asDeletion(row).status ?? ''] ?? asDeletion(row).status"
+            :label="statusText[asDeletion(row).status ?? ''] ?? asDeletion(row).status ?? ''"
           />
         </template>
         <template #deletedCount="{ row }">

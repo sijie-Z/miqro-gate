@@ -1,0 +1,28 @@
+# npm audit exemptions — the npm counterpart of .trivyignore-deps.
+#
+# The "npm audit (high+)" step in .github/workflows/ci.yml reads this file:
+# every listed advisory key (GHSA id) is filtered out of the *exit code*
+# while still being printed in the log, so a suppressed row never becomes
+# invisible (same contract as .trivyignore-deps --show-suppressed).
+#
+# Review EVERY entry whenever the dependency is upgraded: an entry that
+# outlives its rationale is a silently disabled gate (#895). Each block
+# must state the advisory, why it is not actionable here, and the explicit
+# condition under which the row is removed.
+#
+# ===========================================================================
+# NO-FIX-RELEASED. The advisory has no patched version yet; the finding is
+# recorded so the gate keeps working for everything else, and this row is
+# deleted the day upstream ships a fix.
+# ===========================================================================
+#
+# GHSA-fc5q-39xc-vjpf — picomatch ReDoS through single-branch repeated
+# extglobs. Affected range is `<=4.0.7`; 4.0.7 is the newest published
+# version (verified 2026-11-18 against registry.npmjs.org), so there is
+# nothing to upgrade to. It reaches the tree only through dev-time tooling
+# (vite/vitest/tinyglobby/unplugin/vue-tsc/npm-run-all2/eslint plugins) and
+# runs on build inputs, not on untrusted end-user input; the gateway and
+# control plane do not ship it.
+#
+# DROP this row when picomatch publishes a version outside `<=4.0.7`.
+GHSA-fc5q-39xc-vjpf

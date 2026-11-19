@@ -284,7 +284,7 @@ const visibleRecordsColumns = computed(() =>
 const myKeys = ref<VirtualKeyView[]>([]);
 const keyName = computed(() => {
   const byId = new Map(myKeys.value.map((k) => [k.id ?? '', k.name ?? k.id ?? '']));
-  return (id?: string) => (id ? (byId.get(id) ?? `${id.slice(0, 8)}…`) : '—');
+  return (id?: string | null) => (id ? (byId.get(id) ?? `${id.slice(0, 8)}…`) : '—');
 });
 
 async function loadKeys() {
@@ -527,7 +527,7 @@ async function exportRecords() {
     localDateTimeWithOffset(r.occurredAt),
     r.modelId ?? '',
     keyName.value(r.virtualKeyId),
-    cacheLevelLabel[r.cacheLevel ?? ''] ?? r.cacheLevel,
+    cacheLevelLabel[r.cacheLevel ?? ''] ?? r.cacheLevel ?? '',
     String(r.inputTokens ?? ''),
     String(r.outputTokens ?? ''),
     String(r.cacheReadInputTokens ?? ''),
@@ -650,7 +650,7 @@ function formatTpot(record: UsageRecord): string {
   return `${value.toFixed(2)} ms/tok`;
 }
 
-function formatCost(value?: string | number): string {
+function formatCost(value?: string | number | null): string {
   if (value === undefined || value === null) return '—';
   const num = Number(value);
   if (Number.isNaN(num)) return String(value);
@@ -661,7 +661,7 @@ function formatNumber(value?: number | null): string {
   return value === undefined || value === null ? '—' : value.toLocaleString();
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -736,7 +736,7 @@ function formatTime(iso?: string): string {
         </div>
         <div
           v-for="rule in myQuotaRules"
-          :key="rule.id"
+          :key="rule.id ?? undefined"
           class="next-usage__quota-row"
           data-testid="my-quota-row"
         >
@@ -1027,7 +1027,9 @@ function formatTime(iso?: string): string {
           </template>
           <template #cacheLevel="{ row }">
             <UiStatusBadge
-              :label="cacheLevelLabel[asRecord(row).cacheLevel!] ?? asRecord(row).cacheLevel"
+              :label="
+                cacheLevelLabel[asRecord(row).cacheLevel ?? ''] ?? asRecord(row).cacheLevel ?? ''
+              "
             />
           </template>
           <template #input="{ row }">{{ formatNumber(netTokens(asRecord(row)).input) }}</template>

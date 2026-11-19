@@ -52,7 +52,7 @@ const subscriptionById = computed(
   () => new Map(subscriptions.value.map((s) => [s.id, s]) as [string, SubscriptionView][]),
 );
 
-function productName(subscriptionId: string | undefined): string {
+function productName(subscriptionId: string | null | undefined): string {
   const sub = subscriptionId ? subscriptionById.value.get(subscriptionId) : undefined;
   return sub ? `${sub.productName} · ${sub.name}` : '—';
 }
@@ -75,7 +75,7 @@ const grantCountByCredential = computed(() => {
   return counts;
 });
 
-function grantCountOf(credentialId: string | undefined): number {
+function grantCountOf(credentialId: string | null | undefined): number {
   return credentialId ? (grantCountByCredential.value.get(credentialId) ?? 0) : 0;
 }
 
@@ -92,7 +92,9 @@ const statusLabel: Record<string, string> = {
   DISABLED: '已禁用',
 };
 
-function statusTone(status: string | undefined): 'success' | 'warning' | 'danger' | 'neutral' {
+function statusTone(
+  status: string | null | undefined,
+): 'success' | 'warning' | 'danger' | 'neutral' {
   switch (status) {
     case 'ACTIVE':
       return 'success';

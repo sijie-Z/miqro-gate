@@ -143,7 +143,7 @@ onMounted(load);
     <div v-else-if="skills.length" class="next-skills__grid" data-testid="skill-grid">
       <article
         v-for="skill in skills"
-        :key="skill.id"
+        :key="skill.id ?? undefined"
         class="ui-panel next-skills__card"
         data-testid="skill-card"
       >

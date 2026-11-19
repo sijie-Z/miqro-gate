@@ -435,7 +435,7 @@ async function saveEdit() {
   }
 }
 
-function statusLabel(status?: string): string {
+function statusLabel(status?: string | null): string {
   switch (status) {
     case 'ACTIVE':
       return '正常';
@@ -448,7 +448,7 @@ function statusLabel(status?: string): string {
   }
 }
 
-function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutral' {
+function statusTone(status?: string | null): 'success' | 'warning' | 'danger' | 'neutral' {
   switch (status) {
     case 'ACTIVE':
       return 'success';
@@ -459,7 +459,7 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
   }
 }
 
-function formatDate(iso?: string): string {
+function formatDate(iso?: string | null): string {
   if (!iso) return '从未登录';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -691,7 +691,11 @@ function formatDate(iso?: string): string {
         class="next-users__member-list"
         data-testid="user-memberships"
       >
-        <div v-for="m in memberships" :key="m.projectId" class="next-users__member-row">
+        <div
+          v-for="m in memberships"
+          :key="m.projectId ?? undefined"
+          class="next-users__member-row"
+        >
           <div class="next-users__member-info">
             <span class="ui-mono next-users__member-code">{{ m.projectCode }}</span>
             <span class="next-users__member-name">{{ m.projectName }}</span>

@@ -620,7 +620,7 @@ async function handleRotate(key: VirtualKeyView) {
         // server contract: listed keys always carry their id
         const response = await api.rotateVirtualKey(key.id!);
         await load();
-        openReveal(response, key.name ?? '', key.modelIds ?? [], key.purpose);
+        openReveal(response, key.name ?? '', key.modelIds ?? [], key.purpose ?? undefined);
       } catch (error) {
         if (error instanceof ApiError) {
           toast.error(`${error.message}（requestId: ${error.requestId ?? '-'}）`);
@@ -725,14 +725,16 @@ async function saveRename() {
   }
 }
 
-function formatDate(iso?: string): string {
+function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutral' {
+function statusTone(
+  status: string | null | undefined,
+): 'success' | 'warning' | 'danger' | 'neutral' {
   switch (status) {
     case 'ACTIVE':
       return 'success';
@@ -825,7 +827,7 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
             <div class="next-keys__extra-projects">
               <UiCheckbox
                 v-for="p in extraProjectOptions"
-                :key="p.id"
+                :key="p.id ?? undefined"
                 :model-value="createExtraProjectIds"
                 :value="p.id!"
                 :data-testid="`create-extra-project-${p.id}`"
@@ -1071,7 +1073,11 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
         <template #status="{ row }">
           <UiStatusBadge
             :tone="statusTone((row as VirtualKeyView).status)"
-            :label="statusLabel[(row as VirtualKeyView).status!] ?? (row as VirtualKeyView).status"
+            :label="
+              statusLabel[(row as VirtualKeyView).status ?? ''] ??
+              (row as VirtualKeyView).status ??
+              ''
+            "
           />
         </template>
         <template #cachePolicy="{ row }">
@@ -1338,7 +1344,7 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
         :key-name="usageKey?.name ?? ''"
         :base-url="gatewayBaseUrl()"
         :model="usageSelectedModel"
-        :default-app="defaultAppForPurpose(usageKey?.purpose)"
+        :default-app="defaultAppForPurpose(usageKey?.purpose ?? undefined)"
         import-test-id="usage-ccswitch"
       />
 

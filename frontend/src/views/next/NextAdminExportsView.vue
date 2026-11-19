@@ -204,7 +204,7 @@ function download(task: ExportTask) {
   window.location.href = `/api/v1/admin/exports/${task.id}/download`;
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');

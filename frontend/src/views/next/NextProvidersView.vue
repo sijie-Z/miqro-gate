@@ -639,7 +639,7 @@ onMounted(load);
       </div>
       <div v-if="modelsLoading" class="ui-panel-sub">加载中…</div>
       <div v-else class="next-providers__model-list" data-testid="product-models-list">
-        <div v-for="m in models" :key="m.id" class="next-providers__model-row">
+        <div v-for="m in models" :key="m.id ?? undefined" class="next-providers__model-row">
           <div class="next-providers__model-info">
             <span class="ui-mono">{{ m.modelId }}</span>
             <span class="next-providers__balance">{{ m.displayName || '—' }}</span>

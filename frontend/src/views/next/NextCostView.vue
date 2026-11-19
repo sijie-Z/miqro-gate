@@ -124,7 +124,7 @@ const activeColumns = computed(() => [
   { key: 'share', title: '占比', minWidth: '220px' },
 ]);
 
-function costNumber(value: string | number | undefined): number {
+function costNumber(value: string | number | null | undefined): number {
   return Number(value ?? 0);
 }
 
@@ -484,7 +484,7 @@ function requestRemoveBudget(budget: BudgetView) {
     run: async () => {
       try {
         // budget rows come from the server budget list, so projectId is always set
-        await api.deleteProjectBudget(budget.projectId!, budget.month);
+        await api.deleteProjectBudget(budget.projectId!, budget.month ?? undefined);
         toast.success('预算已删除');
         await loadBudgets();
       } catch (error) {
@@ -661,7 +661,7 @@ onMounted(async () => {
         </div>
         <div
           v-for="b in budgets"
-          :key="b.projectId"
+          :key="b.projectId ?? undefined"
           class="next-cost__budget-row"
           data-testid="budget-row"
         >
@@ -676,7 +676,7 @@ onMounted(async () => {
             <UiStatusBadge
               variant="pill"
               :tone="budgetLevelTone[b.level ?? ''] ?? 'neutral'"
-              :label="budgetLevelLabel[b.level ?? ''] ?? b.level"
+              :label="budgetLevelLabel[b.level ?? ''] ?? b.level ?? ''"
               :data-testid="`budget-level-${b.projectCode}`"
             />
           </div>
