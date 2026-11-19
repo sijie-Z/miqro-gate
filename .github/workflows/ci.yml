@@ -613,16 +613,68 @@ jobs:
                 console.log("PARSE_FAILED");
                 process.exit(0);
               }
+              const vulns = audit.vulnerabilities || {};
+              // `via` mixes two shapes: an advisory object (the row IS the
+              // finding, carrying the GHSA url and its own severity) and a bare
+              // package name (the row is only flagged because that package is).
+              // npm computes a package's severity as the WORST of its chain,
+              // which is why vite shows as high while its own advisories are
+              // none: picomatch is high and vite depends on it.
+              //
+              // The waiver therefore collects ADVISORIES (GHSA id + severity)
+              // down the chain and asks two things: is every HIGH/CRITICAL
+              // advisory behind this row listed in the ignore file? A moderate
+              // advisory inherited from the chain does not by itself keep the
+              // row red — the gate is "high+", and it is judged on high+
+              // advisories, not on the worst label npm happened to propagate.
+              const HIGH = new Set(["high", "critical"]);
+              const resolved = new Map();
+              const visiting = new Set();
+              function advisoriesOf(name) {
+                if (resolved.has(name)) return resolved.get(name);
+                if (visiting.has(name)) return null;   // cycle: unknown, keep red
+                visiting.add(name);
+                const v = vulns[name];
+                if (!v) {
+                  visiting.delete(name);
+                  resolved.set(name, null);
+                  return null;
+                }
+                const out = new Map();
+                for (const via of v.via || []) {
+                  if (typeof via === "object" && via && via.url) {
+                    const m = String(via.url).match(/GHSA-[a-z0-9-]+/i);
+                    if (m) out.set(m[0], (via.severity || "").toLowerCase());
+                  } else if (typeof via === "string") {
+                    const sub = advisoriesOf(via);
+                    if (sub === null) {
+                      visiting.delete(name);
+                      resolved.set(name, null);
+                      return null;
+                    }
+                    for (const [k, sev] of sub) out.set(k, sev);
+                  }
+                }
+                visiting.delete(name);
+                resolved.set(name, out);
+                return out;
+              }
               const bad = [];
-              for (const [name, v] of Object.entries(audit.vulnerabilities || {})) {
-                if (v.severity !== "high" && v.severity !== "critical") continue;
-                const keys = (v.via || [])
-                  .filter((x) => typeof x === "object" && x.url)
-                  .map((x) => (x.url.match(/GHSA-[\w-]+/) || [])[0])
-                  .filter(Boolean);
-                // A row with no GHSA (or a chain via another package) cannot be
-                // waived by advisory key; keep it.
-                if (keys.length > 0 && keys.every((k) => waived.has(k))) continue;
+              for (const [name, v] of Object.entries(vulns)) {
+                if (!HIGH.has(v.severity)) continue;
+                const keys = advisoriesOf(name);
+                // null = the chain could not be resolved to advisories.
+                if (keys === null) {
+                  bad.push(`${name} (unresolved chain)`);
+                  continue;
+                }
+                const highAdvisories = [...keys].filter(([, sev]) => HIGH.has(sev));
+                if (highAdvisories.length === 0) {
+                  // Nothing high behind this row: npm's label came from a
+                  // severity npm propagated upward. Not this gate's business.
+                  continue;
+                }
+                if (highAdvisories.every(([k]) => waived.has(k))) continue;
                 bad.push(`${name} (${v.severity})`);
               }
               console.log(bad.length ? `UNWAIVED: ${bad.join(", ")}` : "ALL_WAIVED");
