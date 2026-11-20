@@ -1227,7 +1227,16 @@ detail_currency, detail_occurred_at, detail_status, detail_bucket_key, detail_pr
   `PARTIAL` 桶差；`UNMATCHED_LOCAL` 为行级（本地有 provider_request_id 且未被账单消费）。
   `amountDiff` 的语义固定为：**UNMATCHED_PROVIDER 账单行金额之和**（「已出账但未归因到本地行」的缺口；
   本地行不带账单金额，故它不是逐行金额差），单位为 `amount` 字段的原币种、以十进制字符串
-  （`BigDecimal.toPlainString()`）返回——不是微单位整数；不校验/不包含已匹配行的金额差（#1289）。
+  （`BigDecimal.toPlainString()`）返回——不是微单位整数；不包含已匹配行的金额差（#1289）。
+- **已匹配行金额校验（#715，2026-11-20）**：1–3 级命中后，`AmountTolerance` 用账单 `amount` 对本地
+  `usage_event.base_cost_amount`（V66，币种 `price_currency` V64）做容差比较，结果写入明细行
+  `detail.amountCheck` = `OK` / `OUT_OF_TOLERANCE` / `UNCOMPARABLE`，并回显本地金额
+  `detail.localAmount`（十进制字符串；本地未定价时为 null）。**不改判决**：`OUT_OF_TOLERANCE` 的行
+  `verdict` 仍是 `MATCHED`，也不计入 `amountDiff`。容差 = `max(|账单金额| × 0.5%, 0.01)`，边界算 `OK`；
+  本地金额 NULL、币种不同或任一为空、账单金额非十进制 → `UNCOMPARABLE`。上述两个 detail 键只在
+  账单行（MATCHED / UNMATCHED_PROVIDER）上出现，`UNMATCHED_LOCAL` 与 PARTIAL 行不适用；
+  detail 是 jsonb，**新增键无 migration**。报告元数据**没有**聚合的超容差计数（`reconciliation_reports`
+  无对应列，加列需 migration，本批不做）——端点可见面只有逐行 `detail.amountCheck`。
 - 前端页随 coverage-matrix I2 交付（报告列表 / 上传 / 四态明细，2026-09-10）；导出链路接 #330 reconcile-level。
 
 ## 6. 导出与对账任务

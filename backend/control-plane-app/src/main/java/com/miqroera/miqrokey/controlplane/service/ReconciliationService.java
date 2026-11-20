@@ -745,7 +745,8 @@ public class ReconciliationService {
                        COALESCE(e.input_tokens, e.prompt_tokens) AS input_tokens,
                        COALESCE(e.output_tokens, e.completion_tokens) AS output_tokens,
                        e.cache_read_input_tokens,
-                       (e.upstream_status_code BETWEEN 200 AND 299) AS success
+                       (e.upstream_status_code BETWEEN 200 AND 299) AS success,
+                       e.base_cost_amount, e.price_currency
                 FROM usage_event e JOIN provider_products p ON p.id = e.provider_product_id
                 WHERE e.tenant_id = :tenantId AND e.occurred_at >= :from AND e.occurred_at < :to
                 LIMIT :max
@@ -756,7 +757,8 @@ public class ReconciliationService {
                         rs.getTimestamp("occurred_at").toInstant(), rs.getString("model_id"),
                         rs.getString("product_code"), rs.getObject("input_tokens", Long.class),
                         rs.getObject("output_tokens", Long.class), rs.getObject("cache_read_input_tokens", Long.class),
-                        rs.getBoolean("success")));
+                        rs.getBoolean("success"), rs.getBigDecimal("base_cost_amount"),
+                        rs.getString("price_currency")));
     }
 
     /**
@@ -801,16 +803,27 @@ public class ReconciliationService {
     /** Row rows: bill lines (aligned by index) → buckets → unmatched locals. */
     private void assemblyRows(UUID tenantId, UUID reportId, Report report, List<BillLine> bills,
             List<LocalUsageRow> locals, Consumer<Object[]> sink) {
+        Map<String, LocalUsageRow> localsByRef = new LinkedHashMap<>();
+        locals.forEach(l -> localsByRef.put(l.localRef(), l));
         int rowNo = 1;
         for (int i = 0; i < report.rows().size(); i++) {
             RowResult result = report.rows().get(i);
             BillLine bill = bills.get(i);
+            // The matched local row carries the frozen event cost the amount check
+            // compared against (#715). Echo both sides so an OUT_OF_TOLERANCE row
+            // can be diagnosed from the report alone.
+            LocalUsageRow matchedLocal = result.localRef() == null ? null : localsByRef.get(result.localRef());
             Map<String, Object> detail = new LinkedHashMap<>();
             detail.put("modelId", bill.modelId());
             detail.put("amount", bill.amount());
             detail.put("currency", bill.currency());
             detail.put("occurredAt", bill.occurredAt() == null ? null : bill.occurredAt().toString());
             detail.put("status", bill.status());
+            detail.put("localAmount",
+                    matchedLocal == null || matchedLocal.amount() == null
+                            ? null
+                            : matchedLocal.amount().toPlainString());
+            detail.put("amountCheck", result.amountCheck() == null ? null : result.amountCheck().name());
             sink.accept(new Object[]{UUID.randomUUID(), reportId, tenantId, rowNo++, result.verdict().name(),
                     result.level() == null || result.level().name().equals("NONE") ? null : result.level().name(),
                     result.providerRowRef(), result.localRef(), json(detail)});
@@ -823,8 +836,6 @@ public class ReconciliationService {
             sink.accept(new Object[]{UUID.randomUUID(), reportId, tenantId, rowNo++, "PARTIAL", null, null, null,
                     json(detail)});
         }
-        Map<String, LocalUsageRow> localsByRef = new LinkedHashMap<>();
-        locals.forEach(l -> localsByRef.put(l.localRef(), l));
         for (RowResult result : report.unmatchedLocalRows()) {
             LocalUsageRow local = localsByRef.get(result.localRef());
             Map<String, Object> detail = new LinkedHashMap<>();

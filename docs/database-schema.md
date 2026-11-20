@@ -396,6 +396,11 @@ URL（创建时经控制面 SSRF 门控：默认仅公网 https，`MIQROKEY_CONT
 `(tenant_id, provider_code, window_from, window_to, upload_sha256)` 索引支撑幂等重传。
 `reconciliation_rows` 明细——`report_id`（CASCADE）/`row_no`（UNIQUE per report）/`verdict(四态)`/`matched_by`/
 `provider_row_ref`/`local_ref`/`detail jsonb`。**不写 usage_event、不存上传内容**（仅摘要+大小）。
+`detail` 的键集因判决而异：账单行含 `modelId/amount/currency/occurredAt/status`，**匹配行另含
+`localAmount`（本地 `base_cost_amount` 的十进制字符串，未定价为 null）与 `amountCheck`
+（`OK|OUT_OF_TOLERANCE|UNCOMPARABLE`，#715 金额容差）**；PARTIAL 行含 `bucketKey/providerCount/localCount`，
+UNMATCHED_LOCAL 行含 `occurredAt/modelId`。jsonb 加键无需 migration；超容差计数**不落库**
+（`amountMismatch` 只在引擎的 `Report` 内），故 `reconciliation_reports` 没有对应列。
 
 ### `export_tasks` (V11，G4.4 实现)
 

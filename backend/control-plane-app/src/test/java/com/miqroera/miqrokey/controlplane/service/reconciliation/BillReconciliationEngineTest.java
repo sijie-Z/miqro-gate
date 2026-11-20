@@ -1,6 +1,7 @@
 package com.miqroera.miqrokey.controlplane.service.reconciliation;
 
 import tools.jackson.databind.ObjectMapper;
+import com.miqroera.miqrokey.controlplane.service.reconciliation.ReconciliationTypes.AmountCheck;
 import com.miqroera.miqrokey.controlplane.service.reconciliation.ReconciliationTypes.BillLine;
 import com.miqroera.miqrokey.controlplane.service.reconciliation.ReconciliationTypes.LocalUsageRow;
 import com.miqroera.miqrokey.controlplane.service.reconciliation.ReconciliationTypes.Report;
@@ -9,6 +10,7 @@ import com.miqroera.miqrokey.controlplane.service.reconciliation.ReconciliationT
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
@@ -32,6 +34,13 @@ class BillReconciliationEngineTest {
     private static LocalUsageRow local(String ref, String requestId, Instant at, String model, String product, Long in,
             Long out) {
         return new LocalUsageRow(ref, requestId, at, model, product, in, out, null, true);
+    }
+
+    /** A local row that carries the frozen event cost (#715). */
+    private static LocalUsageRow priced(String ref, String requestId, Instant at, String model, String product, Long in,
+            Long out, String amount, String currency) {
+        return new LocalUsageRow(ref, requestId, at, model, product, in, out, null, true,
+                amount == null ? null : new BigDecimal(amount), currency);
     }
 
     private static Report run(List<BillLine> bills, List<LocalUsageRow> locals) {
@@ -214,5 +223,104 @@ class BillReconciliationEngineTest {
         Report report = run(List.of(bill), List.of(failed));
         assertThat(report.unmatchedProvider()).isEqualTo(1);
         assertThat(report.rows().get(0).verdict()).isEqualTo(Verdict.UNMATCHED_PROVIDER);
+    }
+
+    // ------------------------------------------------------------------
+    // amount tolerance (#715)
+    // ------------------------------------------------------------------
+
+    /**
+     * One level-1 match: bill amount {@code billAmount}, local frozen cost
+     * {@code localAmount}.
+     */
+    private static RowResult amountRow(String billAmount, String localAmount, String billCurrency,
+            String localCurrency) {
+        BillLine bill = new BillLine("req-1", T0, "m1", "p1", 10L, 5L, null, billAmount, billCurrency, "success",
+                "bill-1");
+        LocalUsageRow hit = priced("l1", "req-1", T0, "m1", "p1", 10L, 5L, localAmount, localCurrency);
+        Report report = run(List.of(bill), List.of(hit));
+        assertThat(report.rows()).hasSize(1);
+        return report.rows().get(0);
+    }
+
+    @Test
+    @DisplayName("amount within tolerance (0.4%) is OK and stays MATCHED")
+    void amountWithinTolerance() {
+        RowResult row = amountRow("100.00", "100.40", "USD", "USD");
+        assertThat(row.verdict()).isEqualTo(Verdict.MATCHED);
+        assertThat(row.amountCheck()).isEqualTo(AmountCheck.OK);
+    }
+
+    @Test
+    @DisplayName("amount exactly at the 0.5% boundary is OK (tolerance is inclusive)")
+    void amountExactlyAtBoundary() {
+        RowResult row = amountRow("100.00", "100.50", "USD", "USD");
+        assertThat(row.verdict()).isEqualTo(Verdict.MATCHED);
+        assertThat(row.amountCheck()).isEqualTo(AmountCheck.OK);
+    }
+
+    @Test
+    @DisplayName("amount 1% off is OUT_OF_TOLERANCE but the verdict stays MATCHED (#715 flags, never re-verdicts)")
+    void amountOutOfToleranceKeepsMatched() {
+        RowResult row = amountRow("100.00", "101.00", "USD", "USD");
+        assertThat(row.amountCheck()).isEqualTo(AmountCheck.OUT_OF_TOLERANCE);
+        assertThat(row.verdict()).as("the tolerance is a flag on the money, not a fifth verdict")
+                .isEqualTo(Verdict.MATCHED);
+    }
+
+    @Test
+    @DisplayName("the 0.01 absolute floor rescues small bills: 0.009 on a 1.00 bill is OK")
+    void absoluteFloorAppliesToSmallBills() {
+        // 0.5% of 1.00 is 0.005, which no currency can settle; the floor lifts the
+        // tolerance to 0.01 so sub-cent rounding is not reported as a mismatch.
+        assertThat(amountRow("1.00", "1.009", "USD", "USD").amountCheck()).isEqualTo(AmountCheck.OK);
+    }
+
+    @Test
+    @DisplayName("above the absolute floor on a small bill is OUT_OF_TOLERANCE: 0.02 on a 1.00 bill")
+    void absoluteFloorIsNotAPassAll() {
+        assertThat(amountRow("1.00", "1.02", "USD", "USD").amountCheck()).isEqualTo(AmountCheck.OUT_OF_TOLERANCE);
+    }
+
+    @Test
+    @DisplayName("an unpriced local row (null base_cost_amount) is UNCOMPARABLE, not OK")
+    void nullLocalAmountIsUncomparable() {
+        RowResult row = amountRow("100.00", null, "USD", "USD");
+        assertThat(row.amountCheck()).isEqualTo(AmountCheck.UNCOMPARABLE);
+        assertThat(row.verdict()).isEqualTo(Verdict.MATCHED);
+    }
+
+    @Test
+    @DisplayName("differing currencies are UNCOMPARABLE, even when the numbers are equal")
+    void currencyMismatchIsUncomparable() {
+        assertThat(amountRow("100.00", "100.00", "USD", "CNY").amountCheck()).isEqualTo(AmountCheck.UNCOMPARABLE);
+        // Case-insensitive is the same currency; a null side is not.
+        assertThat(amountRow("100.00", "100.00", "usd", "USD").amountCheck()).isEqualTo(AmountCheck.OK);
+        assertThat(amountRow("100.00", "100.00", null, "USD").amountCheck()).isEqualTo(AmountCheck.UNCOMPARABLE);
+        assertThat(amountRow("100.00", "100.00", "USD", null).amountCheck()).isEqualTo(AmountCheck.UNCOMPARABLE);
+    }
+
+    @Test
+    @DisplayName("a non-numeric bill amount is UNCOMPARABLE and never throws")
+    void nonNumericBillAmountIsUncomparable() {
+        // The canonical parser reports this as a line error, but the engine is a
+        // public surface of its own: one bad literal must not abort the report.
+        assertThat(amountRow("N/A", "100.00", "USD", "USD").amountCheck()).isEqualTo(AmountCheck.UNCOMPARABLE);
+    }
+
+    @Test
+    @DisplayName("Report.amountMismatch counts OUT_OF_TOLERANCE rows only, and leaves amountDiff untouched")
+    void amountMismatchCountsOutOfToleranceRows() {
+        BillLine ok = new BillLine("req-1", T0, "m1", "p1", 10L, 5L, null, "100.00", "USD", "success", "bill-1");
+        BillLine mismatched = new BillLine("req-2", T0, "m1", "p1", 10L, 5L, null, "50.00", "USD", "success", "bill-2");
+        BillLine ghost = new BillLine("req-ghost", T0, "m1", "p1", 10L, 5L, null, "7.00", "USD", "success", "bill-3");
+        Report report = run(List.of(ok, mismatched, ghost),
+                List.of(priced("l1", "req-1", T0, "m1", "p1", 10L, 5L, "100.10", "USD"),
+                        priced("l2", "req-2", T0, "m1", "p1", 10L, 5L, "60.00", "USD")));
+
+        assertThat(report.amountMismatch()).isEqualTo(1);
+        assertThat(report.matched()).isEqualTo(2);
+        // amountDiff keeps its frozen meaning: unmatched-provider amounts only.
+        assertThat(report.amountDiff()).isEqualByComparingTo("7.00");
     }
 }
