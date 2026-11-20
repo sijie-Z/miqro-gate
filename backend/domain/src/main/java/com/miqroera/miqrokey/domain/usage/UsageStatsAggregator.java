@@ -503,10 +503,28 @@ public final class UsageStatsAggregator {
     }
 
     /**
+     * The four-argument form treats a row as fully priced when it has no usage
+     * counters to price. Kept for callers that already know the row carries real
+     * counts; the five-argument form is the one detail views must use.
+     */
+    public static PricedCost pricedCost(RowPriceBasis basis, Long input, Long output, Long cacheRead,
+            Long cacheCreation) {
+        return pricedCost(basis, input, output, cacheRead, cacheCreation, false);
+    }
+
+    /**
      * Prices one usage row with the same math as the aggregates:
      * {@code tokens × unitPrice / 1e6} per token type, summed. {@code priced} is
      * false when a dimension the row actually used has no price — the caller shows
      * 未定价 rather than passing the sum off as a total (#758).
+     *
+     * <p>
+     * {@code usageMissing} is not the same as "no tokens were used": it says the
+     * provider never reported usage, so all four counters are {@code null}. Without
+     * this flag the zero guards below read that as a free, fully-priced row and the
+     * detail endpoint prints ¥0.0000 with a green 正常 marker. Unknown must never be
+     * displayed as zero ({@code docs/usage-accounting.md} §6.2).
+     * </p>
      *
      * <p>
      * {@code cost} is the sum of the dimensions that <em>could</em> be priced, so
@@ -523,12 +541,12 @@ public final class UsageStatsAggregator {
      * </p>
      */
     public static PricedCost pricedCost(RowPriceBasis basis, Long input, Long output, Long cacheRead,
-            Long cacheCreation) {
+            Long cacheCreation, boolean usageMissing) {
         long in = orZero(input);
         long out = orZero(output);
         long read = orZero(cacheRead);
         long creation = orZero(cacheCreation);
-        boolean priced = (in == 0 || basis.unitPrice(PriceTokenType.INPUT) != null)
+        boolean priced = !usageMissing && (in == 0 || basis.unitPrice(PriceTokenType.INPUT) != null)
                 && (out == 0 || basis.unitPrice(PriceTokenType.OUTPUT) != null)
                 && (read == 0 || basis.unitPrice(PriceTokenType.CACHE_READ) != null)
                 && (creation == 0 || basis.unitPrice(PriceTokenType.CACHE_CREATION) != null);

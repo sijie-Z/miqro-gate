@@ -181,6 +181,25 @@ class UsageStatsAggregatorTest {
         }
 
         @Test
+        @DisplayName("a row whose provider never reported usage is UNKNOWN, not a free fully-priced row")
+        void missingUsageIsNotFree() {
+            // All four NULLs with usageMissing=true mean "we do not know", not "zero
+            // tokens were used". The four-arg form cannot tell them apart, so detail
+            // views must pass the flag; otherwise the console prints ¥0.0000 with a
+            // green marker for a request the provider charged for.
+            UsageStatsAggregator.PricedCost missing = UsageStatsAggregator.pricedCost(RowPriceBasis.UNKNOWN, null, null,
+                    null, null, true);
+
+            assertThat(missing.priced()).isFalse();
+            assertThat(missing.cost()).isEqualByComparingTo("0");
+
+            // A real free row (counters present, all zero) stays priced.
+            UsageStatsAggregator.PricedCost free = UsageStatsAggregator.pricedCost(RowPriceBasis.UNKNOWN, 0L, 0L, 0L,
+                    0L, false);
+            assertThat(free.priced()).isTrue();
+        }
+
+        @Test
         @DisplayName("a row with no tokens is trivially priced at zero")
         void zeroTokensIsPricedZero() {
             UsageStatsAggregator.PricedCost priced = UsageStatsAggregator.pricedCost(RowPriceBasis.UNKNOWN, null, null,
