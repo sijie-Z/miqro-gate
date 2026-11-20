@@ -151,7 +151,7 @@ class UsageLifecycleIntegrationTest {
     @Order(0)
     @DisplayName("a context-limit rejection (413) never reaches upstream and writes no lifecycle row")
     void contextLimitRejectionWritesNoLifecycleRow() throws Exception {
-        // Runs before @Order(8), which closes the mock provider for the rest of
+        // Runs before @Order(10), which closes the mock provider for the rest of
         // the class. Control request first: the same context does open a row for
         // a request that reaches upstream, so the zero-row assertion below cannot
         // pass vacuously.
@@ -282,6 +282,38 @@ class UsageLifecycleIntegrationTest {
 
     @Test
     @Order(5)
+    @DisplayName("a non-streaming body too large to keep still yields its usage counters")
+    void oversizedNonStreamingBodyStillYieldsUsage() throws Exception {
+        // 300KB > maxProxyBuffer (256KB): the collector stops aggregating, so the
+        // body is no longer parsable as a whole. usage is the last thing in the
+        // document, which is exactly the part the old code discarded — the request
+        // then recorded usage_missing with every counter null.
+        String bigBody = "{\"id\":\"msg_big_usage\",\"type\":\"message\",\"content\":[{\"type\":\"text\",\"text\":\""
+                + "a".repeat(300 * 1024) + "\"}],\"usage\":{\"input_tokens\":120,\"output_tokens\":340,"
+                + "\"cache_creation_input_tokens\":15,\"cache_read_input_tokens\":900}}";
+        mockProvider.configure(AnthropicMockProvider.ResponseConfig.builder().statusCode(200)
+                .contentType("application/json").body(bigBody).build());
+
+        // WebTestClient buffers the whole response and would hit its own 256KB
+        // codec limit. Use the streaming client so the only buffering in play is
+        // the gateway's collector — the thing this test is actually about.
+        WebClient.create("http://localhost:" + gatewayPort).post().uri("/v1/messages")
+                .header("Authorization", "Bearer " + GatewayTestKeys.DEFAULT_KEY.presented())
+                .bodyValue(AnthropicFixtures.REQUEST_NON_STREAMING)
+                .exchangeToFlux(r -> r.bodyToFlux(org.springframework.core.io.buffer.DataBuffer.class))
+                .doOnNext(DataBufferUtils::release).blockLast();
+
+        Map<String, Object> row = awaitLatestLifecycleRow();
+        assertThat(row).containsEntry("request_status", "SUCCEEDED");
+        assertThat(row).containsEntry("usage_missing", false);
+        assertThat(row).containsEntry("input_tokens", 120L);
+        assertThat(row).containsEntry("output_tokens", 340L);
+        assertThat(row).containsEntry("cache_read_input_tokens", 900L);
+        assertThat(row).containsEntry("cache_creation_input_tokens", 15L);
+    }
+
+    @Test
+    @Order(7)
     @DisplayName("a 200 without usage fields is explicitly flagged usage_missing")
     void successWithoutUsageIsMarkedUsageMissing() throws Exception {
         mockProvider.configure(AnthropicMockProvider.ResponseConfig.builder().statusCode(200)
@@ -297,7 +329,7 @@ class UsageLifecycleIntegrationTest {
     }
 
     @Test
-    @Order(6)
+    @Order(8)
     @DisplayName("a non-2xx upstream response finalizes UPSTREAM_REJECTED")
     void upstreamRejectionFinalizesRejectedRow() throws Exception {
         mockProvider.configure(AnthropicMockProvider.ResponseConfig.builder().statusCode(429)
@@ -313,7 +345,7 @@ class UsageLifecycleIntegrationTest {
     }
 
     @Test
-    @Order(7)
+    @Order(9)
     @DisplayName("a client disconnect mid-stream finalizes CLIENT_CANCELLED")
     void clientCancellationFinalizesCancelledRow() throws Exception {
         mockProvider.configure(AnthropicMockProvider.ResponseConfig.builder().statusCode(200)
@@ -336,7 +368,7 @@ class UsageLifecycleIntegrationTest {
     }
 
     @Test
-    @Order(8)
+    @Order(10)
     @DisplayName("an unreachable upstream finalizes UPSTREAM_UNAVAILABLE (502 to the client)")
     void upstreamOutageFinalizesUnavailableRow() throws Exception {
         mockProvider.close(); // port stops listening -> connection refused

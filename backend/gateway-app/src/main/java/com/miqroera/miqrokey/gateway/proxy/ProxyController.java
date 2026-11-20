@@ -726,7 +726,17 @@ public class ProxyController {
                                     // Non-streaming JSON: usage lives in the response
                                     // body, not SSE events. Only counts are extracted —
                                     // the body is never retained or persisted.
-                                    tokens = SseUsageObserver.parseUsageJson(objectMapper, attempt.collector.bytes());
+                                    //
+                                    // A body larger than the collector's limit is not
+                                    // parsable as a whole, so its retained tail is
+                                    // scanned for the usage object instead (#1512).
+                                    // Without this the counters were simply lost: the
+                                    // document ends with them, and the collector had
+                                    // discarded everything past the limit.
+                                    tokens = attempt.collector.overflow()
+                                            ? SseUsageObserver.parseUsageTail(objectMapper,
+                                                    attempt.collector.bytesForUsage())
+                                            : SseUsageObserver.parseUsageJson(objectMapper, attempt.collector.bytes());
                                 }
                                 attempt.observedTokens.set(tokens);
                                 boolean successful = status >= 200 && status < 300;
@@ -1286,8 +1296,26 @@ public class ProxyController {
      */
     private static final class BodyCollector {
 
+        /**
+         * How much of an oversized body is kept for usage extraction. Every protocol
+         * puts {@code usage} at the tail of the JSON — a streaming-free response is one
+         * object whose counters close it out — so the last stretch is what carries the
+         * answer. Bounded so an oversized reply costs no more memory than the
+         * collector's own limit.
+         */
+        private static final int TAIL_BYTES = 64 * 1024;
+
         private final int maxBytes;
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        /**
+         * Rolls over the most recent bytes once the body outgrows {@link #maxBytes}.
+         * Nothing else reads it: the cache and the error classifier must never see a
+         * truncated body, and {@link #containsToolCall()} answers "uncacheable" on
+         * overflow regardless. Its single job is to let usage survive a body too large
+         * to keep.
+         */
+        private final byte[] tail = new byte[TAIL_BYTES];
+        private int tailLength;
         private boolean overflow;
 
         BodyCollector(int maxBytes) {
@@ -1296,12 +1324,20 @@ public class ProxyController {
 
         void append(DataBuffer dataBuffer) {
             if (overflow) {
+                appendToTail(dataBuffer);
                 return;
             }
             int readable = dataBuffer.readableByteCount();
             if (buffer.size() + readable > maxBytes) {
                 overflow = true;
+                byte[] bytes = new byte[readable];
+                int position = dataBuffer.readPosition();
+                dataBuffer.read(bytes);
+                dataBuffer.readPosition(position);
                 buffer.reset();
+                // The overflowing buffer belongs in the tail too: if a single chunk
+                // both overflows and ends the body, it is all the usage we get.
+                appendToTail(bytes, 0, readable);
                 return;
             }
             byte[] bytes = new byte[readable];
@@ -1311,12 +1347,52 @@ public class ProxyController {
             buffer.write(bytes, 0, readable);
         }
 
+        private void appendToTail(DataBuffer dataBuffer) {
+            int readable = dataBuffer.readableByteCount();
+            byte[] bytes = new byte[readable];
+            int position = dataBuffer.readPosition();
+            dataBuffer.read(bytes);
+            dataBuffer.readPosition(position);
+            appendToTail(bytes, 0, readable);
+        }
+
+        /** Ring-buffer write: keeps the most recent {@link #TAIL_BYTES} bytes. */
+        private void appendToTail(byte[] src, int offset, int length) {
+            if (length >= TAIL_BYTES) {
+                System.arraycopy(src, offset + length - TAIL_BYTES, tail, 0, TAIL_BYTES);
+                tailLength = TAIL_BYTES;
+                return;
+            }
+            int overflowBy = tailLength + length - TAIL_BYTES;
+            if (overflowBy > 0) {
+                System.arraycopy(tail, overflowBy, tail, 0, tailLength - overflowBy);
+                tailLength -= overflowBy;
+            }
+            System.arraycopy(src, offset, tail, tailLength, length);
+            tailLength += length;
+        }
+
         boolean overflow() {
             return overflow;
         }
 
         byte[] bytes() {
             return buffer.toByteArray();
+        }
+
+        /**
+         * The bytes to hand to usage extraction: the whole body when it fit, else the
+         * retained tail.
+         *
+         * <p>
+         * An oversized body is not a parsable JSON document on its own, so the caller
+         * cannot simply parse this — it scans the window for the {@code usage} object.
+         * Returning the prefix of a body the caller knows was truncated would be worse
+         * than returning nothing: the counters live at the end.
+         * </p>
+         */
+        byte[] bytesForUsage() {
+            return overflow ? java.util.Arrays.copyOf(tail, tailLength) : bytes();
         }
 
         /**
