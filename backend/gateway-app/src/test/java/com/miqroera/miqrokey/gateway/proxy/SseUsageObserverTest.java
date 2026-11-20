@@ -142,17 +142,62 @@ class SseUsageObserverTest {
     }
 
     @Test
-    @DisplayName("bounds retained observations to the configured maximum")
-    void boundsObservationsToMaximum() {
-        String event = "data: {\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}\r\n\r\n";
+    @DisplayName("keeps the LAST observation when the cap is exceeded, not the first N frames")
+    void keepsTheNewestObservationWhenCapIsExceeded() {
+        // Provider counters are cumulative within a response, so a stream of
+        // growing frames must record its final totals. The previous behaviour
+        // stopped observing at the cap, which pinned the recorded value to frame
+        // #cap and under-counted every longer stream.
         SseUsageObserver observer = new SseUsageObserver(new tools.jackson.databind.ObjectMapper(),
                 SseUsageObserver.DEFAULT_MAX_EVENT_BYTES, 3);
-        var buffer = new DefaultDataBufferFactory()
-                .wrap((event + event + event + event + event).getBytes(StandardCharsets.UTF_8));
+        StringBuilder stream = new StringBuilder();
+        for (int i = 1; i <= 11; i++) {
+            stream.append("data: {\"usage\":{\"input_tokens\":1,\"output_tokens\":" + i + "}}\r\n\r\n");
+        }
+        var buffer = new DefaultDataBufferFactory().wrap(stream.toString().getBytes(StandardCharsets.UTF_8));
         observer.wrap(Flux.just(buffer)).blockLast();
 
-        // Only the first 3 observations are retained; streaming transparency preserved.
-        assertThat(observer.getObservations()).hasSize(3);
+        SseUsageObserver.UsageObservation latest = observer.getObservations()
+                .get(observer.getObservations().size() - 1);
+        assertThat(latest.outputTokens()).as("frame 11's cumulative total, not frame 3's").isEqualTo(11L);
+    }
+
+    @Test
+    @DisplayName("a stream that ends without a trailing blank line still yields its usage")
+    void flushesThePendingEventWhenTheStreamEnds() {
+        // Some providers close the response right after the final data: line.
+        // Without a terminal flush that event is never dispatched and its usage is
+        // silently lost (usageMissing=true).
+        String sse = "data: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":10,\"output_tokens\":8}}";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        assertThat(observer.getObservations()).hasSize(1);
+        assertThat(observer.getObservations().get(0).outputTokens()).isEqualTo(8L);
+    }
+
+    @Test
+    @DisplayName("a stream whose final line is unterminated still yields its usage")
+    void flushesAnUnterminatedFinalLine() {
+        String sse = "data: {\"usage\":{\"input_tokens\":5,\"output_tokens\":7}}";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        assertThat(observer.getObservations()).hasSize(1);
+        assertThat(observer.getObservations().get(0).inputTokens()).isEqualTo(5L);
+    }
+
+    @Test
+    @DisplayName("flushing a completed stream does not duplicate the last event")
+    void flushDoesNotDuplicateACompletedEvent() {
+        String sse = "data: {\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}\r\n\r\n";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        assertThat(observer.getObservations()).hasSize(1);
     }
 
     @Test

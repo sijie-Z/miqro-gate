@@ -38,10 +38,11 @@ public final class SseUsageObserver {
     private final int maxObservations;
     private final ByteArrayOutputStream lineBuffer = new ByteArrayOutputStream();
     private final ByteArrayOutputStream eventData = new ByteArrayOutputStream();
-    private final List<UsageObservation> observations = new ArrayList<>();
+    private final List<TokenBucket> observations = new ArrayList<>();
     private boolean discardingLine;
     private boolean discardingEvent;
     private boolean observationLimitReached;
+    private boolean flushed;
 
     public SseUsageObserver() {
         this(new ObjectMapper(), DEFAULT_MAX_EVENT_BYTES);
@@ -57,9 +58,43 @@ public final class SseUsageObserver {
         this.maxObservations = maxObservations;
     }
 
-    /** Passes every buffer through unchanged while observing a bounded copy. */
+    /**
+     * Passes every buffer through unchanged while observing a bounded copy.
+     *
+     * <p>
+     * The terminal stages flush the pending event: a response that ends right after
+     * its last {@code data:} line, with no trailing blank line, leaves that event
+     * undelivered, and its usage would never be observed. A provider that drops the
+     * connection mid-stream gets the same treatment so whatever was already in hand
+     * is still counted. Flushing is pure observation — it never touches the
+     * response bytes, which have already gone through {@code doOnNext} untouched.
+     * </p>
+     */
     public Flux<DataBuffer> wrap(Flux<DataBuffer> body) {
-        return body.doOnNext(this::observe);
+        return body.doOnNext(this::observe).doOnComplete(this::flushPendingEvent).doOnCancel(this::flushPendingEvent)
+                .doOnError(e -> flushPendingEvent());
+    }
+
+    /**
+     * Dispatches whatever the buffers left un-dispatched, exactly once. A
+     * half-written line is completed as if the stream had ended it, so a truncated
+     * final frame still yields its usage when the fragment happens to be
+     * well-formed JSON.
+     */
+    private void flushPendingEvent() {
+        if (flushed) {
+            return;
+        }
+        flushed = true;
+        if (discardingLine) {
+            discardingLine = false;
+            lineBuffer.reset();
+            return;
+        }
+        if (lineBuffer.size() > 0) {
+            completeLine();
+        }
+        dispatchEvent();
     }
 
     private void observe(DataBuffer buffer) {
@@ -148,22 +183,29 @@ public final class SseUsageObserver {
      * </p>
      */
     private void extractUsage(byte[] jsonBytes) {
-        if (observationLimitReached) {
-            return;
-        }
         TokenBucket bucket = parseUsageJson(objectMapper, jsonBytes);
         if (bucket.isEmpty()) {
             return;
         }
-        observations.add(new UsageObservation(bucket.inputTokens(), bucket.outputTokens(),
-                bucket.cacheCreationInputTokens(), bucket.cacheReadInputTokens(), bucket.promptTokens(),
-                bucket.completionTokens(), bucket.totalTokens(), bucket.reasoningTokens()));
-        log.debug("SSE usage metadata observed");
-
-        if (observations.size() >= maxObservations) {
-            observationLimitReached = true;
-            log.debug("SSE usage observer reached the maximum observation limit ({})", maxObservations);
+        observations.add(bucket);
+        // Bounded memory without losing the tail: provider counters are cumulative
+        // within a response, so the LAST frames are the authoritative totals. The
+        // old behaviour stopped observing at the cap, which pinned the recorded
+        // value to frame #N while the response kept going — a long stream recorded
+        // only its first tenth. Fold the two oldest frames instead (overlay is
+        // "later non-null field wins", so folding them is lossless) and keep
+        // appending; every frame after the fold is still observed.
+        while (observations.size() > maxObservations) {
+            TokenBucket folded = observations.get(0).overlay(observations.get(1));
+            observations.remove(0);
+            observations.set(0, folded);
+            if (!observationLimitReached) {
+                observationLimitReached = true;
+                log.debug("SSE usage observer reached the observation limit ({}); folding older frames",
+                        maxObservations);
+            }
         }
+        log.debug("SSE usage metadata observed");
     }
 
     /**
@@ -286,7 +328,11 @@ public final class SseUsageObserver {
      * Returns token counters only. Event JSON and model content are never retained.
      */
     public List<UsageObservation> getObservations() {
-        return List.copyOf(observations);
+        return observations.stream()
+                .map(b -> new UsageObservation(b.inputTokens(), b.outputTokens(), b.cacheCreationInputTokens(),
+                        b.cacheReadInputTokens(), b.promptTokens(), b.completionTokens(), b.totalTokens(),
+                        b.reasoningTokens()))
+                .toList();
     }
 
     /**
