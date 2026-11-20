@@ -115,6 +115,78 @@ class AdminPriceApiIntegrationTest {
     }
 
     @Test
+    @DisplayName("#1498: a tiered price round-trips its band through create and list")
+    void tieredPriceRoundTrips() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
+                        "tier-model", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1.5000", "source",
+                        "MANUAL", "tierFromTokens", 0, "tierToTokens", 1_000_000))))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.tierFromTokens").value(0))
+                .andExpect(jsonPath("$.tierToTokens").value(1_000_000));
+
+        mockMvc.perform(get("/api/v1/admin/prices").cookie(sessionCookie)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].tierFromTokens").value(0))
+                .andExpect(jsonPath("$[0].tierToTokens").value(1_000_000));
+    }
+
+    @Test
+    @DisplayName("#1498: an open-ended band (no upper bound) round-trips as null")
+    void openEndedBandRoundTrips() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
+                        "tier-model", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source",
+                        "MANUAL", "tierFromTokens", 1_000_000))))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.tierFromTokens").value(1_000_000))
+                .andExpect(jsonPath("$.tierToTokens").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    @DisplayName("#1498: an upper bound without a lower bound is rejected")
+    void upperBoundWithoutLowerBoundIsRejected() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
+                        "tier-model", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source",
+                        "MANUAL", "tierToTokens", 1_000_000))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+    }
+
+    @Test
+    @DisplayName("#1498: an upper bound at or below the lower bound is rejected")
+    void upperBoundNotAboveLowerBoundIsRejected() throws Exception {
+        fx.insertProviderAndProduct();
+        for (Map<String, Object> band : List.<Map<String, Object>>of(
+                Map.of("tierFromTokens", 1_000_000, "tierToTokens", 1_000_000),
+                Map.of("tierFromTokens", 1_000_000, "tierToTokens", 999_999))) {
+            var body = new java.util.HashMap<String, Object>(
+                    Map.of("providerProductId", fx.productId.toString(), "modelId", "tier-model", "tokenType", "INPUT",
+                            "currency", "CNY", "unitPrice", "1.0000", "source", "MANUAL"));
+            body.putAll(band);
+            mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                    .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                    .content(objectMapper.writeValueAsString(body))).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+        }
+    }
+
+    @Test
+    @DisplayName("#1498: a negative lower bound is rejected")
+    void negativeLowerBoundIsRejected() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
+                        "tier-model", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source",
+                        "MANUAL", "tierFromTokens", -1))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+    }
+
+    @Test
     @DisplayName("a newer snapshot for the same triple supersedes the older one")
     void latestWins() throws Exception {
         fx.insertProviderAndProduct();

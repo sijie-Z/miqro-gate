@@ -3777,6 +3777,10 @@ export interface components {
             currency: string;
             unitPrice: number;
             source: string;
+            /** Format: int64 */
+            tierFromTokens?: number | null;
+            /** Format: int64 */
+            tierToTokens?: number | null;
         };
         PriceSnapshotView: {
             /** Format: uuid */
@@ -3794,6 +3798,10 @@ export interface components {
             createdBy?: string | null;
             /** Format: date-time */
             createdAt?: string | null;
+            /** Format: int64 */
+            tierFromTokens?: number | null;
+            /** Format: int64 */
+            tierToTokens?: number | null;
         };
         ModelCatalogAddRequest: {
             /** Format: uuid */

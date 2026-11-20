@@ -717,6 +717,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 
 - **动机**：成本原先按**查询时刻**的最新价目现算，所以改一次价目，历史报表金额跟着变。本端点把「这笔 token 当时依据什么价格计算」冻结到行上。
 - 取值：`price_snapshot` 中 `effective_from <= 该行 occurred_at` 的最新一行（同 `effective_from` 由 `id DESC` 做确定性 tie-break）。**不是按回填时刻**——否则会造出「看起来是历史快照、实际是延迟快照」的假象。
+- **阶梯档位（#1498）**：价目行可带 `tier_from_tokens` / `tier_to_tokens`（下界含、上界不含，上界 NULL = 无上界；两列都 NULL = 平坦价，即 V79 之前的全部存量行）。选行时先按 `effective_from <= occurred_at`，再保留**档位覆盖该行累计量**的行——累计量 = 同 `(tenant_id, provider_product_id, model_id)` 内、`occurred_at` 不晚于本行（同刻按 `id` 破平）的全部用量行的该 token 维累计（含本行自身），**不限于本次待评估的 500 行**：已盖章行的 token 同样是供应商计费口径的一部分。匹配不到任何档位、且没有平坦价时，该维度价格保持 NULL，该行按既有判据落到 `UNAVAILABLE`——**绝不借用相邻档位的价格**（那正是 V79 要消灭的「静默算错钱」）。平坦价永远匹配，存量行为零变化。累计量是**网关侧可观测**的 token 数，不是供应商账单口径（供应商可能按日历月/合同周期累计），因此阶梯价下的成本应视为**估算**。
 - 返回 `{scanned, complete, partial, unavailable, baseCostFilled, reclassified}`：`COMPLETE`=四维齐全、`PARTIAL`=部分维度有价、`UNAVAILABLE`=已评估但事件发生时无可查价格。
 - **`UNAVAILABLE` 的行价格列保持 NULL，不写 0**——「价格未知」与「免费」是不同的审计事实；静默写 0 会低估历史支出。
 - **盖章幂等**：盖章只处理 `price_status IS NULL`（尚未评估）的行。**价格列与金额永不改写**——对已评估的行，重跑不会重新定价。窗口 ≤ 93 天，大范围可分次覆盖。
@@ -772,10 +773,12 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | 方法与路径 | 用途 |
 |---|---|
 | `GET /api/v1/admin/prices` | 每个三元组的最新生效单价列表 |
-| `POST /api/v1/admin/prices` | 追加单价快照：`{ "providerProductId", "modelId", "tokenType", "currency", "unitPrice", "source" }`，返回 `201` |
+| `POST /api/v1/admin/prices` | 追加单价快照：`{ "providerProductId", "modelId", "tokenType", "currency", "unitPrice", "source", "tierFromTokens"?, "tierToTokens"? }`，返回 `201` |
 | `POST /api/v1/admin/prices/sync` | 从公开价格源同步（#585）：拉取 OpenRouter 模型索引（USD/token），按 `MIQROKEY_PRICE_SYNC_USD_CNY_RATE` 换算为 CNY/1M 写入快照 |
 
-快照字段：`id`、`providerProductId`、`modelId`、`tokenType`（`INPUT`/`OUTPUT`/`CACHE_READ`/`CACHE_CREATION`）、`currency`、`unitPrice`（BigDecimal，每 1M Tokens）、`effectiveFrom`、`source`（`MANUAL`/`OFFICIAL`）、`createdBy`、`createdAt`。
+快照字段：`id`、`providerProductId`、`modelId`、`tokenType`（`INPUT`/`OUTPUT`/`CACHE_READ`/`CACHE_CREATION`）、`currency`、`unitPrice`（BigDecimal，每 1M Tokens）、`effectiveFrom`、`source`（`MANUAL`/`OFFICIAL`）、`createdBy`、`createdAt`、`tierFromTokens` / `tierToTokens`（可空；#1498）。
+
+**阶梯档位（#1498，V79）**：`tierFromTokens` / `tierToTokens` 描述该行覆盖的体量档位——下界含、上界不含（与全仓 `[from, to)` 窗口语义一致），`tierToTokens` 为 null = 该档无上界；两列都为 null = 平坦价（V79 之前全部存量行的形态），行为与今天完全一致。校验（服务层，`400 PARAM_INVALID`）：`tierFromTokens >= 0`；只给上界、不给下界**拒绝**（"0..N" 与 "N..∞" 是不同的定价规则，猜错等价于按错档位收费）；`tierToTokens <= tierFromTokens` 拒绝（`[from, from)` 为空档）。**录入档位只代表价目存在；实际选档发生在价格基座回填（§5.6c）**，按该事件的累计量匹配。同步端点（`source=OFFICIAL`）不写档位，恒为平坦价。
 
 **同步语义（#585）**：只处理 PAYG 计费且 product_code 命中编译期映射表的产品（deepseek-payg-api→deepseek、moonshot-payg-api→moonshotai、zhipu-payg-api→z-ai、minimax-payg-api→minimax、aliyun-payg-api→qwen、baidu-payg-api→baidu、volcengine-payg-api→volcengine）；模型只在该产品 `model_catalog` ACTIVE 行内匹配（后缀精确匹配，另有少量别名表如 deepseek-flash→deepseek-v4.1-flash）；价格源的 `:batch`/`:free` 变体不参与；与最新快照一致的写入被跳过（未变化计数）。写入快照 `source=OFFICIAL`、`currency=CNY`，**会覆盖同键人工价的最新值**（快照 append-only，历史仍在）。成功才写（含 `PRICE_SYNC` 审计；失败 `502 PRICE_SYNC_FAILED` + `PRICE_SYNC_FAILED` 审计，零写入）。响应报告：`{ source, trigger, usdCnyRate, written, unchanged, conflicts:[{productCode, modelId, tokenType, manualPrice, officialPrice}], unmatched:[{productCode, modelId}], skippedProducts, syncedAt }`（`trigger` = `manual`）。分时价（如 DeepSeek 峰谷）暂取标准/高峰价，闲时折扣为已知缺口。
 

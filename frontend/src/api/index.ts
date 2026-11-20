@@ -517,6 +517,10 @@ export function createPrice(body: {
   currency: string;
   unitPrice: string;
   source: string;
+  /** Volume band lower bound, inclusive (#1498). Omit together with tierToTokens for a flat price. */
+  tierFromTokens?: number;
+  /** Volume band upper bound, exclusive; omit for an unbounded band (#1498). */
+  tierToTokens?: number;
 }): Promise<PriceSnapshotView> {
   return post<PriceSnapshotView>('/api/v1/admin/prices', body);
 }
