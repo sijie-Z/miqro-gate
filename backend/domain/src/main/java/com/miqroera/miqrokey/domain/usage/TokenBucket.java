@@ -65,10 +65,36 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
 
     /**
      * Later non-null value wins; {@code earlier} is kept when {@code later} is
-     * null.
+     * null, or when {@code later} is a literal zero that would erase a positive
+     * count already observed.
+     *
+     * <p>
+     * Provider counters are cumulative within one response, so they never
+     * <em>decrease</em>. A later frame carrying 0 for a counter we already saw
+     * positive is therefore not a correction — it is a field the provider
+     * serialised with its type's default. That happens in practice: a struct with
+     * {@code cache_read_input_tokens: 0} in {@code message_delta} after
+     * {@code message_start} reported 300 would otherwise erase all 300 cached
+     * tokens, and since Anthropic's {@code input_tokens} excludes cache, those
+     * tokens would vanish from every rate bucket at once.
+     * </p>
+     *
+     * <p>
+     * The guard is one-directional on purpose. A genuine 0 is still recorded when
+     * nothing positive was observed first — the common case of
+     * {@code message_start} reporting {@code output_tokens: 0} before any output
+     * exists must keep working, and an all-zero placeholder frame leaves the
+     * accumulated totals untouched.
+     * </p>
      */
     private static Long coalesce(Long earlier, Long later) {
-        return later != null ? later : earlier;
+        if (later == null) {
+            return earlier;
+        }
+        if (later == 0L && earlier != null && earlier > 0L) {
+            return earlier;
+        }
+        return later;
     }
 
     @Override

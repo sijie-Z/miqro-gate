@@ -54,6 +54,44 @@ class TokenBucketTest {
         }
 
         @Test
+        @DisplayName("should not let a later literal zero erase a count already observed positive")
+        void shouldNotErasePositiveCountWithLaterZero() {
+            // A struct serialised with its type's default writes 0 for counters the
+            // frame did not set. Anthropic's input_tokens excludes cache, so losing
+            // cache_read this way drops those tokens from every rate bucket at once.
+            TokenBucket start = new TokenBucket(5L, 0L, 150L, 300L, null, null, null, null);
+            TokenBucket delta = new TokenBucket(5L, 12L, 0L, 0L, null, null, null, null);
+            TokenBucket latest = start.overlay(delta);
+
+            assertThat(latest.cacheCreationInputTokens()).as("0 must not erase 150").isEqualTo(150L);
+            assertThat(latest.cacheReadInputTokens()).as("0 must not erase 300").isEqualTo(300L);
+            assertThat(latest.outputTokens()).as("a genuine increase still applies").isEqualTo(12L);
+        }
+
+        @Test
+        @DisplayName("should still record a zero when nothing positive was observed first")
+        void shouldKeepZeroWhenNothingPositiveWasObserved() {
+            // The common shape: message_start reports output_tokens 0 before any
+            // output exists. The guard must not turn that into "absent".
+            TokenBucket start = new TokenBucket(10L, 0L, null, null, null, null, null, null);
+            TokenBucket delta = new TokenBucket(null, 8L, null, null, null, null, null, null);
+            TokenBucket latest = start.overlay(delta);
+
+            assertThat(latest.outputTokens()).isEqualTo(8L);
+            assertThat(new TokenBucket(null, 0L, null, null, null, null, null, null).overlay(TokenBucket.EMPTY)
+                    .outputTokens()).isEqualTo(0L);
+        }
+
+        @Test
+        @DisplayName("an all-zero placeholder frame leaves accumulated totals untouched")
+        void shouldIgnorePlaceholderZeroFrame() {
+            TokenBucket accumulated = new TokenBucket(10L, 8L, 150L, 300L, 10L, 8L, 18L, 4L);
+            TokenBucket placeholder = new TokenBucket(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
+
+            assertThat(accumulated.overlay(placeholder)).isEqualTo(accumulated);
+        }
+
+        @Test
         @DisplayName("should keep earlier fields the later observation does not carry")
         void shouldKeepFieldsAbsentFromLaterObservation() {
             TokenBucket partial = new TokenBucket(10L, null, null, null, null, null, null, null);
