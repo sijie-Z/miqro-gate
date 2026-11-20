@@ -298,6 +298,41 @@ class PostgresUsageEventWriterTest {
     }
 
     @Test
+    @DisplayName("hits within the same second fold to one row and one counter even with distinct request ids")
+    void distinctHitsInSameSecondFoldToSecondLevel() {
+        String cacheKey = "cache-key-second-" + UUID.randomUUID();
+        insertCacheEntry(cacheKey);
+        Instant inSecond = Instant.parse("2026-11-20T12:34:56.123456789Z");
+
+        // The gateway publishes cache-hit timestamps truncated to whole seconds
+        // (CacheHitTimestamp), matching the unique index and usage-accounting.md.
+        Instant publishedSecond = inSecond.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+
+        CacheHitEvent first = hitEvent(cacheKey, publishedSecond, "gw-first");
+        CacheHitEvent second = hitEvent(cacheKey, publishedSecond, "gw-second");
+
+        writer.writeBatch(List.of(), List.of(first), List.of(), List.of());
+        writer.writeBatch(List.of(), List.of(second), List.of(), List.of());
+
+        assertThat(hitEventRows(cacheKey)).as("one row per (tenant, key, level, second)").isEqualTo(1);
+        assertThat(hitCounter(cacheKey, "hit_count_l1")).as("hit_count_l1 after two hits in one second").isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("hits in different seconds remain distinct rows and counters")
+    void distinctHitsAcrossSecondsAreNotFolded() {
+        String cacheKey = "cache-key-cross-second-" + UUID.randomUUID();
+        insertCacheEntry(cacheKey);
+        Instant at = Instant.parse("2026-11-20T12:34:56.100Z");
+
+        writer.writeBatch(List.of(), List.of(hitEvent(cacheKey, at, "gw-first")), List.of(), List.of());
+        writer.writeBatch(List.of(), List.of(hitEvent(cacheKey, at.plusSeconds(1), "gw-second")), List.of(), List.of());
+
+        assertThat(hitEventRows(cacheKey)).isEqualTo(2);
+        assertThat(hitCounter(cacheKey, "hit_count_l1")).isEqualTo(2L);
+    }
+
+    @Test
     @DisplayName("an ordinary failed flush rolls the whole batch back — the replay starts from a clean slate")
     void failedFlushRollsBackAndReplayCountsOnce() {
         String cacheKey = "cache-key-rollback-" + UUID.randomUUID();
@@ -596,9 +631,13 @@ class PostgresUsageEventWriterTest {
     }
 
     private static CacheHitEvent hitEvent(String cacheKey, Instant occurredAt) {
+        return hitEvent(cacheKey, occurredAt, "gw-hit");
+    }
+
+    private static CacheHitEvent hitEvent(String cacheKey, Instant occurredAt, String gatewayRequestId) {
         return new CacheHitEvent(UUID.randomUUID(), TENANT_ID,
                 cacheKey.getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), CacheLevel.L1_HIT, "gw-hit", occurredAt);
+                UUID.randomUUID(), CacheLevel.L1_HIT, gatewayRequestId, occurredAt);
     }
 
     private java.util.Map<String, Object> fetchRow(Instant startedAt, String gatewayRequestId) {

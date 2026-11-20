@@ -892,7 +892,8 @@ public class ProxyController {
                     ? CacheLevel.L1_HIT
                     : CacheLevel.L2_HIT;
             usageEventBus.publish(new CacheHitEvent(UUID.randomUUID(), ctx.tenantId(), cacheKey.sha256(),
-                    ctx.key().keyId(), ctx.projectId(), ctx.productId(), hitLevel, requestId, clock.instant()));
+                    ctx.key().keyId(), ctx.projectId(), ctx.productId(), hitLevel, requestId,
+                    CacheHitTimestamp.truncatedToSecond(clock.instant())));
         } catch (RuntimeException e) {
             log.warn("Failed to publish cache hit event (requestId={}): {}", requestId, e.getMessage());
         }
