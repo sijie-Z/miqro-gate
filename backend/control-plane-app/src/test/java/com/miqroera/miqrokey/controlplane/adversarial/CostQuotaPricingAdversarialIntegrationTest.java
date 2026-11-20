@@ -114,6 +114,22 @@ class CostQuotaPricingAdversarialIntegrationTest extends AbstractAdversarialInte
     }
 
     @Test
+    @DisplayName("a row whose provider omitted usage is an unpriced event, not a free COMPLETE window")
+    void missingUsageWindowIsNotComplete() throws Exception {
+        fx.insertPrices(new BigDecimal("1.00"), new BigDecimal("2.00"));
+        fx.insertMissingUsage(fx.keyId, PRICED_MODEL);
+
+        JsonNode watermark = quotaWatermark(100);
+        assertThat(watermark.get("pricingStatus").asText()).as("unknown spend must not read as complete")
+                .isNotEqualTo("COMPLETE");
+        assertThat(watermark.get("unpriced").get("unpricedEvents").asLong()).isEqualTo(1L);
+
+        JsonNode summary = usageSummary();
+        assertThat(summary.get("pricingStatus").asText()).isNotEqualTo("COMPLETE");
+        assertThat(summary.get("unpriced").get("unpricedEvents").asLong()).isEqualTo(1L);
+    }
+
+    @Test
     @DisplayName("fully priced window: COMPLETE with an all-zero gap and the exact used amount")
     void pricedWindowIsComplete() throws Exception {
         fx.insertPrices(new BigDecimal("1.00"), new BigDecimal("2.00"));
@@ -231,6 +247,26 @@ class CostQuotaPricingAdversarialIntegrationTest extends AbstractAdversarialInte
                         """, new MapSqlParameterSource("productId", productId).addValue("model", PRICED_MODEL)
                         .addValue("type", price.getKey()).addValue("price", price.getValue()));
             }
+        }
+
+        /**
+         * A 200 response whose provider sent no usage object: all four counters are
+         * NULL and usage_missing is TRUE. Before the fix, the aggregate read those
+         * NULLs as "no dimension participated" and reported a COMPLETE zero-cost window
+         * even though the provider charged for the request.
+         */
+        void insertMissingUsage(UUID keyId, String model) {
+            jdbc.update("""
+                    INSERT INTO usage_event
+                        (id, tenant_id, provider_request_id, virtual_key_id, project_id, provider_product_id,
+                         model_id, cache_level, is_complete, usage_missing, gateway_request_id, occurred_at)
+                    VALUES (:id, :tenantId, :providerRequestId, :keyId, :projectId, :productId, :model, 'UPSTREAM',
+                            TRUE, TRUE, :gatewayId, now())
+                    """,
+                    new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", tenantId)
+                            .addValue("providerRequestId", UUID.randomUUID().toString()).addValue("keyId", keyId)
+                            .addValue("projectId", projectId).addValue("productId", productId).addValue("model", model)
+                            .addValue("gatewayId", UUID.randomUUID().toString()));
         }
 
         void insertUsage(UUID keyId, String model, long input, long output) {

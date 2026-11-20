@@ -372,11 +372,19 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
     private static String unpricedColumns(String inputTokens, String inputPrice, String outputTokens,
             String outputPrice, String cacheReadTokens, String cacheReadPrice, String cacheCreationTokens,
             String cacheCreationPrice) {
-        String unpricedInput = "(COALESCE(" + inputTokens + ", 0) > 0 AND " + inputPrice + " IS NULL)";
-        String unpricedOutput = "(COALESCE(" + outputTokens + ", 0) > 0 AND " + outputPrice + " IS NULL)";
-        String unpricedCacheRead = "(COALESCE(" + cacheReadTokens + ", 0) > 0 AND " + cacheReadPrice + " IS NULL)";
-        String unpricedCacheCreation = "(COALESCE(" + cacheCreationTokens + ", 0) > 0 AND " + cacheCreationPrice
-                + " IS NULL)";
+        // A row with no usage counters is normally "nothing to price" — but when
+        // ue.usage_missing is set, all four NULLs mean "the provider never told us",
+        // not "the provider used zero tokens". Count it as an unpriced event so the
+        // window's pricingStatus stops reporting COMPLETE / ¥0 for unknown spend.
+        String missingUsage = "COALESCE(ue.usage_missing, false)";
+        String unpricedInput = "(" + missingUsage + " OR (COALESCE(" + inputTokens + ", 0) > 0 AND " + inputPrice
+                + " IS NULL))";
+        String unpricedOutput = "(" + missingUsage + " OR (COALESCE(" + outputTokens + ", 0) > 0 AND " + outputPrice
+                + " IS NULL))";
+        String unpricedCacheRead = "(" + missingUsage + " OR (COALESCE(" + cacheReadTokens + ", 0) > 0 AND "
+                + cacheReadPrice + " IS NULL))";
+        String unpricedCacheCreation = "(" + missingUsage + " OR (COALESCE(" + cacheCreationTokens + ", 0) > 0 AND "
+                + cacheCreationPrice + " IS NULL))";
         String anyUnpriced = "(" + unpricedInput + " OR " + unpricedOutput + " OR " + unpricedCacheRead + " OR "
                 + unpricedCacheCreation + ")";
         String anyPriced = "((COALESCE(" + inputTokens + ", 0) > 0 AND " + inputPrice + " IS NOT NULL)"
