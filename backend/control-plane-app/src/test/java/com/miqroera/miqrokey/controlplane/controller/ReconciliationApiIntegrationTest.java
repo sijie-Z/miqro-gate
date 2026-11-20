@@ -159,6 +159,29 @@ class ReconciliationApiIntegrationTest {
                         .addValue("output", output).addValue("occurredAt", java.sql.Timestamp.from(at)));
     }
 
+    /**
+     * Usage row carrying the frozen event cost (#715): {@code base_cost_amount} +
+     * {@code price_currency}, the two columns the amount tolerance compares
+     * against.
+     */
+    private void seedPricedUsage(String providerRequestId, String modelId, Instant at, Long input, Long output,
+            String baseCostAmount, String priceCurrency) {
+        jdbc.update("""
+                INSERT INTO usage_event (id, tenant_id, virtual_key_id, project_id, provider_product_id, model_id,
+                    provider_request_id, gateway_request_id, input_tokens, output_tokens, upstream_status_code,
+                    is_complete, usage_missing, occurred_at, base_cost_amount, price_currency)
+                VALUES (:id, :tenantId, :keyId, :projectId, :productId, :modelId, :providerRequestId,
+                    :gatewayRequestId, :input, :output, 200, TRUE, FALSE, :occurredAt, :baseCost, :priceCurrency)
+                """,
+                new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", TENANT_ID)
+                        .addValue("keyId", UUID.randomUUID()).addValue("projectId", UUID.randomUUID())
+                        .addValue("productId", productId).addValue("modelId", modelId)
+                        .addValue("providerRequestId", providerRequestId)
+                        .addValue("gatewayRequestId", "gw-" + UUID.randomUUID()).addValue("input", input)
+                        .addValue("output", output).addValue("occurredAt", java.sql.Timestamp.from(at))
+                        .addValue("baseCost", new BigDecimal(baseCostAmount)).addValue("priceCurrency", priceCurrency));
+    }
+
     /** bill: id-match line + no-id bucket line + ghost-id line + malformed line. */
     private String billJsonl() {
         return "{\"provider_request_id\":\"req-1\",\"occurred_at\":\"" + occurred + "\",\"model_id\":\"m-1\","
@@ -463,6 +486,55 @@ class ReconciliationApiIntegrationTest {
 
     private static String sha256Hex(byte[] content) throws Exception {
         return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
+    }
+
+    @Test
+    @DisplayName("amount tolerance: matched bill against the local frozen cost lands amountCheck=OK in the detail")
+    void amountToleranceCheckIsPersistedInDetail() throws Exception {
+        // docs/bill-reconciliation-contract.md 「匹配规则」 1: a level-1 match also
+        // compares the amounts. The row echoes both sides so an operator can see
+        // what was compared, not just the verdict.
+        seedPricedUsage("req-1", "m-1", occurred, 10L, 5L, "1.00", "USD");
+
+        String bill = "{\"provider_request_id\":\"req-1\",\"occurred_at\":\"" + occurred + "\",\"model_id\":\"m-1\","
+                + "\"amount\":\"1.004\",\"currency\":\"USD\",\"provider_row_ref\":\"bill-1\"}\n";
+        MvcResult created = postReport(bill.getBytes(StandardCharsets.UTF_8));
+        assertThat(created.getResponse().getStatus()).isEqualTo(202);
+        String reportId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText();
+        assertThat(awaitSucceeded(reportId)).contains("\"SUCCEEDED\"").contains("\"matched\":1");
+
+        String rows = mockMvc
+                .perform(get("/api/v1/admin/reconciliations/" + reportId + "/rows").param("state", "MATCHED")
+                        .cookie(sessionCookie, csrfCookie))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows.length()").value(1)).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        JsonNode detail = objectMapper.readTree(rows).get("rows").get(0).get("detail");
+        assertThat(detail.get("amountCheck").asText()).isEqualTo("OK");
+        assertThat(new BigDecimal(detail.get("localAmount").asText())).isEqualByComparingTo("1.00");
+        assertThat(detail.get("amount").asText()).isEqualTo("1.004");
+    }
+
+    @Test
+    @DisplayName("amount tolerance: an out-of-tolerance amount is flagged, never re-verdicts the row")
+    void outOfToleranceAmountKeepsTheVerdict() throws Exception {
+        // 100.00 vs 101.00 is 1% - well outside 0.5%, and large enough that the
+        // 0.01 absolute floor cannot absorb the gap.
+        seedPricedUsage("req-1", "m-1", occurred, 10L, 5L, "100.00", "USD");
+
+        String bill = "{\"provider_request_id\":\"req-1\",\"occurred_at\":\"" + occurred + "\",\"model_id\":\"m-1\","
+                + "\"amount\":\"101.00\",\"currency\":\"USD\",\"provider_row_ref\":\"bill-1\"}\n";
+        String reportId = objectMapper
+                .readTree(postReport(bill.getBytes(StandardCharsets.UTF_8)).getResponse().getContentAsString())
+                .get("id").asText();
+        assertThat(awaitSucceeded(reportId)).contains("\"matched\":1");
+
+        String rows = mockMvc
+                .perform(get("/api/v1/admin/reconciliations/" + reportId + "/rows").param("state", "MATCHED")
+                        .cookie(sessionCookie, csrfCookie))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows.length()").value(1)).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        assertThat(objectMapper.readTree(rows).get("rows").get(0).get("detail").get("amountCheck").asText())
+                .isEqualTo("OUT_OF_TOLERANCE");
     }
 
     @Test

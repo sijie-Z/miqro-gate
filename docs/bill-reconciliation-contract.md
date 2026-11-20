@@ -8,7 +8,8 @@
 > `database-schema.md` 的 `reconciliation_reports` 是唯一事实来源）——实现新增了
 > `lineErrorCount/uploadSha256/uploadBytes/status`，并把草案的 `amountDiffMicros` 落地为
 > **十进制字符串 `amountDiff`**（不是微单位整数）；② 第 1 级承诺的**金额容差（±0.5% 或 <0.01 币种差异）
-> 未实现**，见「匹配规则」段内的披露。
+> 当时未实现**（#1289 披露）；**2026-11-20 更新（#715）：金额容差已实现**——见「匹配规则」段
+> 第 1 条内的口径说明。
 > 关联：usage-accounting §11（四级匹配）、api-contract §5.27/§6（端点与异步任务形态）、
 > F20（adjustment 追加机制，依赖本稿差异输出）、F23（可对账等级标记）。
 
@@ -43,10 +44,19 @@
 对每行账单记录，按优先级取本地 `usage_event`（同租户）：
 1. **request ID 精确**：`provider_request_id` 等值（usage_event 有唯一 (tenant, provider_request_id)
    索引）。命中即 MATCHED。
-   ⚠️ **金额容差（±0.5% 或 <0.01 币种差异）是本稿 v0 的设想，未实现**——引擎（BillReconciliationEngine）
-   第 1 级只比对 ID、不校验金额（#1289，2026-11-16 核实）。该容差属于待办：要么补实现、要么随
-   WAITING_FOR_SAMPLE 一并撤销；在它落地之前，**不要假设 MATCHED 行的金额被校验过**。
-   已匹配行的金额差目前**不进报告**；报告中唯一的金额输出是 `amountDiff`，语义见「端点契约」段。
+   **金额容差（±0.5% 或 ≤0.01 币种差异）已实现（#715，2026-11-20）**：命中 1–3 级后，
+   `AmountTolerance.check` 用账单 `amount` 对本地冻结成本 `usage_event.base_cost_amount`
+   （V66；币种取 `price_currency`，V64）做比较，结果落在明细行的 `detail.amountCheck`
+   = `OK` / `OUT_OF_TOLERANCE` / `UNCOMPARABLE`。**它只是标记，不改判决**——超容差的行
+   仍计 MATCHED（改判决会波及 V42 的四态 CHECK、API 过滤与前端枚举，属另一件事）。
+   `UNCOMPARABLE` 的三种来源：本地未定价（`base_cost_amount` 为 NULL，V66 明确 NULL ≠ 0）、
+   两侧币种不同或任一为空、账单 `amount` 不是十进制字面量（不抛异常、不中断整份报告）。
+   币种比较忽略大小写；**任一为空按 UNCOMPARABLE**（保守口径：未知币种不能证明是同一币种）。
+   容差 = `max(|账单金额| × 0.005, 0.01)`，`BigDecimal` 精确比较，边界值算 OK。
+   引擎的 `Report.amountMismatch` 是 `OUT_OF_TOLERANCE` 行数（进程内聚合，供测试与后续报表使用）；
+   **它不落库、也不出现在端点响应里**——`reconciliation_reports` 没有对应列，新增列需 migration，
+   本批不做；API 可见面是每行的 `detail.amountCheck`。**`amountDiff` 语义不变**
+   （仍是 UNMATCHED_PROVIDER 金额之和，见「端点契约」段的实现说明）。
 2. **指纹 + 模型 + 时间**：真实凭证指纹（本地有）∩ model_id ∩ `occurred_at` 精确秒 ±60s，
    唯一候选即 MATCHED（低置信，报告中标记 `matchedBy: fingerprint+model+time`）。
 3. **Token/状态/费用组合**：input/output（±cache）全等且唯一候选 → MATCHED（标记 level2）。
@@ -77,6 +87,11 @@
 > 即「已出账但未归因到本地行」的缺口；本地行不带账单金额，所以它不是逐行金额差。
 > 本稿 v0 曾把它描述为「已匹配行的金额校验差额」——**同名不同义，已废弃**，照草案读会把
 > 归因缺口当成匹配差额。
+>
+> **#715（2026-11-20）补记**：已匹配行的金额校验以**独立字段**落地，不复用 `amountDiff`——
+> 明细行 `detail.amountCheck`（`OK|OUT_OF_TOLERANCE|UNCOMPARABLE`）+ `detail.localAmount`；
+> 引擎内的 `Report.amountMismatch` 不落库（见「匹配规则」段）。`amountDiff` 的上述语义**未改变**。
+> 字段定义见 `api-contract.md` §5.27。
 >
 > 以下保留草案原文仅供追溯，**不得照此实现客户端**：
 
