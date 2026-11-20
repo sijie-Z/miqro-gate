@@ -65,7 +65,8 @@ public class UsagePriceBackfillService {
     private static final int BATCH = 500;
 
     /**
-     * Prices as of each row's own {@code occurred_at}.
+     * Prices as of each row's own {@code occurred_at}, banded by the cumulative
+     * volume at that moment (#1498).
      *
      * <p>
      * The tie-break ({@code effective_from DESC, id DESC}) is the same rule
@@ -74,18 +75,70 @@ public class UsagePriceBackfillService {
      * statement's verdict against the repository for the same rows — the test, not
      * a comment, is what keeps the two honest.
      * </p>
+     *
+     * <p>
+     * <b>Band selection.</b> A tiered provider charges "the first N tokens at one
+     * rate, the rest at another", so a price row is only the right price for an
+     * event if the volume observed up to and including that event falls in its
+     * band. {@code events} therefore computes, per (tenant, product, model), a
+     * running sum of each token dimension ordered by {@code (occurred_at, id)} —
+     * the same left-closed right-open reading V8 uses for usage windows: an event
+     * whose own tokens bring the total to N is priced by the band containing N. The
+     * cumulative must cover <b>every</b> row in the window, not only the unpriced
+     * batch: the tokens of already-stamped rows are part of the volume the provider
+     * metered, so they are summed in {@code events} and only then narrowed to the
+     * {@code price_status IS NULL} rows in {@code targets}.
+     * </p>
+     *
+     * <p>
+     * Each LATERAL keeps only rows whose band covers the row's cumulative volume (a
+     * flat row — both tier columns NULL — covers every volume and remains the
+     * fallback, exactly as before V79), then applies the usual newest-effective
+     * tie-break. When no row covers the volume and none is flat, the join yields
+     * NULL prices: the row is stamped {@code UNAVAILABLE} rather than borrowing a
+     * neighbouring band's number, the same "unknown is not zero" discipline the
+     * status column already encodes.
+     * </p>
+     *
+     * <p>
+     * <b>Cost.</b> The running sums are computed over the whole window on every
+     * batch, so a window is scanned once per 500 stamped rows rather than once per
+     * pass. That is the price of O(n log n) instead of a per-row correlated
+     * subquery; with the single-tenant deployment size (50 accounts, 93-day window
+     * cap) it is the right trade, and the reconcile pass runs on 48-hour windows.
+     * If a future deployment makes the window scan dominant, hoist the cumulative
+     * into a temp table once per {@link #backfill} call — the sums do not change as
+     * rows are stamped (stamping never alters token columns).
+     * </p>
      */
     private static final String SELECT_BATCH = """
-            WITH targets AS (
-                SELECT ue.id, ue.provider_product_id, ue.model_id, ue.occurred_at,
+            WITH events AS (
+                SELECT ue.id, ue.tenant_id, ue.provider_product_id, ue.model_id, ue.occurred_at, ue.price_status,
                        COALESCE(ue.input_tokens, ue.prompt_tokens) AS input_tokens,
                        COALESCE(ue.output_tokens, ue.completion_tokens) AS output_tokens,
-                       ue.cache_read_input_tokens, ue.cache_creation_input_tokens
+                       ue.cache_read_input_tokens, ue.cache_creation_input_tokens,
+                       SUM(COALESCE(ue.input_tokens, ue.prompt_tokens, 0)) OVER event_order  AS input_cumulative,
+                       SUM(COALESCE(ue.output_tokens, ue.completion_tokens, 0)) OVER event_order
+                           AS output_cumulative,
+                       SUM(COALESCE(ue.cache_read_input_tokens, 0)) OVER event_order
+                           AS cache_read_cumulative,
+                       SUM(COALESCE(ue.cache_creation_input_tokens, 0)) OVER event_order
+                           AS cache_creation_cumulative
                   FROM usage_event ue
                  WHERE ue.tenant_id = :tenantId
                    AND ue.occurred_at >= :from AND ue.occurred_at < :to
-                   AND ue.price_status IS NULL
-                 ORDER BY ue.occurred_at, ue.id
+                WINDOW event_order AS (
+                    PARTITION BY ue.tenant_id, ue.provider_product_id, ue.model_id
+                    ORDER BY ue.occurred_at, ue.id
+                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+            ),
+            targets AS (
+                SELECT id, provider_product_id, model_id, occurred_at,
+                       input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens,
+                       input_cumulative, output_cumulative, cache_read_cumulative, cache_creation_cumulative
+                  FROM events
+                 WHERE price_status IS NULL
+                 ORDER BY occurred_at, id
                  LIMIT :limit
             )
             SELECT t.id,
@@ -104,25 +157,53 @@ public class UsagePriceBackfillService {
                                   WHERE ps.provider_product_id = t.provider_product_id
                                     AND ps.model_id = t.model_id AND ps.token_type = 'INPUT'
                                     AND ps.effective_from <= t.occurred_at
-                                  ORDER BY ps.effective_from DESC, ps.id DESC LIMIT 1) i ON TRUE
+                                    AND (ps.tier_from_tokens IS NULL
+                                         OR (ps.tier_from_tokens <= t.input_cumulative
+                                             AND (ps.tier_to_tokens IS NULL
+                                                  OR t.input_cumulative < ps.tier_to_tokens)))
+                                  ORDER BY ps.effective_from DESC,
+                                           (ps.tier_from_tokens IS NULL),
+                                           ps.tier_from_tokens DESC NULLS LAST,
+                                           ps.id DESC LIMIT 1) i ON TRUE
               LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
                                   WHERE ps.provider_product_id = t.provider_product_id
                                     AND ps.model_id = t.model_id AND ps.token_type = 'OUTPUT'
                                     AND ps.effective_from <= t.occurred_at
-                                  ORDER BY ps.effective_from DESC, ps.id DESC LIMIT 1) o ON TRUE
+                                    AND (ps.tier_from_tokens IS NULL
+                                         OR (ps.tier_from_tokens <= t.output_cumulative
+                                             AND (ps.tier_to_tokens IS NULL
+                                                  OR t.output_cumulative < ps.tier_to_tokens)))
+                                  ORDER BY ps.effective_from DESC,
+                                           (ps.tier_from_tokens IS NULL),
+                                           ps.tier_from_tokens DESC NULLS LAST,
+                                           ps.id DESC LIMIT 1) o ON TRUE
               LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
                                   WHERE ps.provider_product_id = t.provider_product_id
                                     AND ps.model_id = t.model_id AND ps.token_type = 'CACHE_READ'
                                     AND ps.effective_from <= t.occurred_at
-                                  ORDER BY ps.effective_from DESC, ps.id DESC LIMIT 1) cr ON TRUE
+                                    AND (ps.tier_from_tokens IS NULL
+                                         OR (ps.tier_from_tokens <= t.cache_read_cumulative
+                                             AND (ps.tier_to_tokens IS NULL
+                                                  OR t.cache_read_cumulative < ps.tier_to_tokens)))
+                                  ORDER BY ps.effective_from DESC,
+                                           (ps.tier_from_tokens IS NULL),
+                                           ps.tier_from_tokens DESC NULLS LAST,
+                                           ps.id DESC LIMIT 1) cr ON TRUE
               LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
                                   WHERE ps.provider_product_id = t.provider_product_id
                                     AND ps.model_id = t.model_id AND ps.token_type = 'CACHE_CREATION'
                                     AND ps.effective_from <= t.occurred_at
-                                  ORDER BY ps.effective_from DESC, ps.id DESC LIMIT 1) cc ON TRUE
+                                    AND (ps.tier_from_tokens IS NULL
+                                         OR (ps.tier_from_tokens <= t.cache_creation_cumulative
+                                             AND (ps.tier_to_tokens IS NULL
+                                                  OR t.cache_creation_cumulative < ps.tier_to_tokens)))
+                                  ORDER BY ps.effective_from DESC,
+                                           (ps.tier_from_tokens IS NULL),
+                                           ps.tier_from_tokens DESC NULLS LAST,
+                                           ps.id DESC LIMIT 1) cc ON TRUE
             """;
 
     /**

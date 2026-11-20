@@ -53,8 +53,8 @@ public class AdminPriceController {
     public ResponseEntity<PriceSnapshotView> create(@Valid @RequestBody PriceCreateRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(priceService.create(userContext.getUser().tenantId(), body.providerProductId(), body.modelId(),
-                        body.tokenType(), body.currency(), body.unitPrice(), body.source(),
-                        userContext.getUser().id()));
+                        body.tokenType(), body.currency(), body.unitPrice(), body.source(), body.tierFromTokens(),
+                        body.tierToTokens(), userContext.getUser().id()));
     }
 
     /**
@@ -73,9 +73,17 @@ public class AdminPriceController {
         return header != null && !header.isBlank() ? header : UUID.randomUUID().toString();
     }
 
+    /**
+     * {@code tierFromTokens} / {@code tierToTokens} (#1498) describe the volume
+     * band this snapshot prices: lower bound inclusive, upper bound exclusive, a
+     * null upper bound meaning "unbounded". Both null is a flat price — the shape
+     * every pre-V79 row has. The band rules (lower bound required, non-negative,
+     * upper strictly above lower) are enforced by the service, which owns the
+     * {@code PARAM_INVALID} error shape used elsewhere on this endpoint.
+     */
     public record PriceCreateRequest(@NotNull UUID providerProductId, @NotBlank @Size(max = 200) String modelId,
             @NotBlank String tokenType, @NotBlank @Size(max = 8) String currency,
             @NotNull @DecimalMin(value = "0", inclusive = false) BigDecimal unitPrice,
-            @NotBlank @Size(max = 32) String source) {
+            @NotBlank @Size(max = 32) String source, Long tierFromTokens, Long tierToTokens) {
     }
 }

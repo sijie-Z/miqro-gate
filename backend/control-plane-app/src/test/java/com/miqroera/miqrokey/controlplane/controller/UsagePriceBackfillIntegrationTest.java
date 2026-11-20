@@ -416,6 +416,109 @@ class UsagePriceBackfillIntegrationTest {
     }
 
     // -------------------------------------------------------------------
+    // #1498: tiered prices pick the band the cumulative volume falls in
+
+    @Test
+    @DisplayName("#1498: a volume inside the first band is priced by the first band")
+    void volumeInFirstBandUsesFirstBand() throws Exception {
+        // 400 + 500 = 900 input tokens by the time this event is priced; the first
+        // band [0, 1000) covers it.
+        seedEventWithInputTokens(MODEL, EVENT_AT.minusSeconds(120), 400L);
+        seedEventWithInputTokens(MODEL, EVENT_AT, 500L);
+        priceBand(MODEL, "INPUT", PRICE_BEFORE_EVENT, "1.00", 0L, 1_000L);
+        priceBand(MODEL, "INPUT", PRICE_BEFORE_EVENT, "5.00", 1_000L, null);
+        price(MODEL, "OUTPUT", PRICE_BEFORE_EVENT, "4.00");
+
+        backfill();
+
+        Map<String, Object> row = priceColumnsOfAt(MODEL, EVENT_AT);
+        assertThat(row.get("price_input")).as("900 tokens sits in [0, 1000)").isEqualTo(new BigDecimal("1.0000000000"));
+        assertThat(row.get("price_status")).isEqualTo("COMPLETE");
+    }
+
+    @Test
+    @DisplayName("#1498: a volume past the first band is priced by the second band")
+    void volumeInSecondBandUsesSecondBand() throws Exception {
+        // 900 tokens before, plus this event's 500 → 1400, in [1000, ∞).
+        seedEventWithInputTokens(MODEL, EVENT_AT.minusSeconds(120), 900L);
+        seedEventWithInputTokens(MODEL, EVENT_AT, 500L);
+        priceBand(MODEL, "INPUT", PRICE_BEFORE_EVENT, "1.00", 0L, 1_000L);
+        priceBand(MODEL, "INPUT", PRICE_BEFORE_EVENT, "5.00", 1_000L, null);
+        price(MODEL, "OUTPUT", PRICE_BEFORE_EVENT, "4.00");
+
+        backfill();
+
+        Map<String, Object> row = priceColumnsOfAt(MODEL, EVENT_AT);
+        assertThat(row.get("price_input")).as("1400 tokens sits in [1000, ∞)")
+                .isEqualTo(new BigDecimal("5.0000000000"));
+    }
+
+    @Test
+    @DisplayName("#1498: a volume no band covers is UNAVAILABLE with NULL prices, not the nearest band")
+    void uncoveredVolumeIsUnavailableAndNotTheNearestBand() throws Exception {
+        // Only [0, 1000) is defined; 1500 tokens is past it. The row must not borrow
+        // the first band's price — that is the silent wrong number V79 exists to
+        // remove.
+        seedEventWithInputTokens(MODEL, EVENT_AT, 1_500L);
+        priceBand(MODEL, "INPUT", PRICE_BEFORE_EVENT, "1.00", 0L, 1_000L);
+
+        Map<String, Object> result = backfill();
+
+        assertThat(result.get("unavailable")).isEqualTo(1);
+        Map<String, Object> row = priceColumnsOfAt(MODEL, EVENT_AT);
+        assertThat(row.get("price_status")).isEqualTo("UNAVAILABLE");
+        assertThat(row.get("price_input")).isNull();
+        assertThat(row.get("base_cost_amount")).isNull();
+    }
+
+    @Test
+    @DisplayName("#1498 regression: a flat price still prices every volume, exactly as before")
+    void flatPriceStillPricesEveryVolume() throws Exception {
+        seedEventWithInputTokens(MODEL, EVENT_AT, 2_000_000L);
+        priceAllDimensions(MODEL, PRICE_BEFORE_EVENT, "1.00", "4.00", "0.10", "0.20");
+
+        backfill();
+
+        Map<String, Object> row = priceColumnsOfAt(MODEL, EVENT_AT);
+        assertThat(row.get("price_status")).isEqualTo("COMPLETE");
+        assertThat(row.get("price_input")).isEqualTo(new BigDecimal("1.0000000000"));
+    }
+
+    @Test
+    @DisplayName("#1498: cumulative volume counts already-stamped rows in the window")
+    void cumulativeVolumeCountsAlreadyStampedRows() throws Exception {
+        // The early row is already priced (that is what a previous run leaves
+        // behind); its 900 tokens are still part of the volume the provider metered,
+        // so the later 500-token row must land in the second band.
+        seedStampedEventAt(MODEL, "COMPLETE", 900L, null, "1.00", null, EVENT_AT.minusSeconds(120));
+        seedEventWithInputTokens(MODEL, EVENT_AT, 500L);
+        priceBand(MODEL, "INPUT", PRICE_BEFORE_EVENT, "1.00", 0L, 1_000L);
+        priceBand(MODEL, "INPUT", PRICE_BEFORE_EVENT, "5.00", 1_000L, null);
+
+        backfill();
+
+        assertThat(priceColumnsOfAt(MODEL, EVENT_AT).get("price_input")).isEqualTo(new BigDecimal("5.0000000000"));
+    }
+
+    @Test
+    @DisplayName("#1498: the band boundary is inclusive at its lower bound")
+    void bandBoundaryIsInclusiveAtItsLowerBound() throws Exception {
+        // 1000 before + 200 now = 1200 lands in [1000, ∞); the row that itself
+        // brings the total to exactly 1000 belongs to [1000, ∞) too — left-closed.
+        seedEventWithInputTokens(MODEL, EVENT_AT.minusSeconds(120), 800L);
+        seedEventWithInputTokens(MODEL, EVENT_AT, 200L);
+        priceBand(MODEL, "INPUT", PRICE_BEFORE_EVENT, "1.00", 0L, 1_000L);
+        priceBand(MODEL, "INPUT", PRICE_BEFORE_EVENT, "5.00", 1_000L, null);
+
+        backfill();
+
+        assertThat(priceColumnsOfAt(MODEL, EVENT_AT).get("price_input")).as("1000 is inside [1000, ∞)")
+                .isEqualTo(new BigDecimal("5.0000000000"));
+        assertThat(priceColumnsOfAt(MODEL, EVENT_AT.minusSeconds(120)).get("price_input")).as("800 is inside [0, 1000)")
+                .isEqualTo(new BigDecimal("1.0000000000"));
+    }
+
+    // -------------------------------------------------------------------
 
     private Map<String, Object> backfill() throws Exception {
         MvcResult res = mockMvc.perform(post("/api/v1/admin/usage-price-backfill")
@@ -456,6 +559,52 @@ class UsagePriceBackfillIntegrationTest {
                         .addValue("modelId", model).addValue("tokenType", tokenType)
                         .addValue("unitPrice", new BigDecimal(unitPrice))
                         .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom)));
+    }
+
+    /**
+     * A tiered price row: {@code [from, to)}, with a null {@code to} open-ended
+     * (#1498).
+     */
+    private void priceBand(String model, String tokenType, Instant effectiveFrom, String unitPrice, Long tierFrom,
+            Long tierTo) {
+        jdbc.update("""
+                INSERT INTO price_snapshot
+                    (id, provider_product_id, model_id, token_type, currency, unit_price, effective_from, source,
+                     tier_from_tokens, tier_to_tokens)
+                VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice, :effectiveFrom, 'MANUAL',
+                        :tierFrom, :tierTo)
+                """,
+                new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", PRODUCT)
+                        .addValue("modelId", model).addValue("tokenType", tokenType)
+                        .addValue("unitPrice", new BigDecimal(unitPrice))
+                        .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom))
+                        .addValue("tierFrom", tierFrom).addValue("tierTo", tierTo));
+    }
+
+    private void seedEventWithInputTokens(String model, Instant occurredAt, long inputTokens) {
+        jdbc.update("""
+                INSERT INTO usage_event (id, tenant_id, virtual_key_id, project_id, provider_product_id, model_id,
+                    gateway_request_id, input_tokens, is_complete, usage_missing, occurred_at)
+                VALUES (:id, :tenantId, :keyId, :projectId, :productId, :modelId,
+                    :requestId, :inputTokens, TRUE, FALSE, :occurredAt)
+                """, new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", TENANT)
+                .addValue("keyId", UUID.randomUUID()).addValue("projectId", UUID.randomUUID())
+                .addValue("productId", PRODUCT).addValue("modelId", model)
+                .addValue("requestId", "gw-" + model + "-" + occurredAt.toEpochMilli())
+                .addValue("inputTokens", inputTokens).addValue("occurredAt", java.sql.Timestamp.from(occurredAt)));
+    }
+
+    /**
+     * The one row for {@code model} at {@code occurredAt} — the tier tests seed
+     * several events of the same model, so the single-row helper cannot apply.
+     */
+    private Map<String, Object> priceColumnsOfAt(String model, Instant occurredAt) {
+        return jdbc.queryForMap("""
+                SELECT price_input, price_output, price_status, price_effective_from, base_cost_amount
+                  FROM usage_event
+                 WHERE tenant_id = :tenantId AND model_id = :modelId AND occurred_at = :occurredAt
+                """, new MapSqlParameterSource("tenantId", TENANT).addValue("modelId", model).addValue("occurredAt",
+                java.sql.Timestamp.from(occurredAt)));
     }
 
     private Map<String, Object> priceColumnsOf(String model) {

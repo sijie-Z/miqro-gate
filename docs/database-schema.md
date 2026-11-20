@@ -235,7 +235,7 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
     判据本身会演进（#765 就改过一次），而盖章通道只往前看，故旧章会留在行上；回填端点的重算趟 + 定时通道（`miqrokey.usage-price-reconcile.enabled`）负责把它拉回现行判据。
     **查这一列前先确认重算跑过**——陈旧标签不含判据版本，读起来与新鲜标签无法区分
   - **`UNAVAILABLE` 不等于单价 0**：查不到价格时价格列保持 NULL。"价格未知"与"免费"是不同的审计事实，静默写 0 会低估历史支出
-  - 取值口径：`price_snapshot` 中 `effective_from <= 本行 occurred_at` 的最新一行（同 `effective_from` 由 `id DESC` 做确定性 tie-break）；回填按 `occurred_at`，**不是按回填时刻**。动机：成本原先是查询时按**当前**价目现算的，所以改一次价目，历史报表金额跟着变
+  - 取值口径：`price_snapshot` 中 `effective_from <= 本行 occurred_at` 的最新一行（同 `effective_from` 由 `id DESC` 做确定性 tie-break）；**阶梯档位（V79/#1498）**：若价目行带 `tier_from_tokens`/`tier_to_tokens`，还须其档位覆盖本行累计量（见 `price_snapshot` 一节）；无档位覆盖且无平坦价时该维度保持 NULL，按判据落到 `UNAVAILABLE`。回填按 `occurred_at`，**不是按回填时刻**。动机：成本原先是查询时按**当前**价目现算的，所以改一次价目，历史报表金额跟着变
   - **读取方**：汇总/计费/配额水位（`UsageStatsAggregator` 链路）读冻结基座；**明细行也读同一个表达式**（同 `PriceSnapshotSql.frozenOrAsOf`，经 `RowPriceBasis` 随行带出，不再自查价目表）——两处口径一致是**被断言的**，不是约定：一次改价若只动其中一处即为缺陷（`PriceBasisCostStabilityIntegrationTest`）
   - **仍未切换**：成本分摊 `cost_allocations` 用"分配时刻最新快照"（`CostAllocationService`）；网关写事件时**不写任何价格列**，四列与 `base_cost_amount` 都由控制面回填通道盖章——即"冻结"落在事后回填而非写入时刻。两者都要口径决策，见 #710 待办
   - `base_cost_amount numeric(24,10)`（V66，可空）——事件时刻依据当时价目算出的**基础成本**，与 `price_currency` 配对。**NOW 就冻**的理由：`单价 × 数量` 只在费率平坦时成立，引入阶梯价/免费额度后不成立（AWS CUR 因此同时给出 rate 与 line-item cost）。`COMPLETE` 时有值（可为 0，即确实免费）；`PARTIAL` 时只含已定价维度；`UNAVAILABLE` 时 **NULL——不是 0**
@@ -450,9 +450,11 @@ V39（#322）新增 `expires_at timestamptz`（NULL = 永不过期）：到期�
 `findByName` 的 `expires_at > now()` 条件）与网关快照判定（`ConsumerRecord.expiredAt(clock)`）双面静默拒绝；
 alert_rules 类型 CHECK 同步扩展 `CONSUMER_KEY_EXPIRING`（V36 同款模式）。
 
-### `price_snapshot` (V5，当前实现)
+### `price_snapshot` (V5，当前实现；V79 增阶梯档位)
 
-每百万 token 单价快照，**不租户隔离**（价格属于全局产品目录）：`provider_product_id`、`model_id`、`token_type`（`INPUT|OUTPUT|CACHE_READ|CACHE_CREATION`）、`currency`（默认 CNY）、`unit_price numeric(24,10)`、`effective_from`、`source`（`MANUAL|OFFICIAL|ESTIMATED`）、`created_by`。查询索引 `(provider_product_id, model_id, token_type, effective_from DESC)`。控制面用量汇总按此计算成本；无快照的模型成本记 0。
+每百万 token 单价快照，**不租户隔离**（价格属于全局产品目录）：`provider_product_id`、`model_id`、`token_type`（`INPUT|OUTPUT|CACHE_READ|CACHE_CREATION`）、`currency`（默认 CNY）、`unit_price numeric(24,10)`、`effective_from`、`source`（`MANUAL|OFFICIAL|ESTIMATED`）、`created_by`。查询索引 `(provider_product_id, model_id, token_type, effective_from DESC, tier_from_tokens)`。控制面用量汇总按此计算成本；无快照的模型成本记 0。
+
+**V79（#1299/#1498）阶梯档位**：`tier_from_tokens bigint`（下界，含）/ `tier_to_tokens bigint`（上界，不含；NULL = 无上界），均可空，两列都 NULL = **平坦价**（存量形态，行为零变化）。CHECK `ck_price_snapshot_tier_range`：下界存在时 `>= 0`，上界存在时 `> 下界`。**档位只由控制面写入路径录入**（`POST /api/v1/admin/prices`，服务层校验「只给上界」拒绝）；官方同步端点不写档位。取价由回填服务按**事件时刻的累计量**选档（`UsagePriceBackfillService`），档位不重叠需写入路径保证（区间 `EXCLUDE` 需 btree_gist，尚未启用）。
 
 ### `budget` / `model_budget` (V7)
 
