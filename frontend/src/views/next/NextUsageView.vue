@@ -118,7 +118,17 @@ const trendPoints = computed(() => {
     if (!day) continue;
     const entry = byDay.get(day) ?? { sum: 0, count: 0 };
     if (trendMetric.value === 'tokens') {
-      entry.sum += r.totalTokens ?? (r.inputTokens ?? 0) + (r.outputTokens ?? 0);
+      // Four-dimension sum, the same basis as the admin trend and the cost
+      // breakdown. `totalTokens` is the provider's own scalar: it is NULL for
+      // Anthropic rows (where input excludes cache), and for OpenAI rows it
+      // restates an inclusive prompt count that no longer matches our
+      // normalised input. Using it made the same request plot a different
+      // number depending on which protocol served it.
+      entry.sum +=
+        (r.inputTokens ?? 0) +
+        (r.outputTokens ?? 0) +
+        (r.cacheReadInputTokens ?? 0) +
+        (r.cacheCreationInputTokens ?? 0);
     } else if (trendMetric.value === 'requests') {
       entry.sum += 1;
     } else {
