@@ -576,6 +576,36 @@ describe('NextUsageView', () => {
   // PH43: 用量趋势 answers "what did the selected window do, day by day". It was fed
   // the *table page* instead (records.items — 20 rows), so a day whose rows fell past
   // page 1 vanished from the trend.
+  // The trend must use the same four-dimension token basis as the admin view and
+  // the cost breakdown. `totalTokens` is the provider's scalar: NULL for Anthropic
+  // rows (whose input excludes cache) and an inclusive prompt count for OpenAI
+  // rows, so using it plotted different numbers for the same work depending on
+  // which protocol served it.
+  it('counts cache tokens in the token trend, regardless of the provider total', async () => {
+    mockApi.usageRecords.mockResolvedValue({
+      ...records,
+      items: [
+        {
+          ...records.items![0]!,
+          inputTokens: 10,
+          outputTokens: 20,
+          cacheReadInputTokens: 5000,
+          cacheCreationInputTokens: 300,
+          totalTokens: 30, // deliberately misleading: must not win
+          gatewayRequestId: 'gw-cache',
+        },
+      ],
+      total: 1,
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const chart = wrapper.find('[data-testid="usage-trend-chart"] svg');
+    // 10 + 20 + 5000 + 300 = 5330, not the provider's totalTokens (30).
+    expect(chart.attributes('aria-label')).toBe('趋势图：峰值 5,330');
+  });
+
   it('builds the daily trend from the whole window, not the current table page (#PH43)', async () => {
     mockApi.usageRecords.mockImplementation(twoDayWindow());
     const wrapper = mountView();
