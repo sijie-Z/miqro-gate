@@ -35,7 +35,9 @@ const statusText: Record<string, string> = {
   REJECTED: '已驳回',
 };
 
-function statusTone(status?: ModelApprovalStatus): 'success' | 'warning' | 'danger' | 'neutral' {
+function statusTone(
+  status?: ModelApprovalStatus | null,
+): 'success' | 'warning' | 'danger' | 'neutral' {
   if (status === 'APPROVED') return 'success';
   if (status === 'REJECTED') return 'danger';
   return 'warning';
@@ -61,6 +63,10 @@ const moreLoading = ref(false);
 async function load() {
   const seq = ++listRequestSeq;
   loading.value = true;
+  // #1347 (#440 family): this request now owns both list flags. An in-flight
+  // "load more" can no longer clear its own flag (its guarded finally is
+  // stale), so the reload it superseded must release it here.
+  moreLoading.value = false;
   loadError.value = '';
   try {
     const page = await api.listModelApprovals(
@@ -70,7 +76,7 @@ async function load() {
       return; // a newer request won — this response is stale
     }
     items.value = page.items ?? [];
-    nextCursor.value = page.nextCursor;
+    nextCursor.value = page.nextCursor ?? undefined;
   } catch (err) {
     if (seq === listRequestSeq) {
       loadError.value = err instanceof Error ? err.message : '加载失败';
@@ -89,6 +95,9 @@ async function loadMore() {
   const seq = ++listRequestSeq;
   const before = nextCursor.value;
   moreLoading.value = true;
+  // #1347 (#440 family): same takeover — the refresh this page load supersedes
+  // can no longer clear its own spinner, so release it here.
+  loading.value = false;
   try {
     const page = await api.listModelApprovals({
       ...(filter.value === 'ALL' ? {} : { status: filter.value }),
@@ -99,7 +108,7 @@ async function loadMore() {
       return; // a newer request won — this page is stale
     }
     items.value = items.value.concat(page.items ?? []);
-    nextCursor.value = page.nextCursor;
+    nextCursor.value = page.nextCursor ?? undefined;
   } catch (err) {
     if (seq === listRequestSeq) {
       loadError.value = err instanceof Error ? err.message : '加载更多失败';
@@ -148,7 +157,7 @@ async function confirmReview() {
   }
 }
 
-function formatDate(iso?: string): string {
+function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -274,7 +283,8 @@ onMounted(load);
             :tone="statusTone((row as ModelApprovalView).status)"
             :label="
               statusText[(row as ModelApprovalView).status ?? ''] ??
-              (row as ModelApprovalView).status
+              (row as ModelApprovalView).status ??
+              ''
             "
           />
         </template>

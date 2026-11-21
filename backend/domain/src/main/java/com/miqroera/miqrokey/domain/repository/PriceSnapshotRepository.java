@@ -22,6 +22,21 @@ public interface PriceSnapshotRepository {
     Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceTokenType tokenType, Instant at);
 
     /**
+     * The latest price effective at or before {@code at} whose tier band covers
+     * {@code cumulativeTokens} (#1299). Falls back to a flat row when one exists,
+     * so callers that know the volume get the right band and callers that do not
+     * still resolve to the same price they did before tiers existed.
+     *
+     * <p>
+     * {@code cumulativeTokens} is the volume this gateway observed for the billing
+     * window, which is an approximation of the provider's own meter — see
+     * {@link PriceSnapshot} for why that makes a tiered price an estimate.
+     * </p>
+     */
+    Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceTokenType tokenType, Instant at,
+            long cumulativeTokens);
+
+    /**
      * Every product's latest price effective at or before {@code at}, one row per
      * (product, model, token type). The catalog is small (single tenant, dozens of
      * products), so a full sweep is cheap and lets the usage aggregator build its

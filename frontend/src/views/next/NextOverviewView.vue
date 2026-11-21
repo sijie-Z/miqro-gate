@@ -26,6 +26,7 @@ import {
 import { UiButton, UiDonut, UiStatusBadge, UiTooltip } from '@/ui';
 import { CHART_OTHER_COLOR, CHART_PALETTE } from '@/lib/chart-palette';
 import {
+  monthlyRange,
   usedInputOutputTokens,
   windowRanges,
   type QuotaWindowRange,
@@ -138,7 +139,7 @@ const stats = computed<StatCard[]>(() => {
 const usageBars = computed(() => {
   const ranked = usageGroups.value
     .map((g) => ({
-      label: g.label,
+      label: g.label ?? '',
       value: (g.tokens?.input ?? 0) + (g.tokens?.output ?? 0),
     }))
     .sort((a, b) => b.value - a.value)
@@ -247,14 +248,14 @@ const STATUS_META: Record<
   DISABLED: { tone: 'neutral', label: '停用' },
 };
 
-function keyStatusMeta(status?: string): {
+function keyStatusMeta(status?: string | null): {
   tone: 'success' | 'warning' | 'danger' | 'neutral';
   label: string;
 } {
   return STATUS_META[status ?? ''] ?? { tone: 'neutral', label: status ?? '—' };
 }
 
-function purposeMeta(purpose?: string): { icon: unknown; color: string } {
+function purposeMeta(purpose?: string | null): { icon: unknown; color: string } {
   return PURPOSE_META[purpose ?? ''] ?? { icon: LayersIcon, color: '#0960bd' };
 }
 
@@ -275,7 +276,7 @@ const APPROVAL_STATUS_LABELS: Record<string, string> = {
   REJECTED: '已驳回',
 };
 
-function relativeTime(iso?: string): string {
+function relativeTime(iso?: string | null): string {
   if (!iso) return '';
   const diff = Date.now() - new Date(iso).getTime();
   const minutes = Math.floor(diff / 60000);
@@ -317,7 +318,7 @@ async function loadFeed(
     if (isAdmin.value) {
       const events = await api.auditEvents({});
       feed.value = events.slice(0, 6).map((e) => ({
-        text: `${e.actorName || (e.actorId ? String(e.actorId).slice(0, 8) : '系统')} ${actionLabel(e.action)}${
+        text: `${e.actorName || (e.actorId ? String(e.actorId).slice(0, 8) : '系统')} ${actionLabel(e.action ?? undefined)}${
           e.targetName ? ` · ${e.targetName}` : ''
         }`,
         time: relativeTime(e.createdAt),
@@ -361,11 +362,11 @@ function retryFeed() {
   return loadFeed(keys.value, isAdmin.value ? null : api.listMyModelApprovals());
 }
 
-function purposeLabel(purpose?: string): string {
+function purposeLabel(purpose?: string | null): string {
   return PURPOSE_LABELS[purpose ?? ''] ?? (purpose || '—');
 }
 
-function createdLabel(iso?: string): string {
+function createdLabel(iso?: string | null): string {
   // PH37: a key created 00:30 local time was labelled with the previous UTC day.
   return localDayKey(iso) || '—';
 }
@@ -376,7 +377,7 @@ const PLAN_SCOPE_LABELS: Record<string, string> = {
   ENTERPRISE: '企业套餐',
 };
 
-function planScopeLabel(scope?: string): string {
+function planScopeLabel(scope?: string | null): string {
   return scope ? (PLAN_SCOPE_LABELS[scope] ?? scope) : '—';
 }
 
@@ -414,6 +415,9 @@ interface LedgerUsageState {
 /** Per-subscription usage state, keyed by subscription id. */
 const ledgerUsage = ref<Record<string, LedgerUsageState>>({});
 
+/** The newest in-flight read per subscription row (#1358 sequence guard). */
+const ledgerRequestSeq: Record<string, number> = {};
+
 /** Admin: subscription quota ledger (real window usage; no ratios, no demo fill). */
 const quotaLedger = computed(() =>
   subscriptions.value.map((s) => {
@@ -437,6 +441,14 @@ const quotaLedger = computed(() =>
 async function loadLedgerUsageRow(subscriptionId: string, ranges: QuotaWindowRange[]) {
   const state = ledgerUsage.value[subscriptionId];
   if (!state) return;
+  // #1358: the retry button is not disabled while a retry is in flight, so two
+  // reads can race on the same row (double click). Same sequence-guard family
+  // as `hourlyRequestSeq` (#1224): entering bumps, landing checks equality,
+  // catch/finally only touch state while this read is still the newest — a
+  // stale failure must not cover a newer read's fresh windows, and a stale
+  // finally must not clear a newer read's loading flag.
+  const seq = (ledgerRequestSeq[subscriptionId] ?? 0) + 1;
+  ledgerRequestSeq[subscriptionId] = seq;
   state.loading = true;
   state.error = '';
   try {
@@ -445,6 +457,9 @@ async function loadLedgerUsageRow(subscriptionId: string, ranges: QuotaWindowRan
         api.adminUsageSummary({ subscriptionId, from: range.from, to: range.to }),
       ),
     );
+    if (seq !== ledgerRequestSeq[subscriptionId]) {
+      return; // a newer read won — this response is stale
+    }
     state.windows = ranges.map((range, i) => {
       const used = usedInputOutputTokens(summaries[i]?.totals?.tokens);
       if (used === null) {
@@ -455,10 +470,15 @@ async function loadLedgerUsageRow(subscriptionId: string, ranges: QuotaWindowRan
       return { key: range.key, label: range.label, used };
     });
   } catch (error) {
+    if (seq !== ledgerRequestSeq[subscriptionId]) {
+      return; // stale: a newer read owns this row's state
+    }
     state.windows = [];
     state.error = error instanceof ApiError ? error.message : '读取窗口用量失败，请稍后重试。';
   } finally {
-    state.loading = false;
+    if (seq === ledgerRequestSeq[subscriptionId]) {
+      state.loading = false;
+    }
   }
 }
 
@@ -494,9 +514,15 @@ async function load() {
     // Admin home shows the tenant-wide usage; regular users see their own.
     // usageSummary takes positional args, adminUsageSummary takes an object —
     // passing an object to usageSummary broke groupBy parsing on the backend.
+    //
+    // #PH89: 卡片写的是「本月」，就得要本月的窗口。省略 from/to 时后端按
+    // MAX_WINDOW = 93 天解析（UsageStatsService.java:127），这三个卡片会比下面的
+    // 账本 本月 行多出两个月的量——同一页、同一个词、两个区间。这里用的就是账本
+    // 自己那份 本月 窗口（@/lib/quota-window-usage）。
+    const month = monthlyRange(new Date());
     const summaryPromise = isAdmin.value
-      ? api.adminUsageSummary({ groupBy: 'project' })
-      : api.usageSummary('project');
+      ? api.adminUsageSummary({ groupBy: 'project', from: month.from, to: month.to })
+      : api.usageSummary('project', month.from, month.to);
     // #1138: started here so it rides the same wave as the summary instead of waiting
     // behind it — but awaited in loadFeed, not in the Promise.all below: an approval
     // read that fails may empty that panel and nothing else. Admins do not read
@@ -590,7 +616,7 @@ onMounted(load);
             <div v-if="recentKeys.length" class="next-overview__key-grid">
               <router-link
                 v-for="key in recentKeys"
-                :key="key.id"
+                :key="key.id ?? undefined"
                 to="/app/keys"
                 class="next-overview__key-tile"
               >
@@ -607,7 +633,9 @@ onMounted(load);
                     :label="keyStatusMeta(key.status).label"
                   />
                 </div>
-                <span class="next-overview__key-name" :title="key.name">{{ key.name }}</span>
+                <span class="next-overview__key-name" :title="key.name ?? undefined">{{
+                  key.name
+                }}</span>
                 <span class="next-overview__key-desc">
                   {{ purposeLabel(key.purpose)
                   }}<template v-if="(key.modelIds ?? []).length">
@@ -672,8 +700,14 @@ onMounted(load);
             </div>
             <div class="ui-panel-body">
               <div v-if="usageBars.length" class="next-overview__bars">
-                <div v-for="bar in usageBars" :key="bar.label" class="next-overview__bar-row">
-                  <span class="next-overview__bar-label" :title="bar.label">{{ bar.label }}</span>
+                <div
+                  v-for="bar in usageBars"
+                  :key="bar.label ?? undefined"
+                  class="next-overview__bar-row"
+                >
+                  <span class="next-overview__bar-label" :title="bar.label ?? undefined">{{
+                    bar.label
+                  }}</span>
                   <div class="next-overview__bar-track">
                     <div
                       class="next-overview__bar-fill"

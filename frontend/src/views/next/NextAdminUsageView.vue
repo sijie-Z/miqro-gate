@@ -100,13 +100,22 @@ async function loadPickers() {
 // ---- server time series for the trend chart (Token + cost, day|month) ----
 const seriesDim = ref<'day' | 'month'>('day');
 const series = ref<UsageSummary | null>(null);
+// #1337: the trend is the one block the user can re-bucket on its own, so a
+// failed re-bucket needs a state of its own — see loadSeries().
+const seriesError = ref('');
+// The trend is the one block two writers feed: 查询 (load) re-fetches it as part
+// of the page, and the 按日/按月 tabs fetch it alone. "Nothing to draw yet" and
+// "an answer is still on its way" are different sentences, and a count says
+// which one we are in without either writer having to know about the other.
+const seriesPending = ref(0);
+const seriesLoading = computed(() => seriesPending.value > 0);
 
 const seriesOptions: Array<{ value: 'day' | 'month'; label: string }> = [
   { value: 'day', label: '按日' },
   { value: 'month', label: '按月' },
 ];
 
-function tokenTotal(g: UsageGroup | undefined): number {
+function tokenTotal(g: UsageGroup | null | undefined): number {
   const t = g?.tokens;
   return (t?.input ?? 0) + (t?.output ?? 0) + (t?.cacheRead ?? 0) + (t?.cacheCreation ?? 0);
 }
@@ -133,8 +142,16 @@ const trendSeries = computed<UiTrendSeries[]>(() => {
   const groups = [...(series.value?.groups ?? [])].sort((a, b) =>
     String(a.groupKey ?? '').localeCompare(String(b.groupKey ?? '')),
   );
-  const label = (key?: string) =>
-    seriesDim.value === 'month' ? String(key ?? '') : String(key ?? '').slice(5);
+  // #1337: the formatter follows the granularity the data was actually fetched
+  // with — the response carries its own `groupBy` — not the tab the user has
+  // since moved to. A month bucket put through the day formatter reads "09" for
+  // 2026-09, which is indistinguishable from a real day label; the reverse puts
+  // a day bucket on the X axis as a whole date, which reads as a month.
+  // loadSeries() also drops a held series whose granularity no longer matches
+  // the tab, so this is the invariant stated where the labels are made.
+  const dataDim = series.value?.groupBy === 'month' ? 'month' : 'day';
+  const label = (key?: string | null) =>
+    dataDim === 'month' ? String(key ?? '') : String(key ?? '').slice(5);
   const pointsOf = (pick: (g: UsageGroup) => number) =>
     groups.map((g) => ({ label: label(g.groupKey), value: pick(g) }));
   return [
@@ -457,7 +474,7 @@ function todayLocalIso(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function formatHour(iso?: string): string {
+function formatHour(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -676,14 +693,26 @@ function summaryFilters() {
 async function load() {
   const seq = ++loadRequestSeq;
   const seriesSeq = ++seriesRequestSeq;
+  seriesPending.value += 1;
   summaryLoading.value = true;
   recordsLoading.value = true;
   summaryError.value = '';
+  // A 查询 re-fetches the trend too, so it also clears the trend's own failure.
+  seriesError.value = '';
   const summaryFiltersNow = summaryFilters();
   const range = rangeParams();
   try {
     const [summaryResult, seriesResult, recordsResult] = await Promise.all([
-      api.adminUsageSummary({ groupBy: breakdownGroupBy.value, ...summaryFiltersNow, ...range }),
+      // #1440: the breakdown's day/month buckets must land on the viewer's
+      // local calendar day, like the request log beside them — omitting the
+      // offset made the backend bucket by UTC (AdminUsageStatsService
+      // tzOffset(null) → 0) and put one record into two days on one screen.
+      api.adminUsageSummary({
+        groupBy: breakdownGroupBy.value,
+        ...summaryFiltersNow,
+        ...range,
+        tzOffsetMinutes: localTzOffsetMinutes(),
+      }),
       api.adminUsageSummary({
         groupBy: seriesDim.value,
         ...summaryFiltersNow,
@@ -714,6 +743,9 @@ async function load() {
       summaryRequestId.value = error.requestId ?? '';
     }
   } finally {
+    // Unconditional: the trend fetch this call started is over either way, even
+    // when a newer click has already superseded it (that click counted itself).
+    seriesPending.value -= 1;
     if (seq === loadRequestSeq) {
       summaryLoading.value = false;
       recordsLoading.value = false;
@@ -723,6 +755,8 @@ async function load() {
 
 async function loadSeries() {
   const seq = ++seriesRequestSeq;
+  seriesPending.value += 1;
+  seriesError.value = '';
   try {
     const result = await api.adminUsageSummary({
       groupBy: seriesDim.value,
@@ -733,8 +767,26 @@ async function loadSeries() {
     if (seq === seriesRequestSeq) {
       series.value = result;
     }
-  } catch {
-    // the trend chart keeps its previous data on failure
+  } catch (error) {
+    if (seq === seriesRequestSeq) {
+      // #1337: the old code swallowed this failure — the tab stayed highlighted,
+      // the chart kept drawing, and the only thing the user was told was
+      // nothing. What the held data is worth depends on whether it still
+      // answers the question on screen, so that is what we ask, using the
+      // granularity the response itself carries:
+      //   • granularity moved (按日 → 按月 or back): the held series answers the
+      //     previous question and, labelled by its own buckets, would draw a day
+      //     under a month tab. Drop it — an honest empty chart plus an error.
+      //   • same granularity (a refresh of the tab already shown): the series
+      //     still answers the question, merely older. Keep it; the error row
+      //     carries the staleness, and discarding it would flash the chart away.
+      if ((series.value?.groupBy === 'month' ? 'month' : 'day') !== seriesDim.value) {
+        series.value = null;
+      }
+      seriesError.value = error instanceof ApiError ? error.message : '趋势加载失败，请稍后重试。';
+    }
+  } finally {
+    seriesPending.value -= 1;
   }
 }
 
@@ -750,6 +802,10 @@ async function loadBreakdown() {
       groupBy: breakdownGroupBy.value,
       ...summaryFilters(),
       ...rangeParams(),
+      // #1440: same as load() — the breakdown select, the CSV export and the
+      // error retry all come through here, so day/month buckets follow the
+      // viewer's local day instead of UTC.
+      tzOffsetMinutes: localTzOffsetMinutes(),
     });
     if (seq !== breakdownRequestSeq) {
       return; // a newer request won — this response is stale
@@ -804,11 +860,11 @@ function fmtNum(value: number | null | undefined): string {
   return (value ?? 0).toLocaleString();
 }
 
-function fmtMoney(value: number | string | undefined): string {
+function fmtMoney(value: number | string | null | undefined): string {
   return Number(value ?? 0).toFixed(4);
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -906,7 +962,7 @@ const timelineMissing = ref(false);
 // next row), which would paint one call's body under another's header.
 let timelineRequestSeq = 0;
 
-async function openTimeline(gatewayRequestId?: string) {
+async function openTimeline(gatewayRequestId?: string | null) {
   if (!gatewayRequestId) return;
   const seq = ++timelineRequestSeq;
   timelineGatewayRequestId.value = gatewayRequestId;
@@ -956,7 +1012,7 @@ function phaseOf(key: string): ModelCallTimelinePhase | undefined {
 interface PhaseSlot {
   key: string;
   label: string;
-  at?: string;
+  at?: string | null;
   elapsedMs?: number | null;
   present: boolean;
 }
@@ -1009,7 +1065,7 @@ function formatNumber(value?: number | null): string {
   return value.toLocaleString();
 }
 
-function formatInstant(iso?: string): string {
+function formatInstant(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -1019,7 +1075,7 @@ function formatInstant(iso?: string): string {
 }
 
 /** Short form for the attribution chain; the full UUID stays in the tooltip. */
-function shortId(id?: string): string {
+function shortId(id?: string | null): string {
   return id ? id.slice(0, 8) : '—';
 }
 
@@ -1213,9 +1269,29 @@ onMounted(() => {
       <div class="ui-panel-body">
         <UiTrendChart
           :series="trendSeries"
-          :empty-text="summaryError ? '趋势加载失败' : undefined"
+          :empty-text="
+            seriesError || summaryError ? '趋势加载失败' : seriesLoading ? '加载中…' : undefined
+          "
           data-testid="usage-trend-chart"
         />
+        <!-- #1337: a failed 按日/按月 switch used to leave the old bucket on
+             screen with no message and no way back. -->
+        <div
+          v-if="seriesError"
+          class="ui-alert ui-alert--error next-usage__trend-error"
+          data-testid="usage-trend-error"
+        >
+          <span>{{ seriesError }}</span>
+          <UiButton
+            variant="secondary"
+            size="sm"
+            :loading="seriesLoading"
+            data-testid="usage-trend-retry"
+            @click="loadSeries"
+          >
+            重试
+          </UiButton>
+        </div>
       </div>
     </section>
 
@@ -1305,6 +1381,7 @@ onMounted(() => {
             :resolution-candidates="(row as UsageRecord).resolutionCandidates"
             :claim-source="(row as UsageRecord).claimSource"
             :claim-confidence="(row as UsageRecord).claimConfidence"
+            :claim-status="(row as UsageRecord).claimStatus"
           />
         </template>
         <template #cost="{ row }">
@@ -1338,7 +1415,9 @@ onMounted(() => {
         <template #cacheLevel="{ row }">
           <UiStatusBadge
             :label="
-              cacheLabel[(row as UsageRecord).cacheLevel ?? ''] ?? (row as UsageRecord).cacheLevel
+              cacheLabel[(row as UsageRecord).cacheLevel ?? ''] ??
+              (row as UsageRecord).cacheLevel ??
+              ''
             "
           />
         </template>
@@ -1356,7 +1435,7 @@ onMounted(() => {
             v-if="(row as UsageRecord).gatewayRequestId"
             type="button"
             class="ui-link-action next-admin-usage__reqid"
-            :title="(row as UsageRecord).gatewayRequestId"
+            :title="(row as UsageRecord).gatewayRequestId ?? undefined"
             :data-testid="`usage-timeline-${(row as UsageRecord).gatewayRequestId}`"
             @click="openTimeline((row as UsageRecord).gatewayRequestId)"
           >
@@ -1678,37 +1757,37 @@ onMounted(() => {
               <dl class="next-admin-usage__tl-meta">
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>用户</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.userId">
+                  <dd class="ui-mono" :title="timeline.attribution?.userId ?? undefined">
                     {{ shortId(timeline.attribution?.userId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>项目</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.projectId">
+                  <dd class="ui-mono" :title="timeline.attribution?.projectId ?? undefined">
                     {{ shortId(timeline.attribution?.projectId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>虚拟密钥</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.virtualKeyId">
+                  <dd class="ui-mono" :title="timeline.attribution?.virtualKeyId ?? undefined">
                     {{ shortId(timeline.attribution?.virtualKeyId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>供应商</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.providerId">
+                  <dd class="ui-mono" :title="timeline.attribution?.providerId ?? undefined">
                     {{ shortId(timeline.attribution?.providerId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>供应商产品</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.providerProductId">
+                  <dd class="ui-mono" :title="timeline.attribution?.providerProductId ?? undefined">
                     {{ shortId(timeline.attribution?.providerProductId) }}
                   </dd>
                 </div>
                 <div class="next-admin-usage__tl-meta-row">
                   <dt>凭证</dt>
-                  <dd class="ui-mono" :title="timeline.attribution?.credentialId">
+                  <dd class="ui-mono" :title="timeline.attribution?.credentialId ?? undefined">
                     {{ shortId(timeline.attribution?.credentialId) }}
                   </dd>
                 </div>
@@ -2186,6 +2265,16 @@ onMounted(() => {
   background: var(--ui-card);
   color: var(--ui-primary-text);
   box-shadow: var(--ui-shadow-card);
+}
+
+/* #1337: the trend's own failure row sits inside the panel it belongs to,
+   under the chart — not with the page-level alerts above it. */
+.next-usage__trend-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  margin: var(--ui-space-3) 0 0;
 }
 
 /* ---- #707 per-call timeline drawer (three information tiers) ---- */

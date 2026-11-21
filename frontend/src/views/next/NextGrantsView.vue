@@ -535,7 +535,7 @@ onMounted(async () => {
       <template v-else-if="modelsGrant">
         <p class="next-grants__hint">勾选该项目可通过此授权使用的模型；保存会整体替换当前范围。</p>
         <ModelScopePicker
-          :key="modelsGrant.id"
+          :key="modelsGrant.id ?? undefined"
           v-model="modelsScope"
           :product-id="modelsGrant.providerProductId ?? ''"
           data-testid="grant-models-picker"

@@ -56,7 +56,7 @@ class AdminPriceServiceTest {
         });
 
         var view = service.create(TENANT_ID, PRODUCT_ID, "claude-3-7-sonnet", "INPUT", "USD", new BigDecimal("3.0000"),
-                "MANUAL", CREATOR_ID);
+                "MANUAL", null, null, CREATOR_ID);
 
         assertThat(view.providerProductId()).isEqualTo(PRODUCT_ID);
         assertThat(view.modelId()).isEqualTo("claude-3-7-sonnet");
@@ -76,9 +76,8 @@ class AdminPriceServiceTest {
     void rejectsUnknownProduct() {
         when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(
-                () -> service.create(TENANT_ID, PRODUCT_ID, "m", "INPUT", "CNY", BigDecimal.ONE, "MANUAL", CREATOR_ID))
-                .isInstanceOf(ApiException.class).extracting(e -> ((ApiException) e).getCode())
+        assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "m", "INPUT", "CNY", BigDecimal.ONE, "MANUAL",
+                null, null, CREATOR_ID)).isInstanceOf(ApiException.class).extracting(e -> ((ApiException) e).getCode())
                 .isEqualTo("PRODUCT_NOT_FOUND");
     }
 
@@ -87,8 +86,50 @@ class AdminPriceServiceTest {
         when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
 
         assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "m", "REASONING", "CNY", BigDecimal.ONE,
-                "MANUAL", CREATOR_ID)).isInstanceOf(ApiException.class).extracting(e -> ((ApiException) e).getCode())
+                "MANUAL", null, null, CREATOR_ID)).isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).getCode()).isEqualTo("PARAM_INVALID");
+    }
+
+    @Test
+    void passesTierBoundsThroughToTheSnapshotAndView() {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+        when(priceRepository.insert(any(PriceSnapshot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var view = service.create(TENANT_ID, PRODUCT_ID, "m", "INPUT", "CNY", BigDecimal.ONE, "MANUAL", 0L, 1_000L,
+                CREATOR_ID);
+
+        assertThat(view.tierFromTokens()).isEqualTo(0L);
+        assertThat(view.tierToTokens()).isEqualTo(1_000L);
+    }
+
+    @Test
+    void rejectsUpperBoundWithoutLowerBound() {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+
+        // "0..N" and "N..∞" are different price rules; guessing would band volume
+        // with a rule the admin never stated.
+        assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "m", "INPUT", "CNY", BigDecimal.ONE, "MANUAL",
+                null, 1_000L, CREATOR_ID)).isInstanceOf(ApiException.class).hasMessageContaining("tierFromTokens")
+                .extracting(e -> ((ApiException) e).getCode()).isEqualTo("PARAM_INVALID");
+    }
+
+    @Test
+    void rejectsNegativeLowerBound() {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+
+        assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "m", "INPUT", "CNY", BigDecimal.ONE, "MANUAL",
+                -1L, null, CREATOR_ID)).isInstanceOf(ApiException.class).extracting(e -> ((ApiException) e).getCode())
                 .isEqualTo("PARAM_INVALID");
+    }
+
+    @Test
+    void rejectsUpperBoundNotAboveLowerBound() {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+
+        // The band is [from, to), so to == from would price nothing.
+        assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "m", "INPUT", "CNY", BigDecimal.ONE, "MANUAL",
+                1_000L, 1_000L, CREATOR_ID)).isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).getCode()).isEqualTo("PARAM_INVALID");
     }
 
     @Test

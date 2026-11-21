@@ -1,11 +1,21 @@
 # PR 自动 AI 审查（claude-code-action，key 版，#410）
 #
-# 默认惰性：仓库未配置 ANTHROPIC_API_KEY（Settings → Secrets and variables →
-# Actions → New repository secret）时，全部步骤跳过，不影响任何 PR。
+# 未配置 ANTHROPIC_API_KEY（Settings → Secrets and variables → Actions → New
+# repository secret）时，review job 整体呈现为 skipped——job 级 `if` 门控，
+# 与 #410 的验收标准一致：PR 检查页上是一条灰色的「skipped」，不是绿色的
+# 「success」。(#1220：旧的实现把门放在 step 上，job 的结论是 success， PR
+# 检查列表里出现了一条与「AI 审查没有跑」相反的绿勾。)
+#
+# 为什么是 check job 而不是 job 级 if: secrets.*：job 级 if 的上下文里没有
+# secrets（GitHub 官方语法：'Secrets cannot be directly referenced in if:
+# conditionals'），直接写会在 workflow 解析时报 Unrecognized named-value。
+# 所以 key 是否存在由一个 5 秒的 gate job 在 step 里判断，经 job outputs
+# 发布；review 用 needs + if 读取它。
+#
 # 配置后：每个非草稿 PR（opened / synchronize / ready_for_review / reopened）
 # 自动获得一次中文审查——仓库红线核对 + 缺陷/安全/边界视角 + 行内批注；
 # 同一 PR 并发去重，20 分钟超时上限。
-# 停用：删除 secret（立即回到惰性）或在 Actions 页禁用本 workflow。
+# 停用：删除 secret（review 回到 skipped）或在 Actions 页禁用本 workflow。
 name: AI review
 
 on:
@@ -22,21 +32,37 @@ permissions:
   id-token: write
 
 jobs:
+  # Whether ANTHROPIC_API_KEY exists decides the review job's conclusion:
+  # configured -> review runs; not configured -> review shows as skipped.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only reads its own env and writes GITHUB_OUTPUT — no token needed.
+    permissions: {}
+    outputs:
+      has-key: ${{ steps.check.outputs.has-key }}
+    steps:
+      - name: Check ANTHROPIC_API_KEY
+        id: check
+        env:
+          KEY_SET: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: echo "has-key=$KEY_SET" >> "$GITHUB_OUTPUT"
+
   review:
-    if: github.event.pull_request.draft == false
+    # Key gate: skipped (not success) when the key is not configured (#1220).
+    needs: [gate]
+    if: needs.gate.outputs.has-key == 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
       - name: Checkout
-        if: env.ANTHROPIC_API_KEY != ''
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
       - name: Claude review
-        if: env.ANTHROPIC_API_KEY != ''
-        uses: anthropics/claude-code-action@56cf60fde42f7b19c3abfd5c9c48b69a1288461f # v1.0.222
+        uses: anthropics/claude-code-action@4036a180cf690f49529f5d8c79c998855287f590 # v1.0.230
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           track_progress: true

@@ -133,9 +133,15 @@
   无 CSRF（非 cookie 承载；读面全 GET）。
 - 会话规则：门户会话访问开放面仅限 SYSTEM_ADMIN（403 `ADMIN_API_FORBIDDEN`），会话租户即开放面租户
   （与机器密钥同一请求属性契约）。
-- 范围与边界：开放面现为租户级只读（usage/audit/api-keys/quota-rules/export-tasks 元数据/mcp 日志）；
-  写面待 ADR-0016（机器执行者语义）拍板；导出文件字节永不进入机器面。
-- 审计：机器调用全部进既有哈希链审计（动作命名空间 `ADMIN_API_KEY_*` 等），跨租户不可见。
+- 范围与边界：读子集为租户级只读（usage/audit/api-keys/quota-rules/export-tasks 元数据/mcp 日志）；
+  写面已在 ADR-0016（机器执行者语义，2026-09-08 Accepted）下按批开放——批 2 v1 含告警规则与 Webhook
+  端点全生命周期（候选 C）与导出创建（候选 A，`created_by` 记发行管理员）；导出文件字节永不进入机器面。
+- 审计：机器**写**操作全部进既有哈希链审计（动作命名空间 `ADMIN_API_KEY_*` 等），跨租户不可见，可沿链回到
+  「哪把密钥」→「谁发行」（ADR-0016 的可追溯性承诺，口径即「任何机器写操作」）。**有意不进审计的三类**
+  （不是缺陷，详见 issue #1409）：① 成功的只读调用；② 凭据缺失/无效的 401（`ADMIN_API_KEY_INVALID`）——
+  此时没有可归属的租户，而 `admin_audit_events.tenant_id` 是 `NOT NULL REFERENCES tenants(id)`；
+  ③ 门户非 SYSTEM_ADMIN 会话打开放面的 403（`ADMIN_API_FORBIDDEN`）。越权拒绝（`ADMIN_API_KEY_SCOPE_DENIED`）
+  **是**留痕的。若要连只读调用一并审计，属于扩大审计面的新决策，需新 ADR 与容量/留存评估。
 
 ## 供应链与发布门禁（G6.3）
 
@@ -143,7 +149,7 @@
 |---|---|---|
 | Secret 扫描 | `deploy/security/check-secrets.sh` | `git grep` 高信号凭证模式（sk-/Bearer/AKIA/xox/ghp_）；放行构建产物、测试夹具与 compose 占位符；**文档示例 Key 一律打码**（G6.3 已清理 23 处） |
 | 许可证门禁 + SBOM | `deploy/security/check-sbom.sh` | CycloneDX 聚合 BOM（gateway + control-plane 运行时依赖）；拒绝 GPL/LGPL/AGPL/SSPL/EPL/MPL/CC-BY-NC/SA |
-| 镜像扫描 | CI `security` job | Trivy 扫 compose 固定 digest 镜像（postgres 17.11-alpine @sha256:18cfe3ef…，2026-08-13 官方构建、17 线最新 patch；标签原写 17.6-alpine 系陈旧，digest 内容即 17.11），HIGH/CRITICAL 未修复即失败；`deploy/security/.trivyignore.yaml`（2026-09-07 由文本格式迁移）逐条豁免并附理由、按 purl 限定包、可设 `expired_at`：openssl QUIC 不可达路径、gosu/golang 打包工具本地 DoS、**util-linux 7 项临时豁免（2026-10-07 硬到期，官方 alpine 重建后移除）**；`postgres-image-update` workflow 每日对比官方 `17-alpine` digest，上游重建自动开升级 PR、实扫通过即自动剥离 util-linux 临时集 |
+| 镜像扫描 | CI `security` job | Trivy 扫 compose 固定 digest 镜像（postgres 17.6-alpine @sha256:18cfe3ef…（2026-08-16 最新，替代含 golang 工具链 CVE 的旧 digest），HIGH/CRITICAL 未修复即失败；`deploy/security/.trivyignore` 记录镜像内 golang 工具链本地 DoS CVE（非 postgres 服务攻击面），**镜像升级时移除豁免** |
 | 目录签名 | 既有（G2.1） | provider-catalog.json Ed25519 签名 + 启动强校验，篡改即启动失败 |
 | 审计完整性 | 既有（G2.3） | admin_audit_events 哈希链（previous/current_event_hash + chain_position），链断裂测试覆盖 |
 

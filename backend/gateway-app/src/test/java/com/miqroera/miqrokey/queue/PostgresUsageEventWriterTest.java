@@ -298,6 +298,41 @@ class PostgresUsageEventWriterTest {
     }
 
     @Test
+    @DisplayName("hits within the same second fold to one row and one counter even with distinct request ids")
+    void distinctHitsInSameSecondFoldToSecondLevel() {
+        String cacheKey = "cache-key-second-" + UUID.randomUUID();
+        insertCacheEntry(cacheKey);
+        Instant inSecond = Instant.parse("2026-11-20T12:34:56.123456789Z");
+
+        // The gateway publishes cache-hit timestamps truncated to whole seconds
+        // (CacheHitTimestamp), matching the unique index and usage-accounting.md.
+        Instant publishedSecond = inSecond.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+
+        CacheHitEvent first = hitEvent(cacheKey, publishedSecond, "gw-first");
+        CacheHitEvent second = hitEvent(cacheKey, publishedSecond, "gw-second");
+
+        writer.writeBatch(List.of(), List.of(first), List.of(), List.of());
+        writer.writeBatch(List.of(), List.of(second), List.of(), List.of());
+
+        assertThat(hitEventRows(cacheKey)).as("one row per (tenant, key, level, second)").isEqualTo(1);
+        assertThat(hitCounter(cacheKey, "hit_count_l1")).as("hit_count_l1 after two hits in one second").isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("hits in different seconds remain distinct rows and counters")
+    void distinctHitsAcrossSecondsAreNotFolded() {
+        String cacheKey = "cache-key-cross-second-" + UUID.randomUUID();
+        insertCacheEntry(cacheKey);
+        Instant at = Instant.parse("2026-11-20T12:34:56.100Z");
+
+        writer.writeBatch(List.of(), List.of(hitEvent(cacheKey, at, "gw-first")), List.of(), List.of());
+        writer.writeBatch(List.of(), List.of(hitEvent(cacheKey, at.plusSeconds(1), "gw-second")), List.of(), List.of());
+
+        assertThat(hitEventRows(cacheKey)).isEqualTo(2);
+        assertThat(hitCounter(cacheKey, "hit_count_l1")).isEqualTo(2L);
+    }
+
+    @Test
     @DisplayName("an ordinary failed flush rolls the whole batch back — the replay starts from a clean slate")
     void failedFlushRollsBackAndReplayCountsOnce() {
         String cacheKey = "cache-key-rollback-" + UUID.randomUUID();
@@ -345,24 +380,77 @@ class PostgresUsageEventWriterTest {
     // CAA evidence rows (Spec v1.1 §7.2, #629)
     // -------------------------------------------------------------------
 
+    /**
+     * #1426: the client verdict ({@code X-Miqro-Claim-Status}) must persist with
+     * the other claim columns so the two unattributed buckets become countable
+     * separately (external review Q4) — a {@code POLICY_ROUTED} row that saw 「证据打架」
+     * and one with nothing to claim are different rows in SQL, and a request that
+     * sent no status header at all keeps NULL.
+     */
+    @Test
+    @DisplayName("claim_status persists — POLICY_ROUTED rows separate AMBIGUOUS from UNATTRIBUTED, absent header stays NULL (#1426)")
+    void claimStatusPersistsAndSeparatesUnattributedBuckets() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        // Both hit the unattributed policy (POLICY_ROUTED ruling); the claim
+        // status is the only field that tells them apart.
+        UsageEvent ambiguous = caaEvent("gw-claim-amb-" + suffix, new UsageEvent.ContextAttribution(null, null, null,
+                "POLICY_ROUTED", 2, null, "LOW", "AMBIGUOUS", null));
+        UsageEvent unattributed = caaEvent("gw-claim-una-" + suffix, new UsageEvent.ContextAttribution(null, null, null,
+                "POLICY_ROUTED", 2, null, "NONE", "UNATTRIBUTED", null));
+        // No claim headers at all: NULL, never guessed.
+        UsageEvent silent = caaEvent("gw-claim-none-" + suffix,
+                new UsageEvent.ContextAttribution(null, null, null, "POLICY_ROUTED", 2, null, null, null, null));
+
+        writer.writeBatch(List.of(ambiguous, unattributed, silent), List.of(), List.of(), List.of());
+
+        List<java.util.Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT gateway_request_id, resolution_status, claim_status
+                FROM usage_event WHERE gateway_request_id IN (:amb, :una, :none)
+                ORDER BY claim_status NULLS LAST
+                """.replace(":amb", "'" + ambiguous.gatewayRequestId() + "'")
+                .replace(":una", "'" + unattributed.gatewayRequestId() + "'")
+                .replace(":none", "'" + silent.gatewayRequestId() + "'"), new MapSqlParameterSource());
+        assertThat(rows).hasSize(3);
+        assertThat(rows.get(0)).containsEntry("resolution_status", "POLICY_ROUTED").containsEntry("claim_status",
+                "AMBIGUOUS");
+        assertThat(rows.get(1)).containsEntry("resolution_status", "POLICY_ROUTED").containsEntry("claim_status",
+                "UNATTRIBUTED");
+        assertThat(rows.get(2)).containsEntry("resolution_status", "POLICY_ROUTED").containsEntry("claim_status", null);
+        // The Q4 countable separation, stated as the query the audit will run:
+        // one bill — two distinguishable unattributed buckets.
+        Integer ambiguousCount = jdbc.queryForObject(
+                """
+                        SELECT count(*) FROM usage_event WHERE resolution_status = 'POLICY_ROUTED' AND claim_status = 'AMBIGUOUS'
+                        """,
+                new MapSqlParameterSource(), Integer.class);
+        Integer unattributedCount = jdbc.queryForObject(
+                """
+                        SELECT count(*) FROM usage_event WHERE resolution_status = 'POLICY_ROUTED' AND claim_status = 'UNATTRIBUTED'
+                        """,
+                new MapSqlParameterSource(), Integer.class);
+        assertThat(ambiguousCount).isGreaterThanOrEqualTo(1);
+        assertThat(unattributedCount).isGreaterThanOrEqualTo(1);
+    }
+
     @Test
     @DisplayName("evidence rows record the observed selector — and exist only where one was used (#629)")
     void contextEvidenceRecordsObservedSelector() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         UUID claimedProjectId = UUID.randomUUID();
         // 1) Agent-declared project id: the header claim is the evidence.
-        UsageEvent claimed = caaEvent("gw-evi-header-" + suffix, new UsageEvent.ContextAttribution("sess-1",
-                UUID.randomUUID(), claimedProjectId, "RESOLVED_HEADER", 2, "git_remote", "HIGH", "miqro-web"));
+        UsageEvent claimed = caaEvent("gw-evi-header-" + suffix,
+                new UsageEvent.ContextAttribution("sess-1", UUID.randomUUID(), claimedProjectId, "RESOLVED_HEADER", 2,
+                        "git_remote", "HIGH", "RESOLVED", "miqro-web"));
         // 2) legacy suffix selector: the tag in the key is the evidence, no declared
         // confidence. One candidate: the suffix merely matched the only binding.
-        UsageEvent bySuffix = caaEvent("gw-evi-suffix-" + suffix,
-                new UsageEvent.ContextAttribution(null, null, null, "RESOLVED_SUFFIX", 1, null, null, "miqro-web"));
+        UsageEvent bySuffix = caaEvent("gw-evi-suffix-" + suffix, new UsageEvent.ContextAttribution(null, null, null,
+                "RESOLVED_SUFFIX", 1, null, null, null, "miqro-web"));
         // 3) sole binding / 4) unattributed policy: resolved without any external
         // signal.
-        UsageEvent sole = caaEvent("gw-evi-sole-" + suffix,
-                new UsageEvent.ContextAttribution(null, null, null, "SOLE_BINDING", 1, null, "MEDIUM", "miqro-web"));
-        UsageEvent policy = caaEvent("gw-evi-policy-" + suffix,
-                new UsageEvent.ContextAttribution(null, null, null, "POLICY_ROUTED", 2, null, "NONE", null));
+        UsageEvent sole = caaEvent("gw-evi-sole-" + suffix, new UsageEvent.ContextAttribution(null, null, null,
+                "SOLE_BINDING", 1, null, "MEDIUM", "RESOLVED", "miqro-web"));
+        UsageEvent policy = caaEvent("gw-evi-policy-" + suffix, new UsageEvent.ContextAttribution(null, null, null,
+                "POLICY_ROUTED", 2, null, "NONE", "UNATTRIBUTED", null));
 
         writer.writeBatch(List.of(claimed, bySuffix, sole, policy), List.of(), List.of(), List.of());
 
@@ -401,9 +489,9 @@ class PostgresUsageEventWriterTest {
                 UUID.randomUUID(), UUID.randomUUID(), null, CacheLevel.UPSTREAM,
                 new TokenBucket(10L, 5L, 0L, 0L, 10L, 5L, 15L, 0L), 42L, 200, null, true, false,
                 "gw-evi-drop-" + suffix, CLOCK.instant(), CLIENT_IP, new UsageEvent.ContextAttribution(null, null,
-                        UUID.randomUUID(), "RESOLVED_HEADER", 2, null, "LOW", "miqro-web"));
-        UsageEvent healthy = caaEvent("gw-evi-mate-" + suffix,
-                new UsageEvent.ContextAttribution(null, null, null, "RESOLVED_SUFFIX", 1, null, null, "miqro-web"));
+                        UUID.randomUUID(), "RESOLVED_HEADER", 2, null, "LOW", "RESOLVED", "miqro-web"));
+        UsageEvent healthy = caaEvent("gw-evi-mate-" + suffix, new UsageEvent.ContextAttribution(null, null, null,
+                "RESOLVED_SUFFIX", 1, null, null, null, "miqro-web"));
 
         writer.writeBatch(List.of(dropped, healthy), List.of(), List.of(), List.of());
 
@@ -471,13 +559,13 @@ class PostgresUsageEventWriterTest {
                 UUID.randomUUID(), UUID.randomUUID(), "model-x", CacheLevel.UPSTREAM,
                 new TokenBucket(10L, 5L, 0L, 0L, 10L, 5L, 15L, 0L), 42L, 200, null, true, false, gatewayRequestId,
                 occurredAt, CLIENT_IP, new UsageEvent.ContextAttribution("sess-1", activityId, claimedProjectId,
-                        "RESOLVED_HEADER", 2, "tool_path", "HIGH", "miqro-web"));
+                        "RESOLVED_HEADER", 2, "tool_path", "HIGH", "RESOLVED", "miqro-web"));
 
         writer.writeBatch(List.of(event), List.of(), List.of(), List.of());
 
         var rows = jdbc.queryForList("""
                 SELECT session_id, activity_id, claimed_project_id, resolution_status, resolution_candidates,
-                       claim_source, claim_confidence
+                       claim_source, claim_confidence, claim_status
                 FROM usage_event WHERE gateway_request_id = :gid
                 """, new MapSqlParameterSource().addValue("gid", gatewayRequestId));
         assertThat(rows).hasSize(1);
@@ -492,6 +580,8 @@ class PostgresUsageEventWriterTest {
         assertThat(((Number) row.get("resolution_candidates")).intValue()).isEqualTo(2);
         assertThat(row).containsEntry("claim_source", "tool_path");
         assertThat(row).containsEntry("claim_confidence", "HIGH");
+        // #1426: the client verdict persists with the other claim columns.
+        assertThat(row).containsEntry("claim_status", "RESOLVED");
     }
 
     private static UsageEvent usageEvent(UUID providerRequestId) {
@@ -541,9 +631,13 @@ class PostgresUsageEventWriterTest {
     }
 
     private static CacheHitEvent hitEvent(String cacheKey, Instant occurredAt) {
+        return hitEvent(cacheKey, occurredAt, "gw-hit");
+    }
+
+    private static CacheHitEvent hitEvent(String cacheKey, Instant occurredAt, String gatewayRequestId) {
         return new CacheHitEvent(UUID.randomUUID(), TENANT_ID,
                 cacheKey.getBytes(java.nio.charset.StandardCharsets.UTF_8), UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), CacheLevel.L1_HIT, "gw-hit", occurredAt);
+                UUID.randomUUID(), CacheLevel.L1_HIT, gatewayRequestId, occurredAt);
     }
 
     private java.util.Map<String, Object> fetchRow(Instant startedAt, String gatewayRequestId) {

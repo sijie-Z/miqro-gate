@@ -215,6 +215,14 @@ project_allocated_cost
 3. Token 组合、状态和费用；
 4. 聚合时间窗口。
 
+**金额容差已实现（#715，2026-11-20）**：1–3 级命中后，对账引擎用账单 `amount` 与本地
+`usage_event.base_cost_amount`（V66，币种 `price_currency` V64）比对，容差 = `max(|账单金额|×0.5%, 0.01)`；
+结果作为明细行标记 `amountCheck = OK | OUT_OF_TOLERANCE | UNCOMPARABLE`，**不改四态判决**（超容差仍算
+MATCHED）。本地金额为 NULL（未定价，V66 明确 NULL≠0）、币种不同/任一为空、账单金额非数字 → `UNCOMPARABLE`。
+`amountMismatch` 是引擎内超容差行数（不落库，API 可见面是逐行 `detail.amountCheck`）；
+`amountDiff`（未匹配账单行金额之和）语义不变。
+口径细节见 `docs/bill-reconciliation-contract.md`「匹配规则」段。
+
 供应商不返回 request ID 时，Gateway 无法保证逐请求一一对应；文档和导出必须标记可对账等级。（2026-09-10 兑现先行部分：导出的 `reconcileLevel` = PROVIDER_ID_BACKED/PARTIAL/LOCAL_ONLY 按 provider_request_id
 覆盖度计算，文件 `local_caliber_note` 同步标注。）
 

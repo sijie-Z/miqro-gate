@@ -23,7 +23,7 @@ const productById = computed(
   () => new Map(products.value.map((p) => [p.id, p]) as [string, ProviderProductView][]),
 );
 
-function productName(productId: string | undefined): string {
+function productName(productId: string | null | undefined): string {
   return productById.value.get(productId ?? '')?.displayName ?? productId ?? '—';
 }
 
@@ -164,7 +164,7 @@ async function createPrice() {
   }
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');

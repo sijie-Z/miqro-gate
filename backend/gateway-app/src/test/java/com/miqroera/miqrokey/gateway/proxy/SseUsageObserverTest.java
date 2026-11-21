@@ -3,6 +3,7 @@ package com.miqroera.miqrokey.gateway.proxy;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.miqroera.miqrokey.domain.usage.TokenBucket;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -142,17 +143,110 @@ class SseUsageObserverTest {
     }
 
     @Test
-    @DisplayName("bounds retained observations to the configured maximum")
-    void boundsObservationsToMaximum() {
-        String event = "data: {\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}\r\n\r\n";
+    @DisplayName("keeps the LAST observation when the cap is exceeded, not the first N frames")
+    void keepsTheNewestObservationWhenCapIsExceeded() {
+        // Provider counters are cumulative within a response, so a stream of
+        // growing frames must record its final totals. The previous behaviour
+        // stopped observing at the cap, which pinned the recorded value to frame
+        // #cap and under-counted every longer stream.
         SseUsageObserver observer = new SseUsageObserver(new tools.jackson.databind.ObjectMapper(),
                 SseUsageObserver.DEFAULT_MAX_EVENT_BYTES, 3);
-        var buffer = new DefaultDataBufferFactory()
-                .wrap((event + event + event + event + event).getBytes(StandardCharsets.UTF_8));
+        StringBuilder stream = new StringBuilder();
+        for (int i = 1; i <= 11; i++) {
+            stream.append("data: {\"usage\":{\"input_tokens\":1,\"output_tokens\":" + i + "}}\r\n\r\n");
+        }
+        var buffer = new DefaultDataBufferFactory().wrap(stream.toString().getBytes(StandardCharsets.UTF_8));
         observer.wrap(Flux.just(buffer)).blockLast();
 
-        // Only the first 3 observations are retained; streaming transparency preserved.
-        assertThat(observer.getObservations()).hasSize(3);
+        SseUsageObserver.UsageObservation latest = observer.getObservations()
+                .get(observer.getObservations().size() - 1);
+        assertThat(latest.outputTokens()).as("frame 11's cumulative total, not frame 3's").isEqualTo(11L);
+    }
+
+    @Test
+    @DisplayName("parses usage from the retained tail of a body too large to keep")
+    void parsesUsageFromATruncatedTail() {
+        // An oversized non-streaming body is cut mid-value, so it is not a JSON
+        // document. usage sits at the end, which is exactly what the tail keeps.
+        byte[] tail = (",\"content\":\"...\",\"usage\":{\"input_tokens\":120,\"output_tokens\":340,"
+                + "\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":900}}")
+                .getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageTail(new tools.jackson.databind.ObjectMapper(), tail);
+
+        assertThat(bucket.inputTokens()).isEqualTo(120L);
+        assertThat(bucket.outputTokens()).isEqualTo(340L);
+        assertThat(bucket.cacheReadInputTokens()).isEqualTo(900L);
+    }
+
+    @Test
+    @DisplayName("a usage object cut by the window yields nothing rather than a wrong partial count")
+    void refusesATruncatedUsageObject() {
+        // A half-object would parse as "output_tokens absent" = the provider never
+        // billed output. That is a wrong number, not a gap, so it must be refused.
+        byte[] tail = ",\"usage\":{\"input_tokens\":120,\"output_tokens\":".getBytes(StandardCharsets.UTF_8);
+
+        assertThat(SseUsageObserver.parseUsageTail(new tools.jackson.databind.ObjectMapper(), tail))
+                .isEqualTo(TokenBucket.EMPTY);
+    }
+
+    @Test
+    @DisplayName("ignores braces inside strings when locating the usage object")
+    void findsObjectBoundaryWithBracesInStrings() {
+        byte[] tail = ("\"note\":\"a } brace and a \\\" quote\",\"usage\":{\"input_tokens\":7,"
+                + "\"output_tokens\":9}}").getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageTail(new tools.jackson.databind.ObjectMapper(), tail);
+
+        assertThat(bucket.inputTokens()).isEqualTo(7L);
+        assertThat(bucket.outputTokens()).isEqualTo(9L);
+    }
+
+    @Test
+    @DisplayName("a tail with no usage object yields nothing")
+    void noUsageKeyInTailYieldsNothing() {
+        byte[] tail = "\"content\":\"all text, no counters\"}".getBytes(StandardCharsets.UTF_8);
+
+        assertThat(SseUsageObserver.parseUsageTail(new tools.jackson.databind.ObjectMapper(), tail))
+                .isEqualTo(TokenBucket.EMPTY);
+    }
+
+    @Test
+    @DisplayName("a stream that ends without a trailing blank line still yields its usage")
+    void flushesThePendingEventWhenTheStreamEnds() {
+        // Some providers close the response right after the final data: line.
+        // Without a terminal flush that event is never dispatched and its usage is
+        // silently lost (usageMissing=true).
+        String sse = "data: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":10,\"output_tokens\":8}}";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        assertThat(observer.getObservations()).hasSize(1);
+        assertThat(observer.getObservations().get(0).outputTokens()).isEqualTo(8L);
+    }
+
+    @Test
+    @DisplayName("a stream whose final line is unterminated still yields its usage")
+    void flushesAnUnterminatedFinalLine() {
+        String sse = "data: {\"usage\":{\"input_tokens\":5,\"output_tokens\":7}}";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        assertThat(observer.getObservations()).hasSize(1);
+        assertThat(observer.getObservations().get(0).inputTokens()).isEqualTo(5L);
+    }
+
+    @Test
+    @DisplayName("flushing a completed stream does not duplicate the last event")
+    void flushDoesNotDuplicateACompletedEvent() {
+        String sse = "data: {\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}\r\n\r\n";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        assertThat(observer.getObservations()).hasSize(1);
     }
 
     @Test

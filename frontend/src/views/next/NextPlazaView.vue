@@ -111,7 +111,7 @@ function req(row: unknown): RequestableModel {
   return row as RequestableModel;
 }
 
-function keyChips(keys: PlazaKeyRef[] | undefined): PlazaKeyRef[] {
+function keyChips(keys: PlazaKeyRef[] | null | undefined): PlazaKeyRef[] {
   return (keys ?? []).slice(0, 2);
 }
 
@@ -234,7 +234,7 @@ onMounted(load);
         <template #keys="{ row }">
           <span
             v-for="key in keyChips(m(row).keys)"
-            :key="key.id"
+            :key="key.id ?? undefined"
             class="next-plaza__chip"
             :title="key.name || key.display || ''"
           >

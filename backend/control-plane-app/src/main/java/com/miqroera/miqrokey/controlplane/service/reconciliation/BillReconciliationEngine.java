@@ -1,5 +1,6 @@
 package com.miqroera.miqrokey.controlplane.service.reconciliation;
 
+import com.miqroera.miqrokey.controlplane.service.reconciliation.ReconciliationTypes.AmountCheck;
 import com.miqroera.miqrokey.controlplane.service.reconciliation.ReconciliationTypes.BillLine;
 import com.miqroera.miqrokey.controlplane.service.reconciliation.ReconciliationTypes.BucketDiff;
 import com.miqroera.miqrokey.controlplane.service.reconciliation.ReconciliationTypes.LocalUsageRow;
@@ -26,6 +27,12 @@ import java.util.Set;
  * is WAITING_FOR_SAMPLE. Bill rows without ids are aggregated per (product,
  * 5-minute bucket) into PARTIAL bucket diffs; UNMATCHED_LOCAL rows come from
  * the local side (non-null request id only).
+ *
+ * <p>
+ * Level-1/2/3 hits additionally run the amount tolerance check (#715) against
+ * the local frozen event cost and carry the outcome on the row; it never
+ * changes the verdict.
+ * </p>
  *
  * <p>
  * Pure function over in-memory rows - no persistence, no usage_event writes.
@@ -66,7 +73,8 @@ public final class BillReconciliationEngine {
                 continue;
             }
             consumedLocal.add(match.localRef());
-            rows.add(new RowResult(bill.providerRowRef(), Verdict.MATCHED, level(bill, match), match.localRef()));
+            rows.add(new RowResult(bill.providerRowRef(), Verdict.MATCHED, level(bill, match), match.localRef(),
+                    AmountTolerance.check(bill.amount(), bill.currency(), match.amount(), match.currency())));
         }
 
         // Local rows that should have appeared on the bill but did not (id-based
@@ -82,8 +90,9 @@ public final class BillReconciliationEngine {
 
         int matched = count(rows, Verdict.MATCHED);
         int unmatchedProvider = count(rows, Verdict.UNMATCHED_PROVIDER);
+        int amountMismatch = (int) rows.stream().filter(r -> r.amountCheck() == AmountCheck.OUT_OF_TOLERANCE).count();
         return new Report(bills.size(), matched, buckets.size(), unmatchedProvider, unmatchedLocalRows, amountGap, rows,
-                buckets);
+                buckets, amountMismatch);
     }
 
     private static LocalUsageRow match(BillLine bill, List<LocalUsageRow> windowed, Set<String> consumedLocal) {

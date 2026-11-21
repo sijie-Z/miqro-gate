@@ -94,23 +94,25 @@ const levelTone: Record<QuotaLevel, 'success' | 'warning' | 'danger' | 'neutral'
 // ---- display helpers: generated schema marks row fields optional, but the
 // backend always returns complete rows, so fold undefined into blanks ----
 
-function metricLabel(metric: QuotaMetric | undefined): string {
+function metricLabel(metric: QuotaMetric | null | undefined): string {
   return metric ? metricText[metric] : '';
 }
 
-function periodLabel(period: QuotaPeriod | undefined): string {
+function periodLabel(period: QuotaPeriod | null | undefined): string {
   return period ? periodText[period] : '';
 }
 
-function numText(value: number | undefined): string {
+function numText(value: number | null | undefined): string {
   return value == null ? '' : value.toLocaleString();
 }
 
-function levelToneFor(level: string | undefined): 'success' | 'warning' | 'danger' | 'neutral' {
+function levelToneFor(
+  level: string | null | undefined,
+): 'success' | 'warning' | 'danger' | 'neutral' {
   return levelTone[level as QuotaLevel] ?? 'neutral';
 }
 
-function levelLabel(level: string | undefined): string {
+function levelLabel(level: string | null | undefined): string {
   return level ? (levelText[level as QuotaLevel] ?? '') : '';
 }
 
@@ -221,7 +223,7 @@ function openCreate() {
 }
 
 function openEdit(row: QuotaRuleView) {
-  editId.value = row.id;
+  editId.value = row.id ?? undefined;
   // Rule rows from listQuotaRules always carry every editable field; the
   // generated schema models them optional, so assert the contract here.
   form.value = {
@@ -376,7 +378,7 @@ async function toggleTemplate() {
   }
 }
 
-function levelFill(level: string | undefined): string {
+function levelFill(level: string | null | undefined): string {
   if (level === 'EXCEEDED' || level === 'NEAR_LIMIT') return 'var(--ui-danger-fg)';
   if (level === 'WARNING') return 'var(--ui-warning-fg)';
   return 'var(--ui-primary)';

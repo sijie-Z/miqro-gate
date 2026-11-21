@@ -329,7 +329,7 @@ class VirtualKeyServiceTest {
         assertThat(mirroredCaptor.getValue().grantId()).isEqualTo(GRANT_ID);
 
         ArgumentCaptor<VirtualKey> updated = ArgumentCaptor.forClass(VirtualKey.class);
-        verify(keyRepository).update(updated.capture());
+        verify(keyRepository).updateLifecycle(updated.capture());
         VirtualKey rotated = updated.getValue();
         assertThat(rotated.status()).isEqualTo(VirtualKeyStatus.ROTATING);
         assertThat(rotated.replacedByKeyId()).isEqualTo(replacement.id());
@@ -374,7 +374,7 @@ class VirtualKeyServiceTest {
         service.revoke(user, key.id(), "req-3");
 
         ArgumentCaptor<VirtualKey> updated = ArgumentCaptor.forClass(VirtualKey.class);
-        verify(keyRepository).update(updated.capture());
+        verify(keyRepository).updateLifecycle(updated.capture());
         VirtualKey revoked = updated.getValue();
         assertThat(revoked.status()).isEqualTo(VirtualKeyStatus.REVOKED);
         assertThat(revoked.revokedAt()).isNotNull();
@@ -390,7 +390,7 @@ class VirtualKeyServiceTest {
 
         assertThatThrownBy(() -> service.revoke(user, key.id(), "req")).isInstanceOfSatisfying(ApiException.class,
                 e -> assertThat(e.getCode()).isEqualTo("KEY_NOT_REVOCABLE"));
-        verify(keyRepository, never()).update(any());
+        verify(keyRepository, never()).updateLifecycle(any());
     }
 
     // ------------------------------------------------------------------

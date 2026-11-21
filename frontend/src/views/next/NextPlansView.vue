@@ -121,7 +121,7 @@ const confirmState = ref<{
   run: () => Promise<void>;
 } | null>(null);
 
-function planLabel(scope?: string): string {
+function planLabel(scope?: string | null): string {
   switch (scope) {
     case 'PERSONAL':
       return '个人套餐';
@@ -157,10 +157,21 @@ interface QuotaUsageState {
 /** Per-subscription usage state, keyed by subscription id. */
 const quotaUsage = ref<Record<string, QuotaUsageState>>({});
 
+/** The newest in-flight read per subscription cell (#1358 sequence guard). */
+const quotaRequestSeq: Record<string, number> = {};
+
 /** One subscription's three window reads; a failure lands on this row only. */
 async function loadQuotaUsageRow(subscriptionId: string, ranges: QuotaWindowRange[]) {
   const state = quotaUsage.value[subscriptionId];
   if (!state) return;
+  // #1358: the retry button is not disabled while a retry is in flight, so two
+  // reads can race on the same cell (double click). Same sequence-guard family
+  // as `hourlyRequestSeq` (#1224): entering bumps, landing checks equality,
+  // catch/finally only touch state while this read is still the newest — a
+  // stale failure must not cover a newer read's fresh windows, and a stale
+  // finally must not clear a newer read's loading flag.
+  const seq = (quotaRequestSeq[subscriptionId] ?? 0) + 1;
+  quotaRequestSeq[subscriptionId] = seq;
   state.loading = true;
   state.error = '';
   try {
@@ -169,6 +180,9 @@ async function loadQuotaUsageRow(subscriptionId: string, ranges: QuotaWindowRang
         api.adminUsageSummary({ subscriptionId, from: range.from, to: range.to }),
       ),
     );
+    if (seq !== quotaRequestSeq[subscriptionId]) {
+      return; // a newer read won — this response is stale
+    }
     state.windows = ranges.map((range, i) => {
       const used = usedInputOutputTokens(summaries[i]?.totals?.tokens);
       if (used === null) {
@@ -179,10 +193,15 @@ async function loadQuotaUsageRow(subscriptionId: string, ranges: QuotaWindowRang
       return { key: range.key, label: range.label, used };
     });
   } catch (error) {
+    if (seq !== quotaRequestSeq[subscriptionId]) {
+      return; // stale: a newer read owns this row's state
+    }
     state.windows = [];
     state.error = error instanceof ApiError ? error.message : '读取窗口用量失败，请稍后重试。';
   } finally {
-    state.loading = false;
+    if (seq === quotaRequestSeq[subscriptionId]) {
+      state.loading = false;
+    }
   }
 }
 
@@ -225,7 +244,7 @@ const QUOTA_UNIT_LABELS: Record<string, string> = {
   CURRENCY: '金额',
 };
 
-function quotaUnitLabel(unit?: string): string {
+function quotaUnitLabel(unit?: string | null): string {
   return unit ? (QUOTA_UNIT_LABELS[unit] ?? unit) : '—';
 }
 
