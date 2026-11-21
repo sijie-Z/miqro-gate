@@ -21,7 +21,7 @@ public class AdminAuditEventRepositoryImpl implements AdminAuditEventRepository 
             rs.getString("action"), rs.getString("target_type"), (UUID) rs.getObject("target_id"),
             rs.getString("change_summary"), rs.getString("gateway_request_id"), rs.getString("admin_request_id"),
             rs.getBytes("previous_event_hash"), rs.getBytes("current_event_hash"),
-            rs.getTimestamp("created_at").toInstant(), rs.getLong("chain_position"));
+            rs.getTimestamp("created_at").toInstant(), rs.getLong("chain_position"), rs.getString("result"));
 
     private final NamedParameterJdbcTemplate jdbc;
     public AdminAuditEventRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
@@ -34,7 +34,7 @@ public class AdminAuditEventRepositoryImpl implements AdminAuditEventRepository 
         // chain_position is assigned by the database default (nextval of
         // admin_audit_events_chain_seq) and not set by application code.
         jdbc.update(
-                "INSERT INTO admin_audit_events (id, tenant_id, actor_id, action, target_type, target_id, change_summary, gateway_request_id, admin_request_id, previous_event_hash, current_event_hash, created_at) VALUES (:id, :tenantId, :actorId, :action, :targetType, :targetId, :changeSummary::jsonb, :gatewayRequestId, :adminRequestId, :previousEventHash, :currentEventHash, :createdAt)",
+                "INSERT INTO admin_audit_events (id, tenant_id, actor_id, action, target_type, target_id, change_summary, gateway_request_id, admin_request_id, previous_event_hash, current_event_hash, created_at, result) VALUES (:id, :tenantId, :actorId, :action, :targetType, :targetId, :changeSummary::jsonb, :gatewayRequestId, :adminRequestId, :previousEventHash, :currentEventHash, :createdAt, :result)",
                 toParams(event));
         return event;
     }
@@ -100,6 +100,6 @@ public class AdminAuditEventRepositoryImpl implements AdminAuditEventRepository 
                 .addValue("targetId", e.targetId()).addValue("changeSummary", e.changeSummary())
                 .addValue("gatewayRequestId", e.gatewayRequestId()).addValue("adminRequestId", e.adminRequestId())
                 .addValue("previousEventHash", e.previousEventHash()).addValue("currentEventHash", e.currentEventHash())
-                .addValue("createdAt", Timestamp.from(e.createdAt()));
+                .addValue("createdAt", Timestamp.from(e.createdAt())).addValue("result", e.result());
     }
 }

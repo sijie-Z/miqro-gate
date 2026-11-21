@@ -56,4 +56,30 @@ public interface AuditService {
      */
     void record(UUID tenantId, UUID actorId, String action, String targetType, UUID targetId, String changeSummary,
             String requestId);
+
+    /**
+     * Record an audit event together with its outcome.
+     *
+     * <p>
+     * The plain {@link #record} above means "this action happened". This overload
+     * exists so a <b>refused</b> attempt can be recorded too: a chain that only
+     * holds successes cannot distinguish "nobody tried" from "somebody tried and
+     * was turned away", and for credential governance the refused rotation,
+     * revocation or quota change is exactly the signal worth keeping.
+     * </p>
+     *
+     * <p>
+     * {@code result} is one of
+     * {@link com.miqroera.miqrokey.domain.model.AdminAuditEvent#RESULT_SUCCESS} /
+     * {@link com.miqroera.miqrokey.domain.model.AdminAuditEvent#RESULT_FAILURE}, or
+     * {@code null} when the outcome is genuinely unknown. It is <b>not</b> part of
+     * the hash chain — see the event record's javadoc for why.
+     * </p>
+     */
+    default void record(UUID tenantId, UUID actorId, String action, String targetType, UUID targetId,
+            String changeSummary, String requestId, String result) {
+        // Existing implementations are unaffected: an implementation that does not
+        // store the outcome still records the event itself.
+        record(tenantId, actorId, action, targetType, targetId, changeSummary, requestId);
+    }
 }

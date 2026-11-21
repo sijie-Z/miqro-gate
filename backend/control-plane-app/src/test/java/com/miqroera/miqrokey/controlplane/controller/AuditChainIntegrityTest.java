@@ -423,6 +423,31 @@ class AuditChainIntegrityTest {
         verifyFullChain(1);
     }
 
+    @Test
+    @DisplayName("the outcome is stored, defaults to SUCCESS, and does not enter the hash chain")
+    void outcomeIsStoredOutsideTheChain() {
+        UUID actorId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+
+        // The plain overload is "this action happened" — its outcome is SUCCESS.
+        auditService.record(SEED_TENANT_ID, actorId, "KEY_REVOKE", "VIRTUAL_KEY", targetId, "{\"status\":\"REVOKED\"}",
+                "req-ok");
+        // A refused attempt records the same fields with FAILURE.
+        auditService.record(SEED_TENANT_ID, actorId, "KEY_REVOKE", "VIRTUAL_KEY", targetId, "{\"status\":\"REVOKED\"}",
+                "req-refused", AdminAuditEvent.RESULT_FAILURE);
+
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT action, admin_request_id, result FROM admin_audit_events ORDER BY chain_position", Map.of());
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0)).containsEntry("result", "SUCCESS");
+        assertThat(rows.get(1)).containsEntry("result", "FAILURE");
+
+        // The chain still verifies: `result` is deliberately outside the hash input,
+        // which is what lets a refused attempt be recorded without invalidating every
+        // row written before the column existed.
+        verifyFullChain(2);
+    }
+
     // -----------------------------------------------------------------------
     // 4. Regression: pre-lock timestamps do NOT determine head ordering
     //

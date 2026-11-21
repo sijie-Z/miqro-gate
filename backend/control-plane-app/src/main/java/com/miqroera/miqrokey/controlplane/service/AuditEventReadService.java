@@ -63,7 +63,7 @@ public class AuditEventReadService {
         }
         List<AuditEventView> events = jdbc.query("""
                 SELECT id, tenant_id, actor_id, action, target_type, target_id, change_summary, created_at,
-                       chain_position
+                       chain_position, result
                 FROM admin_audit_events
                 WHERE %s
                 ORDER BY chain_position DESC
@@ -106,7 +106,8 @@ public class AuditEventReadService {
             decorated.add(new AuditEventView(event.id(), event.actorId(), event.actorName(), event.action(),
                     event.targetType(), event.targetId(), event.changeSummary(), event.createdAt(),
                     event.chainPosition(),
-                    event.targetId() == null ? null : names.get(event.targetType() + ":" + event.targetId())));
+                    event.targetId() == null ? null : names.get(event.targetType() + ":" + event.targetId()),
+                    event.result()));
         }
         return decorated;
     }
@@ -135,7 +136,7 @@ public class AuditEventReadService {
             decorated.add(new AuditEventView(event.id(), event.actorId(),
                     event.actorId() == null ? null : names.get(event.actorId()), event.action(), event.targetType(),
                     event.targetId(), event.changeSummary(), event.createdAt(), event.chainPosition(),
-                    event.targetName()));
+                    event.targetName(), event.result()));
         }
         return decorated;
     }
@@ -178,7 +179,7 @@ public class AuditEventReadService {
         params.addValue("limit", MAX_EXPORT_ROWS + 1);
         List<AuditEventView> rows = jdbc.query("""
                 SELECT id, tenant_id, actor_id, action, target_type, target_id, change_summary, created_at,
-                       chain_position
+                       chain_position, result
                 FROM admin_audit_events
                 WHERE %s
                 ORDER BY chain_position DESC
@@ -263,5 +264,5 @@ public class AuditEventReadService {
     private static final RowMapper<AuditEventView> ROW_MAPPER = (rs, rowNum) -> new AuditEventView(
             (UUID) rs.getObject("id"), (UUID) rs.getObject("actor_id"), null, rs.getString("action"),
             rs.getString("target_type"), (UUID) rs.getObject("target_id"), rs.getString("change_summary"),
-            rs.getTimestamp("created_at").toInstant(), rs.getLong("chain_position"), null);
+            rs.getTimestamp("created_at").toInstant(), rs.getLong("chain_position"), null, rs.getString("result"));
 }
