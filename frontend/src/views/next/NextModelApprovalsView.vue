@@ -32,7 +32,9 @@ const statusText: Record<string, string> = {
   REJECTED: '已驳回',
 };
 
-function statusTone(status?: ModelApprovalStatus): 'success' | 'warning' | 'danger' | 'neutral' {
+function statusTone(
+  status?: ModelApprovalStatus | null,
+): 'success' | 'warning' | 'danger' | 'neutral' {
   if (status === 'APPROVED') return 'success';
   if (status === 'REJECTED') return 'neutral';
   return 'warning';
@@ -108,7 +110,7 @@ async function submit() {
   }
 }
 
-function formatDate(iso?: string): string {
+function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -240,7 +242,8 @@ onMounted(async () => {
             :tone="statusTone((row as ModelApprovalView).status)"
             :label="
               statusText[(row as ModelApprovalView).status ?? ''] ??
-              (row as ModelApprovalView).status
+              (row as ModelApprovalView).status ??
+              ''
             "
           />
         </template>

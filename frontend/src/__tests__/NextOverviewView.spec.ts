@@ -102,6 +102,17 @@ const LEDGER_PAIRS: Record<string, Record<string, [number, number]>> = {
 /** The frozen Monday all ledger tests read their windows at. */
 const FROZEN_MONDAY = new Date('2026-09-21T13:47:00Z');
 
+/**
+ * 当月 1 日 00:00:00Z，秒级 ISO。用 UTC getter 独立算出，不调被测代码；因此在任何
+ * 时区（含 CI 的 UTC）都是同一个值，不会变成时区相关的 flaky 断言。
+ */
+function utcMonthStartIso(): string {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+    .toISOString()
+    .replace(/\.\d{3}Z$/, 'Z');
+}
+
 /** The admin summary read the page makes for itself (no subscription filter). */
 function pageSummary() {
   return { groupBy: 'project', groups: [], totals: summary.totals } as unknown as UsageSummary;
@@ -113,7 +124,14 @@ function pageSummary() {
  * cannot silently pass.
  */
 function mockLedgerUsage() {
-  mockApi.adminUsageSummary.mockImplementation(async (q) => {
+  mockApi.adminUsageSummary.mockImplementation(ledgerWindowOrPageSummary());
+}
+
+/** The healthy ledger-window implementation (the page's own no-subscription
+ * summary included); tests that layer their own failures on top reuse it as
+ * the fallback for the calls they let through. */
+function ledgerWindowOrPageSummary() {
+  return async (q: Parameters<typeof mockApi.adminUsageSummary>[0]) => {
     if (!q.subscriptionId) return pageSummary();
     const pair = LEDGER_PAIRS[q.subscriptionId]?.[q.from ?? ''];
     if (!pair) throw new Error(`unexpected ledger window call: ${q.subscriptionId} ${q.from}`);
@@ -126,7 +144,7 @@ function mockLedgerUsage() {
         tokens: { input: pair[0], output: pair[1] },
       },
     } as unknown as UsageSummary;
-  });
+  };
 }
 
 const subscription = (overrides: Partial<SubscriptionView> = {}): SubscriptionView => ({
@@ -167,7 +185,20 @@ describe('NextOverviewView', () => {
     const wrapper = mountView();
     await flushPromises();
 
-    expect(mockApi.usageSummary).toHaveBeenCalledWith('project');
+    // #PH89: 卡片自称「本月」，请求就必须带本月的窗口。此前这里是
+    // `toHaveBeenCalledWith('project')` —— 断言把缺陷一起钉住了：不带 from/to 时后端按
+    // MAX_WINDOW=93 天解析（UsageStatsService.java:127），「本月成本」画的是近三个月。
+    const [, from, to] = mockApi.usageSummary.mock.calls[0]!;
+    expect(from).toBe(utcMonthStartIso());
+    // to = 此刻；必须严格晚于 from，且不能落到未来。只断言「已定义」是空断言：
+    // 退化成 from == to 的空窗口也能过，而后端会按 TIME_RANGE_INVALID 拒掉它
+    // （边界见 quota-window-usage.spec.ts 的 empty-window guard）。
+    // 上界留 1s 容差——只有当月头一秒 secondWindow 会把 to 撑到 from+1s。
+    // 缺参数走 NaN，两条断言都会红——「没传」照样 fail。
+    const fromMs = from === undefined ? Number.NaN : Date.parse(from);
+    const toMs = to === undefined ? Number.NaN : Date.parse(to);
+    expect(toMs).toBeGreaterThan(fromMs);
+    expect(toMs).toBeLessThanOrEqual(Date.now() + 1_000);
     const stats = wrapper.find('[data-testid="overview-stats"]');
     expect(stats.text()).toContain('虚拟密钥');
     expect(stats.text()).toContain('2');
@@ -598,6 +629,14 @@ describe('NextOverviewView', () => {
         from: '2026-09-01T00:00:00Z',
         to: '2026-09-21T13:47:00Z',
       });
+
+      // #PH89: 同一页上「本月」只能有一个窗口。账本的 本月 行（上面）读的是
+      // 2026-09-01T00:00:00Z，那么三个自称 本月 的卡片就必须读同一段——它们此前
+      // 完全不带窗口，于是后端给 93 天：同一个词、同一页、两个区间。
+      const cardCall = mockApi.adminUsageSummary.mock.calls
+        .map((c) => c[0])
+        .find((q) => !q.subscriptionId);
+      expect(cardCall).toMatchObject({ groupBy: 'project', from: '2026-09-01T00:00:00Z' });
     } finally {
       vi.useRealTimers();
     }
@@ -728,6 +767,162 @@ describe('NextOverviewView', () => {
       const row = wrapper.find('[data-testid="overview-ledger-row"]');
       expect(row.text()).toContain('加载中');
       expect(ledgerSegs(row)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // #1358: the retry button is not disabled while a retry is in flight, so a
+  // same-frame double click leaves two reads racing on the same row. Two
+  // endings are reachable, and the row-level loader has no sequence guard for
+  // either: the *older* read's catch/finally run unconditionally, so a stale
+  // failure can wipe the newer read's fresh windows (and clear its loading
+  // flag while it is still in flight).
+  const staleRetryStory = () => {
+    // Call order: the 3 mount reads fail (row shows the error + retry), the
+    // first retry's 3 reads are pinned to `pinnedFails`, the second retry's
+    // 3 reads are pinned to `pinnedWins` (or answer at once when `null`).
+    const pinnedFails: Array<() => void> = [];
+    let pinnedWins: Array<() => void> | null = null;
+    const healthy = ledgerWindowOrPageSummary();
+    let callIndex = 0;
+    const install = () => {
+      callIndex = 0;
+      mockApi.adminUsageSummary.mockImplementation(async (q) => {
+        if (!q.subscriptionId) return pageSummary();
+        callIndex += 1;
+        if (callIndex <= 3) {
+          throw new ApiError({
+            type: 'about:blank',
+            status: 500,
+            code: 'INTERNAL',
+            detail: '窗口读取失败',
+            requestId: 'req-ledger',
+            title: 'Error',
+          });
+        }
+        if (callIndex <= 6) {
+          await new Promise<void>((resolve) => pinnedFails.push(resolve));
+          throw new ApiError({
+            type: 'about:blank',
+            status: 500,
+            code: 'INTERNAL',
+            detail: '第一次重试失败',
+            requestId: 'req-stale-first',
+            title: 'Error',
+          });
+        }
+        if (pinnedWins !== null) {
+          await new Promise<void>((resolve) => pinnedWins!.push(resolve));
+        }
+        return healthy(q);
+      });
+    };
+
+    return {
+      pinnedFails,
+      releaseFails: () => pinnedFails.forEach((r) => r()),
+      pinWins: () => {
+        pinnedWins = [];
+        return pinnedWins;
+      },
+      releaseWins: () => (pinnedWins ?? []).forEach((r) => r()),
+      install,
+      healthy,
+    };
+  };
+
+  /** Double-clicks the row's retry in one frame: both handlers run before Vue
+   * repaints the loading state, so the second click really reaches the button. */
+  async function doubleClickRetry(wrapper: ReturnType<typeof mountView>) {
+    const row = () => wrapper.find('[data-testid="overview-ledger-row"]');
+    const retryButton = () => row().find('[data-testid="overview-ledger-retry"]');
+    const first = retryButton().trigger('click');
+    const second = retryButton().trigger('click');
+    await Promise.all([first, second]);
+    await flushPromises();
+    return row;
+  }
+
+  it('#1358: a newer retry answers first; the stale failed retry landing afterwards must not cover the new data', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(FROZEN_MONDAY);
+    try {
+      const story = staleRetryStory();
+      story.install(); // first retry pinned-fails, second retry answers at once
+
+      authState.role = 'SYSTEM_ADMIN';
+      mockApi.listSubscriptions.mockResolvedValue([subscription()]);
+      const wrapper = mountView();
+      await flushPromises();
+
+      const row = () => wrapper.find('[data-testid="overview-ledger-row"]');
+      expect(row().find('[data-testid="overview-ledger-row-error"]').exists()).toBe(true);
+      expect(ledgerSegs(row())).toEqual([]);
+      expect(story.pinnedFails).toHaveLength(0);
+
+      const rowAfter = await doubleClickRetry(wrapper);
+      expect(story.pinnedFails).toHaveLength(3); // first retry pinned in the air
+      // The newer read answered; the row shows fresh data again.
+      expect(rowAfter().find('[data-testid="overview-ledger-row-error"]').exists()).toBe(false);
+      expect(ledgerSegs(rowAfter())).toEqual([
+        ['5 小时', '1.2k'],
+        ['本周', '22.2k'],
+        ['本月', '333.3k'],
+      ]);
+      expect(rowAfter().text()).not.toContain('加载中');
+
+      // …then the abandoned first retry dribbles in and fails. It must not
+      // repaint the row — no error, no wiped windows.
+      story.releaseFails();
+      await flushPromises();
+      expect(rowAfter().find('[data-testid="overview-ledger-row-error"]').exists()).toBe(false);
+      expect(ledgerSegs(rowAfter())).toEqual([
+        ['5 小时', '1.2k'],
+        ['本周', '22.2k'],
+        ['本月', '333.3k'],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('#1358: a stale failure landing while the newer retry is still in flight keeps that retry loading', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(FROZEN_MONDAY);
+    try {
+      const story = staleRetryStory();
+      story.install();
+      story.pinWins(); // second retry also pinned: it is still in flight when the stale failure lands
+
+      authState.role = 'SYSTEM_ADMIN';
+      mockApi.listSubscriptions.mockResolvedValue([subscription()]);
+      const wrapper = mountView();
+      await flushPromises();
+
+      const row = () => wrapper.find('[data-testid="overview-ledger-row"]');
+      expect(row().find('[data-testid="overview-ledger-row-error"]').exists()).toBe(true);
+
+      const rowAfter = await doubleClickRetry(wrapper);
+      expect(story.pinnedFails).toHaveLength(3);
+      expect(rowAfter().text()).toContain('加载中');
+
+      // The stale first retry fails while the second is still in flight: the
+      // row keeps the newer read's loading state — no error, no wiped flag.
+      story.releaseFails();
+      await flushPromises();
+      expect(rowAfter().find('[data-testid="overview-ledger-row-error"]').exists()).toBe(false);
+      expect(rowAfter().text()).toContain('加载中');
+
+      // The newer read then answers and the row draws its fresh windows.
+      story.releaseWins();
+      await flushPromises();
+      expect(rowAfter().find('[data-testid="overview-ledger-row-error"]').exists()).toBe(false);
+      expect(ledgerSegs(rowAfter())).toEqual([
+        ['5 小时', '1.2k'],
+        ['本周', '22.2k'],
+        ['本月', '333.3k'],
+      ]);
     } finally {
       vi.useRealTimers();
     }

@@ -203,7 +203,7 @@ async function exportCsv() {
   }
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -339,12 +339,12 @@ onMounted(load);
           <span v-else>—</span>
         </template>
         <template #action="{ row }">
-          <span :title="(row as AuditEventView).action">{{
-            actionLabel((row as AuditEventView).action)
+          <span :title="(row as AuditEventView).action ?? undefined">{{
+            actionLabel((row as AuditEventView).action ?? undefined)
           }}</span>
         </template>
         <template #targetType="{ row }">{{
-          targetTypeLabel((row as AuditEventView).targetType)
+          targetTypeLabel((row as AuditEventView).targetType ?? undefined)
         }}</template>
         <template #target="{ row }">
           <span v-if="(row as AuditEventView).targetName">{{
@@ -356,9 +356,11 @@ onMounted(load);
           <span v-else>—</span>
         </template>
         <template #changeSummary="{ row }">
-          <span class="next-audit__summary" :title="(row as AuditEventView).changeSummary">{{
-            summaryText((row as AuditEventView).changeSummary)
-          }}</span>
+          <span
+            class="next-audit__summary"
+            :title="(row as AuditEventView).changeSummary ?? undefined"
+            >{{ summaryText((row as AuditEventView).changeSummary ?? undefined) }}</span
+          >
         </template>
       </UiTable>
     </section>

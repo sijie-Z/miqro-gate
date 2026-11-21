@@ -131,21 +131,32 @@ function queryFilters() {
   };
 }
 
+// #1245: request-sequence guard — 改方向/协议筛选或连点「查询」时，让慢的旧响应
+// 落在新响应之后会把表格重新画成上一次筛选的行（行必须与上方控件一致）。
+let loadRequestSeq = 0;
+
 async function load() {
   if (!validUserId()) {
     return;
   }
+  const seq = ++loadRequestSeq;
   loading.value = true;
   loadError.value = '';
   try {
-    rows.value = await api.retentionLogs({ ...queryFilters(), size: 50 });
+    const list = await api.retentionLogs({ ...queryFilters(), size: 50 });
+    if (seq !== loadRequestSeq) {
+      return; // a newer filter set won — this response is stale
+    }
+    rows.value = list;
   } catch (error) {
-    if (error instanceof ApiError) {
+    if (seq === loadRequestSeq && error instanceof ApiError) {
       loadError.value = error.message;
       loadRequestId.value = error.requestId ?? '';
     }
   } finally {
-    loading.value = false;
+    if (seq === loadRequestSeq) {
+      loading.value = false;
+    }
   }
 }
 
@@ -183,7 +194,7 @@ async function exportCsv() {
   }
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -340,7 +351,7 @@ onMounted(() => {
           formatTime((row as AdminRetentionLogView).occurredAt)
         }}</template>
         <template #direction="{ row }">{{
-          directionLabel((row as AdminRetentionLogView).direction)
+          directionLabel((row as AdminRetentionLogView).direction ?? undefined)
         }}</template>
         <template #userName="{ row }">{{
           (row as AdminRetentionLogView).userName || '—'
@@ -373,7 +384,7 @@ onMounted(() => {
       v-if="viewing"
       :open="!!viewing"
       title="留痕详情"
-      :description="`${directionLabel(viewing.direction)} · ${viewing.wireProtocol} · ${formatTime(viewing.occurredAt)}`"
+      :description="`${directionLabel(viewing.direction ?? undefined)} · ${viewing.wireProtocol} · ${formatTime(viewing.occurredAt)}`"
       width="640px"
       data-testid="retention-detail"
       @update:open="viewing = null"

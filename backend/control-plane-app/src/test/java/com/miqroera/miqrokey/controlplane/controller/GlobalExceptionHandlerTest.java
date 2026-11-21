@@ -14,8 +14,10 @@ import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -89,7 +91,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    @DisplayName("framework client errors map to 400 / 405 / 415 / 404")
+    @DisplayName("framework client errors map to 400 / 405 / 415 / 406 / 404")
     void frameworkClientErrors() {
         ResponseEntity<Map<String, Object>> missing = handler
                 .handleMissingParam(new MissingServletRequestParameterException("status", "String"), request);
@@ -110,6 +112,25 @@ class GlobalExceptionHandlerTest {
                 new NoResourceFoundException(HttpMethod.GET, "/api/v1/nope", "/api/v1/nope"), request);
         assertThat(noResource.getStatusCode().value()).isEqualTo(404);
         assertThat(body(noResource).get("code")).isEqualTo("NOT_FOUND");
+
+        ResponseEntity<Map<String, Object>> notAcceptable = handler
+                .handleNotAcceptable(new HttpMediaTypeNotAcceptableException("No acceptable representation"), request);
+        assertThat(notAcceptable.getStatusCode().value()).isEqualTo(406);
+        assertThat(body(notAcceptable).get("code")).isEqualTo("UNSUPPORTED_ACCEPT");
+    }
+
+    @Test
+    @DisplayName("#1253: an unacceptable Accept is a WARN, not an ERROR stack trace")
+    void notAcceptableIsNotAnInternalError() {
+        request.addHeader("X-Request-Id", "ph63-406");
+
+        ResponseEntity<Map<String, Object>> response = handler
+                .handleNotAcceptable(new HttpMediaTypeNotAcceptableException("No acceptable representation"), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(406);
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(messages(Level.WARN)).anySatisfy(line -> assertThat(line).contains("ph63-406"));
+        assertThat(messages(Level.ERROR)).isEmpty();
     }
 
     @Test
@@ -135,5 +156,108 @@ class GlobalExceptionHandlerTest {
         assertThat(messages(Level.DEBUG)).anySatisfy(line -> assertThat(line).contains("ph45-c1-4xx", "PARAM_INVALID"));
         assertThat(messages(Level.WARN)).isEmpty();
         assertThat(messages(Level.ERROR)).isEmpty();
+    }
+
+    /**
+     * #1385: the caller-supplied {@code X-Request-Id} header reaches the
+     * {@code [key=value, …]} log structures unfiltered, so {@code [ ] , =} from the
+     * header close the structure early and read as fields of the event. The
+     * envelope must keep echoing the header verbatim, but the log line renders it
+     * through the shared flattener — the same rule the billing channel already
+     * applies to the same header.
+     */
+    @Test
+    @DisplayName("#1385: a forged X-Request-Id cannot close the [key=value] structure in the ERROR line")
+    void forgedRequestIdIsFlattenedInErrorLog() {
+        String forged = "x] , code=OK, status=200";
+        request.addHeader("X-Request-Id", forged);
+
+        ResponseEntity<Map<String, Object>> response = handler
+                .handleApi(new ApiException(HttpStatus.BAD_GATEWAY, "PRICE_SYNC_FAILED", "价格源返回非 200。"), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(502);
+        // The envelope echoes the caller's value verbatim — only the log line is
+        // flattened.
+        assertThat(body(response).get("requestId")).isEqualTo(forged);
+        assertThat(messages(Level.ERROR)).anySatisfy(line -> {
+            assertThat(line).contains("requestId=x? ? code?OK? status?200");
+            assertThat(line).doesNotContain(forged);
+            // The forged fields must not survive as key=value pairs of the event.
+            assertThat(line).doesNotContain("code=OK");
+            assertThat(line).doesNotContain("status=200");
+            // The real fields of the event are still readable.
+            assertThat(line).contains("status=502", "code=PRICE_SYNC_FAILED");
+        });
+    }
+
+    @Test
+    @DisplayName("#1385: the DEBUG rejection line flattens the header too")
+    void forgedRequestIdIsFlattenedInDebugLog() {
+        String forged = "x] , status=400, code=OK";
+        request.addHeader("X-Request-Id", forged);
+
+        handler.handleApi(new ApiException(HttpStatus.BAD_REQUEST, "PARAM_INVALID", "参数无效。"), request);
+
+        assertThat(messages(Level.DEBUG)).anySatisfy(line -> {
+            assertThat(line).contains("requestId=x? ? status?400? code?OK");
+            assertThat(line).doesNotContain(forged);
+        });
+    }
+
+    @Test
+    @DisplayName("#1385: control characters and oversized values are flattened and bounded")
+    void forgedRequestIdIsFlattenedAndBounded() {
+        // U+0085 (NEL) passes Tomcat's RFC 9112 check yet is a line boundary for
+        // line-oriented readers; the trailing run turns every rejection into log
+        // amplification.
+        String forged = "x\u0085FORGED-" + "y".repeat(200);
+        request.addHeader("X-Request-Id", forged);
+
+        ResponseEntity<Map<String, Object>> response = handler.handleGeneral(new RuntimeException("boom"), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(500);
+        assertThat(body(response).get("requestId")).isEqualTo(forged);
+        assertThat(messages(Level.ERROR)).anySatisfy(line -> {
+            // One physical line: no line boundary survives from the header.
+            assertThat(line).doesNotContain("\u0085");
+            assertThat(line).contains("requestId=x?FORGED-" + "y".repeat(119) + "…");
+            // The unbounded form (200 y's) must not survive.
+            assertThat(line).doesNotContain("y".repeat(120));
+        });
+    }
+
+    @Test
+    @DisplayName("#1385: every requestId outlet in this handler flattens the header")
+    void allRequestIdOutletsFlatten() {
+        String forged = "x] , requestId=spoofed";
+        String flat = "requestId=x? ? requestId?spoofed";
+        request.addHeader("X-Request-Id", forged);
+
+        handler.handleIntegrity(new DataIntegrityViolationException("dup"), request);
+        assertThat(messages(Level.WARN)).anySatisfy(line -> {
+            assertThat(line).doesNotContain(forged);
+            assertThat(line).contains(flat);
+        });
+        appender.list.clear();
+
+        handler.handleConcurrency(new ConcurrencyFailureException("deadlock detected"), request);
+        assertThat(messages(Level.WARN)).anySatisfy(line -> {
+            assertThat(line).doesNotContain(forged);
+            assertThat(line).contains(flat);
+        });
+        appender.list.clear();
+
+        handler.handleNotAcceptable(new HttpMediaTypeNotAcceptableException("No acceptable representation"), request);
+        assertThat(messages(Level.WARN)).anySatisfy(line -> {
+            assertThat(line).doesNotContain(forged);
+            assertThat(line).contains(flat);
+        });
+        appender.list.clear();
+
+        handler.handleGeneral(new RuntimeException("boom"), request);
+        assertThat(messages(Level.ERROR)).anySatisfy(line -> {
+            assertThat(line).doesNotContain(forged);
+            assertThat(line).contains(flat);
+        });
     }
 }

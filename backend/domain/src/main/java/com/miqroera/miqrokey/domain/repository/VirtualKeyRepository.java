@@ -34,7 +34,23 @@ public interface VirtualKeyRepository {
 
     VirtualKey insert(VirtualKey virtualKey);
 
-    VirtualKey update(VirtualKey virtualKey);
+    /**
+     * Narrow update of the lifecycle columns: name, status, {@code revokedAt} and
+     * {@code replacedByKeyId}, with an optimistic version bump.
+     *
+     * <p>
+     * #1152 (owner ruling of 2026-09-22): the name carries the semantics. There is
+     * no whole-row {@code replace} for this entity because no caller wants one —
+     * the five operations are rotate / revoke / disable / enable / rename, and
+     * every one of them changes only the columns above. {@code lastUsedAt} is
+     * deliberately never written from the entity: reads expose it as
+     * {@code COALESCE(virtual_keys.last_used_at, MAX(usage_event.occurred_at))}, so
+     * the column is an override on top of a derived value — replaying a read value
+     * into it would freeze the derived maximum at the moment of an unrelated save
+     * (and revert a real override).
+     * </p>
+     */
+    VirtualKey updateLifecycle(VirtualKey virtualKey);
 
     boolean existsByPublicKeyId(String publicKeyId);
 

@@ -26,8 +26,11 @@ import {
   UiTable,
   toast,
 } from '@/ui';
+import { useAuthStore } from '@/stores/auth';
 import type { UserRole } from '@/types/api';
 import type { AdminUser, Project, UserProjectMembership } from '@/types/generated-api';
+
+const auth = useAuthStore();
 
 const users = ref<AdminUser[]>([]);
 const loading = ref(true);
@@ -414,6 +417,9 @@ async function saveEdit() {
   editError.value = '';
   try {
     await api.updateUser(target.id!, { displayName: name });
+    // #PH78: 改的是自己时，store 里那份身份副本也得跟上 —— 概览页问候语读的是它，
+    // 而概览页自己不会重读身份，只重载用户表格的话它就一直是旧名字。
+    auth.applyDisplayName(target.id!, name);
     editOpen.value = false;
     toast.success('显示名已更新');
     await load();
@@ -429,7 +435,7 @@ async function saveEdit() {
   }
 }
 
-function statusLabel(status?: string): string {
+function statusLabel(status?: string | null): string {
   switch (status) {
     case 'ACTIVE':
       return '正常';
@@ -442,7 +448,7 @@ function statusLabel(status?: string): string {
   }
 }
 
-function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutral' {
+function statusTone(status?: string | null): 'success' | 'warning' | 'danger' | 'neutral' {
   switch (status) {
     case 'ACTIVE':
       return 'success';
@@ -453,7 +459,7 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
   }
 }
 
-function formatDate(iso?: string): string {
+function formatDate(iso?: string | null): string {
   if (!iso) return '从未登录';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -685,7 +691,11 @@ function formatDate(iso?: string): string {
         class="next-users__member-list"
         data-testid="user-memberships"
       >
-        <div v-for="m in memberships" :key="m.projectId" class="next-users__member-row">
+        <div
+          v-for="m in memberships"
+          :key="m.projectId ?? undefined"
+          class="next-users__member-row"
+        >
           <div class="next-users__member-info">
             <span class="ui-mono next-users__member-code">{{ m.projectCode }}</span>
             <span class="next-users__member-name">{{ m.projectName }}</span>

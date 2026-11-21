@@ -10,7 +10,7 @@ import * as api from '@/api';
 import { ChartBarIcon, LayersIcon, MoneyIcon } from 'tdesign-icons-vue-next';
 import { ApiError } from '@/api/http';
 import { csvCell } from '@/utils/csv';
-import { localDayKey, localTzOffsetMinutes } from '@/utils/datetime';
+import { localDateTimeWithOffset, localDayKey, localTzOffsetMinutes } from '@/utils/datetime';
 import {
   UiButton,
   UiDonut,
@@ -118,7 +118,17 @@ const trendPoints = computed(() => {
     if (!day) continue;
     const entry = byDay.get(day) ?? { sum: 0, count: 0 };
     if (trendMetric.value === 'tokens') {
-      entry.sum += r.totalTokens ?? (r.inputTokens ?? 0) + (r.outputTokens ?? 0);
+      // Four-dimension sum, the same basis as the admin trend and the cost
+      // breakdown. `totalTokens` is the provider's own scalar: it is NULL for
+      // Anthropic rows (where input excludes cache), and for OpenAI rows it
+      // restates an inclusive prompt count that no longer matches our
+      // normalised input. Using it made the same request plot a different
+      // number depending on which protocol served it.
+      entry.sum +=
+        (r.inputTokens ?? 0) +
+        (r.outputTokens ?? 0) +
+        (r.cacheReadInputTokens ?? 0) +
+        (r.cacheCreationInputTokens ?? 0);
     } else if (trendMetric.value === 'requests') {
       entry.sum += 1;
     } else {
@@ -259,6 +269,9 @@ const recordsColumns = [
   { key: 'adjust', title: '调整', width: '100px' },
   { key: 'cost', title: '成本', width: '110px', align: 'right' as const },
   { key: 'latency', title: '用时 / 首字', width: '140px', align: 'right' as const },
+  // #1299-adjacent: TTFT says when the stream started, TPOT says how fast it
+  // ran. Same row already carries both inputs, so this costs no collection.
+  { key: 'tpot', title: '每 token', width: '110px', align: 'right' as const },
   { key: 'upstreamStatus', title: '上游状态', width: '95px', align: 'right' as const },
   { key: 'clientIp', title: '来源 IP', width: '140px' },
   { key: 'providerRequestId', title: '供应商请求 ID', minWidth: '210px' },
@@ -281,7 +294,7 @@ const visibleRecordsColumns = computed(() =>
 const myKeys = ref<VirtualKeyView[]>([]);
 const keyName = computed(() => {
   const byId = new Map(myKeys.value.map((k) => [k.id ?? '', k.name ?? k.id ?? '']));
-  return (id?: string) => (id ? (byId.get(id) ?? `${id.slice(0, 8)}…`) : '—');
+  return (id?: string | null) => (id ? (byId.get(id) ?? `${id.slice(0, 8)}…`) : '—');
 });
 
 async function loadKeys() {
@@ -482,13 +495,22 @@ function changeGroupBy(value: string) {
 async function exportRecords() {
   const size = 200; // records API upper bound
   const all: UsageRecord[] = [];
-  let pageNo = 1;
+  // #1368: walk the cursor, not a page count. Counting pages assumes the table holds
+  // still — the gateway keeps writing usage while this loop runs, and an insert above
+  // the reader shifts every later page down: one row comes out twice and another is
+  // never reached (a delete does the mirror image). `before` names the last row
+  // already handed out, so the walk keeps its place whatever lands above it. The
+  // boundary advances strictly every round (it is one row lower in the sort order),
+  // so the walk terminates — and it ends when the server stops handing out a cursor,
+  // not when a locally computed page count says the end must be near.
+  let before: string | undefined;
   try {
     for (;;) {
-      const batch = await api.usageRecords({ page: pageNo, size, ...windowFromTo() });
+      const batch = await api.usageRecords({ size, before, ...windowFromTo() });
       all.push(...(batch.items ?? []));
-      if (pageNo * size >= (batch.total ?? 0)) break;
-      pageNo += 1;
+      const next = batch.nextCursor;
+      if (!next) break;
+      before = next;
     }
   } catch (error) {
     toast.error(error instanceof ApiError ? error.message : '导出失败，请稍后重试。');
@@ -512,10 +534,10 @@ async function exportRecords() {
     '供应商请求 ID',
   ];
   const rows = all.map((r) => [
-    r.occurredAt,
+    localDateTimeWithOffset(r.occurredAt),
     r.modelId ?? '',
     keyName.value(r.virtualKeyId),
-    cacheLevelLabel[r.cacheLevel ?? ''] ?? r.cacheLevel,
+    cacheLevelLabel[r.cacheLevel ?? ''] ?? r.cacheLevel ?? '',
     String(r.inputTokens ?? ''),
     String(r.outputTokens ?? ''),
     String(r.cacheReadInputTokens ?? ''),
@@ -599,7 +621,46 @@ function asRecord(row: unknown): UsageRecord {
   return row as UsageRecord;
 }
 
-function formatCost(value?: string | number): string {
+/**
+ * Time per output token (TPOT) — how long the model spent on each generated
+ * token, excluding the wait for the first byte.
+ *
+ * <p>
+ * TTFT answers "how long before anything appeared"; TPOT answers "how fast did
+ * the rest stream", and they move independently — a model can start instantly
+ * and then crawl. Both inputs are already on the row (`latencyMs`,
+ * `ttfbMs`, `outputTokens`), so this is derived, not collected.
+ * </p>
+ *
+ * <p>
+ * Returns `null` when the figure would be meaningless rather than 0: no
+ * latency, no first-byte time, or no output tokens (a request that generated
+ * nothing has no per-token cost to report — printing 0ms/token would claim it
+ * was infinitely fast).
+ * </p>
+ */
+function tpotOf(record: UsageRecord): number | null {
+  const total = record.latencyMs;
+  const ttfb = record.ttfbMs;
+  const out = record.outputTokens;
+  if (total === null || total === undefined || ttfb === null || ttfb === undefined) return null;
+  if (!out || out <= 0) return null;
+  const streaming = total - ttfb;
+  // A negative window means the two clocks disagree (skew, or a coalesced row
+  // that reused another attempt's ttfb). Not a rate — report nothing.
+  if (streaming < 0) return null;
+  return streaming / out;
+}
+
+function formatTpot(record: UsageRecord): string {
+  const value = tpotOf(record);
+  if (value === null) return '—';
+  // Sub-millisecond rates are the norm for fast models, so two decimals keeps
+  // the column informative instead of collapsing everything to "0 ms".
+  return `${value.toFixed(2)} ms/tok`;
+}
+
+function formatCost(value?: string | number | null): string {
   if (value === undefined || value === null) return '—';
   const num = Number(value);
   if (Number.isNaN(num)) return String(value);
@@ -610,7 +671,7 @@ function formatNumber(value?: number | null): string {
   return value === undefined || value === null ? '—' : value.toLocaleString();
 }
 
-function formatTime(iso?: string): string {
+function formatTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -685,7 +746,7 @@ function formatTime(iso?: string): string {
         </div>
         <div
           v-for="rule in myQuotaRules"
-          :key="rule.id"
+          :key="rule.id ?? undefined"
           class="next-usage__quota-row"
           data-testid="my-quota-row"
         >
@@ -838,6 +899,13 @@ function formatTime(iso?: string): string {
         </UiButton>
         <span class="next-usage__custom-hint">最长 93 天</span>
       </div>
+      <!-- #1353: once the summary has loaded, a failed reload keeps the old rows and
+           `:loading` stays false, so Table.vue's own error block (which only renders
+           when there are no rows) never appears. Without this banner a failed window
+           change is invisible and the stale numbers look like the new window's. -->
+      <div v-if="summaryError" class="ui-alert ui-alert--error" data-testid="summary-load-error">
+        {{ summaryError }}
+      </div>
       <UiTable
         :columns="summaryColumns"
         :data="summary?.groups ?? []"
@@ -930,6 +998,14 @@ function formatTime(iso?: string): string {
         <div class="ui-panel-head">
           <h2 class="ui-panel-title">最近记录</h2>
         </div>
+        <!-- #1353: same shape as the summary panel, but here the stakes are higher —
+             `gotoPage` advances `page` before the fetch, so the pager already reads
+             "第 2 / 3 页" while the rows below are still page 1's. The banner is the
+             only thing that tells the user those rows are not the page they asked
+             for; `:error` cannot, because Table.vue renders rows ahead of errors. -->
+        <div v-if="recordsError" class="ui-alert ui-alert--error" data-testid="records-load-error">
+          {{ recordsError }}
+        </div>
         <UiTable
           :columns="visibleRecordsColumns"
           :data="records?.items ?? []"
@@ -956,11 +1032,14 @@ function formatTime(iso?: string): string {
               :resolution-candidates="asRecord(row).resolutionCandidates"
               :claim-source="asRecord(row).claimSource"
               :claim-confidence="asRecord(row).claimConfidence"
+              :claim-status="asRecord(row).claimStatus"
             />
           </template>
           <template #cacheLevel="{ row }">
             <UiStatusBadge
-              :label="cacheLevelLabel[asRecord(row).cacheLevel!] ?? asRecord(row).cacheLevel"
+              :label="
+                cacheLevelLabel[asRecord(row).cacheLevel ?? ''] ?? asRecord(row).cacheLevel ?? ''
+              "
             />
           </template>
           <template #input="{ row }">{{ formatNumber(netTokens(asRecord(row)).input) }}</template>
@@ -989,6 +1068,9 @@ function formatTime(iso?: string): string {
                 ? '—'
                 : `${asRecord(row).ttfbMs}ms`
             }}
+          </template>
+          <template #tpot="{ row }">
+            <span class="ui-num">{{ formatTpot(asRecord(row)) }}</span>
           </template>
           <template #upstreamStatus="{ row }">{{
             asRecord(row).upstreamStatusCode ?? '—'
@@ -1296,6 +1378,20 @@ function formatTime(iso?: string): string {
 .next-usage__busy-hint {
   margin-left: var(--ui-space-2);
   color: var(--ui-foreground-faint);
+}
+
+/* #1353: page-level reload-failure banner, matching the sibling usage/audit pages
+   (the class is not global — each page carries its own copy). */
+.ui-alert {
+  padding: var(--ui-space-3) var(--ui-space-4);
+  margin-bottom: var(--ui-space-4);
+  border-radius: var(--ui-radius-control);
+  font-size: var(--ui-font-size-sm);
+}
+
+.ui-alert--error {
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
 }
 
 .next-usage__keyname {

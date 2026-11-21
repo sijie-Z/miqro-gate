@@ -159,6 +159,29 @@ class ReconciliationApiIntegrationTest {
                         .addValue("output", output).addValue("occurredAt", java.sql.Timestamp.from(at)));
     }
 
+    /**
+     * Usage row carrying the frozen event cost (#715): {@code base_cost_amount} +
+     * {@code price_currency}, the two columns the amount tolerance compares
+     * against.
+     */
+    private void seedPricedUsage(String providerRequestId, String modelId, Instant at, Long input, Long output,
+            String baseCostAmount, String priceCurrency) {
+        jdbc.update("""
+                INSERT INTO usage_event (id, tenant_id, virtual_key_id, project_id, provider_product_id, model_id,
+                    provider_request_id, gateway_request_id, input_tokens, output_tokens, upstream_status_code,
+                    is_complete, usage_missing, occurred_at, base_cost_amount, price_currency)
+                VALUES (:id, :tenantId, :keyId, :projectId, :productId, :modelId, :providerRequestId,
+                    :gatewayRequestId, :input, :output, 200, TRUE, FALSE, :occurredAt, :baseCost, :priceCurrency)
+                """,
+                new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", TENANT_ID)
+                        .addValue("keyId", UUID.randomUUID()).addValue("projectId", UUID.randomUUID())
+                        .addValue("productId", productId).addValue("modelId", modelId)
+                        .addValue("providerRequestId", providerRequestId)
+                        .addValue("gatewayRequestId", "gw-" + UUID.randomUUID()).addValue("input", input)
+                        .addValue("output", output).addValue("occurredAt", java.sql.Timestamp.from(at))
+                        .addValue("baseCost", new BigDecimal(baseCostAmount)).addValue("priceCurrency", priceCurrency));
+    }
+
     /** bill: id-match line + no-id bucket line + ghost-id line + malformed line. */
     private String billJsonl() {
         return "{\"provider_request_id\":\"req-1\",\"occurred_at\":\"" + occurred + "\",\"model_id\":\"m-1\","
@@ -261,6 +284,52 @@ class ReconciliationApiIntegrationTest {
         // after a status poll is the race CI caught. Wait on the count itself.
         assertThat(awaitCount("RECONCILIATION_CREATED", 2)).as("RECONCILIATION_CREATED events").isTrue();
         assertThat(awaitCount("RECONCILIATION_SUCCEEDED", 2)).as("RECONCILIATION_SUCCEEDED events").isTrue();
+    }
+
+    /**
+     * docs/bill-reconciliation-contract.md:30 declares {@code provider_row_ref} a
+     * plain string, the column is {@code varchar(256)} (V42:47), and the parser
+     * passed it through untouched: one over-long ref made the batch INSERT raise
+     * "value too long for type character varying(256)", which the caller's
+     * catch-all turned into a FAILED report — every line lost, line_error_count
+     * null, no line number in the message (#1439). Pinned at the API surface
+     * because only the report can show that the file survived.
+     */
+    @Test
+    @DisplayName("over-long provider_row_ref: report SUCCEEDS, one line error, the row and its neighbours kept")
+    void overLongRowRefDoesNotFailTheReport() throws Exception {
+        String bill = "{\"provider_request_id\":\"req-legal\",\"occurred_at\":\"" + occurred
+                + "\",\"model_id\":\"m-ghost\",\"amount\":\"1.00\",\"currency\":\"USD\",\"provider_row_ref\":\"row-1\"}\n"
+                + "{\"provider_request_id\":\"req-long\",\"occurred_at\":\"" + occurred
+                + "\",\"model_id\":\"m-ghost\",\"amount\":\"2.00\",\"currency\":\"USD\",\"provider_row_ref\":\""
+                + "R".repeat(300) + "\"}\n";
+
+        MvcResult created = postReport(bill.getBytes(StandardCharsets.UTF_8));
+        assertThat(created.getResponse().getStatus()).isEqualTo(202);
+        String reportId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText();
+
+        // Both lines are counted (the over-long one is an ordinary line error, not a
+        // file-level failure), and the report body carries the diagnostic.
+        assertThat(awaitSucceeded(reportId)).contains("\"SUCCEEDED\"").contains("\"totalRows\":2")
+                .contains("\"unmatchedProvider\":2").contains("\"lineErrorCount\":1");
+
+        String rows = mockMvc
+                .perform(get("/api/v1/admin/reconciliations/" + reportId + "/rows").param("state", "UNMATCHED_PROVIDER")
+                        .cookie(sessionCookie, csrfCookie))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows.length()").value(2)).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        // Both refs are readable: the neighbour untouched, the offender kept at the
+        // column width instead of dropped.
+        assertThat(rows).contains("\"providerRowRef\":\"row-1\"")
+                .contains("\"providerRowRef\":\"" + "R".repeat(256) + "\"");
+
+        // The bound is the column's own: PostgreSQL length() counts characters (code
+        // points), the same unit varchar(256) counts, and nothing above 256 was
+        // persisted. Before the fix this INSERT raised instead.
+        Integer longest = jdbc.queryForObject(
+                "SELECT max(length(provider_row_ref)) FROM reconciliation_rows WHERE report_id = :id",
+                new MapSqlParameterSource("id", UUID.fromString(reportId)), Integer.class);
+        assertThat(longest).as("longest stored provider_row_ref, in characters").isEqualTo(256);
     }
 
     /**
@@ -417,6 +486,55 @@ class ReconciliationApiIntegrationTest {
 
     private static String sha256Hex(byte[] content) throws Exception {
         return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
+    }
+
+    @Test
+    @DisplayName("amount tolerance: matched bill against the local frozen cost lands amountCheck=OK in the detail")
+    void amountToleranceCheckIsPersistedInDetail() throws Exception {
+        // docs/bill-reconciliation-contract.md 「匹配规则」 1: a level-1 match also
+        // compares the amounts. The row echoes both sides so an operator can see
+        // what was compared, not just the verdict.
+        seedPricedUsage("req-1", "m-1", occurred, 10L, 5L, "1.00", "USD");
+
+        String bill = "{\"provider_request_id\":\"req-1\",\"occurred_at\":\"" + occurred + "\",\"model_id\":\"m-1\","
+                + "\"amount\":\"1.004\",\"currency\":\"USD\",\"provider_row_ref\":\"bill-1\"}\n";
+        MvcResult created = postReport(bill.getBytes(StandardCharsets.UTF_8));
+        assertThat(created.getResponse().getStatus()).isEqualTo(202);
+        String reportId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText();
+        assertThat(awaitSucceeded(reportId)).contains("\"SUCCEEDED\"").contains("\"matched\":1");
+
+        String rows = mockMvc
+                .perform(get("/api/v1/admin/reconciliations/" + reportId + "/rows").param("state", "MATCHED")
+                        .cookie(sessionCookie, csrfCookie))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows.length()").value(1)).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        JsonNode detail = objectMapper.readTree(rows).get("rows").get(0).get("detail");
+        assertThat(detail.get("amountCheck").asText()).isEqualTo("OK");
+        assertThat(new BigDecimal(detail.get("localAmount").asText())).isEqualByComparingTo("1.00");
+        assertThat(detail.get("amount").asText()).isEqualTo("1.004");
+    }
+
+    @Test
+    @DisplayName("amount tolerance: an out-of-tolerance amount is flagged, never re-verdicts the row")
+    void outOfToleranceAmountKeepsTheVerdict() throws Exception {
+        // 100.00 vs 101.00 is 1% - well outside 0.5%, and large enough that the
+        // 0.01 absolute floor cannot absorb the gap.
+        seedPricedUsage("req-1", "m-1", occurred, 10L, 5L, "100.00", "USD");
+
+        String bill = "{\"provider_request_id\":\"req-1\",\"occurred_at\":\"" + occurred + "\",\"model_id\":\"m-1\","
+                + "\"amount\":\"101.00\",\"currency\":\"USD\",\"provider_row_ref\":\"bill-1\"}\n";
+        String reportId = objectMapper
+                .readTree(postReport(bill.getBytes(StandardCharsets.UTF_8)).getResponse().getContentAsString())
+                .get("id").asText();
+        assertThat(awaitSucceeded(reportId)).contains("\"matched\":1");
+
+        String rows = mockMvc
+                .perform(get("/api/v1/admin/reconciliations/" + reportId + "/rows").param("state", "MATCHED")
+                        .cookie(sessionCookie, csrfCookie))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows.length()").value(1)).andReturn().getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        assertThat(objectMapper.readTree(rows).get("rows").get(0).get("detail").get("amountCheck").asText())
+                .isEqualTo("OUT_OF_TOLERANCE");
     }
 
     @Test
@@ -707,6 +825,90 @@ class ReconciliationApiIntegrationTest {
         assertThat(lastLine.split(",")[2]).isEqualTo("149999");
     }
 
+    /** One bill line and {@code rows} local usage rows inside the window. */
+    private void seedBulkUsage(int rows) {
+        jdbc.update("""
+                INSERT INTO usage_event (id, tenant_id, virtual_key_id, project_id, provider_product_id, model_id,
+                    provider_request_id, gateway_request_id, input_tokens, output_tokens, upstream_status_code,
+                    is_complete, usage_missing, occurred_at)
+                SELECT gen_random_uuid(), :tenantId, gen_random_uuid(), gen_random_uuid(), :productId, 'm-bulk',
+                    'bulk-' || g, 'gw-bulk-' || g, 1, 1, 200, TRUE, FALSE, :occurredAt
+                FROM generate_series(1, CAST(:rows AS integer)) AS g
+                """, new MapSqlParameterSource("tenantId", TENANT_ID).addValue("productId", productId)
+                .addValue("rows", rows).addValue("occurredAt", java.sql.Timestamp.from(occurred)));
+    }
+
+    private String oneBillLine() {
+        return "{\"provider_request_id\":\"req-1\",\"occurred_at\":\"" + occurred
+                + "\",\"model_id\":\"m-1\",\"amount\":\"1.00\",\"currency\":\"USD\",\"provider_row_ref\":\"bill-1\"}\n";
+    }
+
+    private long reportRowCount(String reportId) {
+        return jdbc.queryForObject("SELECT count(*) FROM reconciliation_rows WHERE report_id = :id",
+                new MapSqlParameterSource("id", UUID.fromString(reportId)), Long.class);
+    }
+
+    @Test
+    @DisplayName("local window over the cap fails the report instead of reconciling a truncated read (#1422)")
+    void localRowCap() throws Exception {
+        // One row past ReconciliationService.MAX_LOCAL_ROWS (10 万). The read used
+        // to carry no bound, so a wide window materialised the whole tenant window
+        // on the control-plane heap before the engine saw a single line.
+        seedBulkUsage(100_001);
+        MvcResult created = postReport(oneBillLine().getBytes(StandardCharsets.UTF_8));
+        assertThat(created.getResponse().getStatus()).isEqualTo(202);
+        String reportId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText();
+
+        JsonNode report = objectMapper.readTree(awaitSucceeded(reportId));
+        // A short report would read as "nothing else happened" — the operator sees
+        // the cap instead of a silently truncated reconciliation.
+        assertThat(report.get("status").asText()).isEqualTo("FAILED");
+        assertThat(report.get("errorMessage").asText()).contains("100000").contains("上限");
+        assertThat(report.get("totalRows").isNull()).isTrue();
+        assertThat(reportRowCount(reportId)).isZero();
+        // Exactly one failure for *this* report: awaiting because `status` is
+        // written before the audit row, scoping because other reports' runs are
+        // still in flight (see awaitFailureEventCount).
+        assertThat(awaitFailureEventCount(reportId, 1))
+                .withFailMessage("expected exactly 1 RECONCILIATION_FAILED for report %s within 5s, saw %d", reportId,
+                        failureEventCount(reportId))
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("report rows are written in pages: every row survives the 500-row page boundary (#1422)")
+    void rowWritePaging() throws Exception {
+        // 1 200 unmatched local rows + 1 unmatched bill row = 1 201 detail rows,
+        // i.e. three write pages instead of the single buffered batch.
+        seedBulkUsage(1_200);
+        MvcResult created = postReport(oneBillLine().getBytes(StandardCharsets.UTF_8));
+        String reportId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText();
+
+        JsonNode report = objectMapper.readTree(awaitSucceeded(reportId));
+        assertThat(report.get("status").asText()).isEqualTo("SUCCEEDED");
+        // totalRows counts uploaded bill rows; the 1 200 unmatched locals are
+        // report rows on top of it (the write side's size is set by the window,
+        // not by the upload — which is why it needs paging).
+        assertThat(report.get("totalRows").asInt()).isEqualTo(1);
+        assertThat(report.get("unmatchedProvider").asInt()).isEqualTo(1);
+        assertThat(report.get("unmatchedLocal").asInt()).isEqualTo(1_200);
+
+        // row_no is 1..1 201 with no gap and no repeat: a dropped or replayed page
+        // shows up as a missing or duplicated number, not just a smaller count.
+        Map<String, Object> numbers = jdbc.queryForMap("""
+                SELECT count(*) AS written, count(DISTINCT row_no) AS distinct_nos,
+                       min(row_no) AS first_no, max(row_no) AS last_no
+                FROM reconciliation_rows WHERE report_id = :id
+                """, new MapSqlParameterSource("id", UUID.fromString(reportId)));
+        assertThat((Long) numbers.get("written")).isEqualTo(1_201L);
+        assertThat((Long) numbers.get("distinct_nos")).isEqualTo(1_201L);
+        assertThat((Integer) numbers.get("first_no")).isEqualTo(1);
+        assertThat((Integer) numbers.get("last_no")).isEqualTo(1_201);
+
+        // Same rows through the CSV export: a second, independent read path.
+        assertThat(performExport(reportId, null).getResponse().getHeader("X-MiQroKey-Rows")).isEqualTo("1201");
+    }
+
     private MvcResult performExport(String reportId, String state) throws Exception {
         var request = get("/api/v1/admin/reconciliations/" + reportId + "/export").cookie(sessionCookie, csrfCookie);
         if (state != null) {
@@ -803,6 +1005,38 @@ class ReconciliationApiIntegrationTest {
     private long eventCount(String action) {
         return jdbc.queryForObject("SELECT count(*) FROM admin_audit_events WHERE action = :action",
                 new MapSqlParameterSource("action", action), Long.class);
+    }
+
+    /**
+     * Failures recorded against one report, polled — same status-then-audit gap as
+     * {@link #awaitCount}, with the count scoped to {@code target_id}.
+     *
+     * <p>
+     * Scoping is the point, not decoration: a reconciliation runs on a pool thread
+     * that outlives the request that started it, so a run left over from an earlier
+     * test can write its own failure after this test's wipe. When its report row
+     * has already been dropped by that wipe the write dies on
+     * {@code reconciliation_rows_report_id_fkey} (both before and after the write
+     * paging — the parent row, not the batching, is what went missing), the
+     * catch-all calls {@code fail()}, and a second {@code RECONCILIATION_FAILED}
+     * lands in the table. A tenant-global count reads that as this test's failure;
+     * a count keyed to this report cannot.
+     */
+    private boolean awaitFailureEventCount(String reportId, long expected) throws Exception {
+        for (int i = 0; i < 25; i++) {
+            if (failureEventCount(reportId) == expected) {
+                return true;
+            }
+            Thread.sleep(200);
+        }
+        return false;
+    }
+
+    private long failureEventCount(String reportId) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM admin_audit_events
+                WHERE action = 'RECONCILIATION_FAILED' AND target_type = 'RECONCILIATION' AND target_id = :id
+                """, new MapSqlParameterSource("id", UUID.fromString(reportId)), Long.class);
     }
 
     private static byte[] gzip(byte[] input) throws Exception {

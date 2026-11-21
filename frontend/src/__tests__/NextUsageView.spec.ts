@@ -576,6 +576,36 @@ describe('NextUsageView', () => {
   // PH43: 用量趋势 answers "what did the selected window do, day by day". It was fed
   // the *table page* instead (records.items — 20 rows), so a day whose rows fell past
   // page 1 vanished from the trend.
+  // The trend must use the same four-dimension token basis as the admin view and
+  // the cost breakdown. `totalTokens` is the provider's scalar: NULL for Anthropic
+  // rows (whose input excludes cache) and an inclusive prompt count for OpenAI
+  // rows, so using it plotted different numbers for the same work depending on
+  // which protocol served it.
+  it('counts cache tokens in the token trend, regardless of the provider total', async () => {
+    mockApi.usageRecords.mockResolvedValue({
+      ...records,
+      items: [
+        {
+          ...records.items![0]!,
+          inputTokens: 10,
+          outputTokens: 20,
+          cacheReadInputTokens: 5000,
+          cacheCreationInputTokens: 300,
+          totalTokens: 30, // deliberately misleading: must not win
+          gatewayRequestId: 'gw-cache',
+        },
+      ],
+      total: 1,
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const chart = wrapper.find('[data-testid="usage-trend-chart"] svg');
+    // 10 + 20 + 5000 + 300 = 5330, not the provider's totalTokens (30).
+    expect(chart.attributes('aria-label')).toBe('趋势图：峰值 5,330');
+  });
+
   it('builds the daily trend from the whole window, not the current table page (#PH43)', async () => {
     mockApi.usageRecords.mockImplementation(twoDayWindow());
     const wrapper = mountView();
@@ -693,5 +723,256 @@ describe('NextUsageView', () => {
     expect(mockApi.listMyQuotaRules).toHaveBeenCalledTimes(2);
     expect(wrapper.findAll('[data-testid="my-quota-row"]')).toHaveLength(1);
     expect(panel.find('[data-testid="my-quota-error"]').exists()).toBe(false);
+  });
+
+  it('#PH69: a failed page change must not be silent while the pager claims the new page', async () => {
+    mockApi.usageRecords.mockResolvedValue({ ...records, total: 45 });
+    const wrapper = mountView();
+    await flushPromises();
+
+    mockApi.usageRecords.mockRejectedValueOnce(
+      new (await import('@/api/http')).ApiError({
+        type: 'about:blank',
+        status: 500,
+        code: 'INTERNAL',
+        detail: '数据库不可用',
+        requestId: 'req-records',
+        title: 'Error',
+      }),
+    );
+    await wrapper.find('[data-testid="records-next"]').trigger('click');
+    await flushPromises();
+
+    // The pager has already moved on …
+    expect(wrapper.text()).toContain('第 2 / 3 页');
+    // … while the rows on screen are still page 1's. Those two facts together are
+    // the misleading part: the panel presents page 1's rows as page 2's answer.
+    expect(wrapper.find('[data-testid="records-table"]').text()).toContain('deepseek-v4-flash');
+    // So the failure has to be legible somewhere. `recordsError` is already wired to
+    // the table's :error for exactly this, but Table.vue renders rows ahead of errors
+    // so that block is unreachable while stale rows exist — hence the page-level
+    // banner. The detail must reach the user either way.
+    const banner = wrapper.find('[data-testid="records-load-error"]');
+    expect(banner.exists()).toBe(true);
+    expect(banner.text()).toContain('数据库不可用');
+    expect(banner.text()).toContain('req-records');
+  });
+
+  it('#PH69: a failed window change must surface the summary failure too', async () => {
+    const wrapper = mountView();
+    await flushPromises();
+
+    mockApi.usageSummary.mockRejectedValueOnce(
+      new (await import('@/api/http')).ApiError({
+        type: 'about:blank',
+        status: 503,
+        code: 'UNAVAILABLE',
+        detail: '汇总服务暂时不可用',
+        requestId: 'req-summary',
+        title: 'Error',
+      }),
+    );
+    await wrapper.find('[data-testid="usage-range-7"]').trigger('click');
+    await flushPromises();
+
+    // The old window's totals are still on screen — that is deliberate (#643 keeps
+    // data visible across reloads), so the failure has to say so.
+    expect(wrapper.find('[data-testid="summary-table"]').text()).toContain('Core AI');
+    const banner = wrapper.find('[data-testid="summary-load-error"]');
+    expect(banner.exists()).toBe(true);
+    expect(banner.text()).toContain('汇总服务暂时不可用');
+    expect(banner.text()).toContain('req-summary');
+  });
+
+  // #1368: the CSV export reads the whole filtered list, so it is the one place on
+  // this screen where counting pages costs the user rows. Paging by number assumes
+  // the table holds still: an insert above the reader during the walk shifts every
+  // later page down, handing one row out twice and never reaching another — and a
+  // delete does the mirror image. The cursor is a position in the sort order, so it
+  // survives both.
+  it('#1368: the export walks nextCursor to the end instead of counting pages', async () => {
+    // jsdom's Blob has no .text(); capture the source string at construction.
+    const parts: string[] = [];
+    const RealBlob = globalThis.Blob;
+    class CapturingBlob extends RealBlob {
+      constructor(partList: BlobPart[], options?: BlobPropertyBag) {
+        super(partList, options);
+        parts.push(partList.join(''));
+      }
+    }
+    vi.stubGlobal('Blob', CapturingBlob);
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+
+    const exportRow = (providerRequestId: string, occurredAt: string) => ({
+      ...records.items![0]!,
+      occurredAt,
+      providerRequestId,
+    });
+    // The table and the trend above it read the same endpoint at mount (the trend
+    // at the same size 200 the export uses), so the walk is recorded only once the
+    // export button has been pressed.
+    let exporting = false;
+    const exportCalls: Array<{ size?: number; page?: number; before?: string }> = [];
+    const exportPages: UsageRecordPage[] = [
+      {
+        items: [
+          exportRow('req-a', '2026-09-03T08:00:00Z'),
+          exportRow('req-b', '2026-09-03T07:00:00Z'),
+        ],
+        page: 1,
+        size: 200,
+        total: 5,
+        nextCursor: 'cur-1',
+      },
+      {
+        items: [
+          exportRow('req-c', '2026-09-03T06:00:00Z'),
+          exportRow('req-d', '2026-09-03T05:00:00Z'),
+        ],
+        page: 1,
+        size: 200,
+        total: 5,
+        nextCursor: 'cur-2',
+      },
+      {
+        items: [exportRow('req-e', '2026-09-03T04:00:00Z')],
+        page: 1,
+        size: 200,
+        total: 5,
+        nextCursor: undefined,
+      },
+    ];
+    mockApi.usageRecords.mockImplementation(async (opts = {}) => {
+      if (!exporting) return records;
+      exportCalls.push(opts);
+      return exportPages.shift() ?? { items: [], page: 1, size: 200, total: 5 };
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+    exporting = true;
+    await wrapper.find('[data-testid="usage-export"]').trigger('click');
+    await flushPromises();
+    vi.unstubAllGlobals();
+
+    // Three reads for five rows, each carrying the previous response's cursor back
+    // as `before`, and stopping because that cursor ran out — not because a page
+    // count said so.
+    expect(exportCalls.map((call) => call.before)).toEqual([undefined, 'cur-1', 'cur-2']);
+    // No page number on the walk: the page number is precisely the thing that moves
+    // under a concurrent write.
+    expect(exportCalls.every((call) => call.page === undefined)).toBe(true);
+
+    // And every row of every page lands in the file, exactly once — a duplicated or
+    // dropped row is what a page-counting export produced under load.
+    const text = parts[0]!.replace(/^﻿/, '');
+    const lines = text.split('\n');
+    expect(lines).toHaveLength(6); // header + five rows
+    for (const id of ['req-a', 'req-b', 'req-c', 'req-d', 'req-e']) {
+      expect(text.split(id)).toHaveLength(2);
+    }
+  });
+  // #PH89: the CSV is the table, in a file — every other column is copied
+  // verbatim, so the 时间 column has to be the time the exporter read on screen.
+  // `occurredAt` arrives as a UTC ISO string; writing it raw means the same
+  // record says 09:30 in the table and 01:30Z in the file.
+  it('#PH89: 导出 CSV 的时间列与屏幕同口径，不写后端 UTC 串', async () => {
+    const occurredAt = '2026-09-22T01:30:00Z';
+    mockApi.usageRecords.mockResolvedValue({
+      ...records,
+      items: [{ ...records.items![0]!, occurredAt }],
+    });
+
+    // jsdom's Blob has no .text(); capture the source string at construction.
+    const parts: string[] = [];
+    const RealBlob = globalThis.Blob;
+    class CapturingBlob extends RealBlob {
+      constructor(partList: BlobPart[], options?: BlobPropertyBag) {
+        super(partList, options);
+        parts.push(partList.join(''));
+      }
+    }
+    vi.stubGlobal('Blob', CapturingBlob);
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() });
+
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.find('[data-testid="usage-export"]').trigger('click');
+    await flushPromises();
+    vi.unstubAllGlobals();
+
+    expect(parts).toHaveLength(1);
+    // The blob opens with a UTF-8 BOM so Excel reads it as UTF-8.
+    const raw = parts[0]!.split(String.fromCharCode(0xfeff)).join('');
+    const lines = raw.split('\n');
+    const header = lines[0]!.split(',');
+    expect(header[0]).toBe('"时间"');
+
+    const timeCell = lines[1]!.split(',')[0]!;
+    // Derived with local getters, so this holds in whatever zone it runs in.
+    const d = new Date(occurredAt);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const localDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const localClock = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+    expect(timeCell).toContain(localDate);
+    expect(timeCell).toContain(localClock);
+    // ...and the offset is written down. A bare local time in a file that will
+    // be read in another zone is ambiguous; this is what makes the cell an
+    // unambiguous instant again.
+    const offset = -d.getTimezoneOffset();
+    const abs = Math.abs(offset);
+    expect(timeCell).toContain(
+      `${offset < 0 ? '-' : '+'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`,
+    );
+    // The raw UTC instant must not be what leaves the console. Only meaningful
+    // where it differs from the local rendering (at UTC+0 they are the same
+    // string and asserting absence would fail against correct code).
+    if (!localDate.startsWith(occurredAt.slice(0, 10)) || localClock !== '01:30') {
+      expect(timeCell).not.toContain(occurredAt);
+    }
+  });
+
+  it('#1299: shows time per output token, derived from latency minus first byte', async () => {
+    mockApi.usageRecords.mockResolvedValue({
+      ...records,
+      items: [{ ...records.items![0]!, latencyMs: 1512, ttfbMs: 512, outputTokens: 100 }],
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    // (1512 − 512) / 100 = 10 ms per output token. TTFT answers "when did it
+    // start", this answers "how fast did the rest stream" — the row already
+    // carries both inputs, so the column is derived and needs no new collection.
+    const headers = wrapper.findAll('thead th').map((th) => th.text());
+    expect(headers).toContain('每 token');
+    expect(wrapper.text()).toContain('10.00 ms/tok');
+  });
+
+  it('#1299: a row that generated no output tokens shows a dash, not 0 ms/tok', async () => {
+    mockApi.usageRecords.mockResolvedValue({
+      ...records,
+      items: [{ ...records.items![0]!, latencyMs: 900, ttfbMs: 400, outputTokens: 0 }],
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    // 0 tokens means there is no per-token rate to report. Printing 0.00 there
+    // would claim the request was infinitely fast.
+    expect(wrapper.text()).not.toContain('ms/tok');
+  });
+
+  it('#1299: a negative streaming window (ttfb after total) is not a rate', async () => {
+    mockApi.usageRecords.mockResolvedValue({
+      ...records,
+      items: [{ ...records.items![0]!, latencyMs: 300, ttfbMs: 500, outputTokens: 50 }],
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    // Two clocks that disagree (skew, or a coalesced row reusing another
+    // attempt's ttfb) must not produce a negative rate.
+    expect(wrapper.text()).not.toContain('-4.00 ms/tok');
+    expect(wrapper.text()).not.toContain('ms/tok');
   });
 });

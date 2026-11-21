@@ -113,10 +113,18 @@ const activeColumns = computed(() => [
   { key: 'tokens', title: 'Token 数', width: '140px', align: 'right' as const },
   { key: 'cost', title: '分摊成本', width: '150px', align: 'right' as const },
   { key: 'split', title: '成本构成', minWidth: '160px' },
+  // #1203: the split above says how much of the cost each component accounts
+  // for, but a bar cannot be read to the yuan. These two columns put the two
+  // dominant components side by side as numbers, which is the question the
+  // report exists to answer ("is this model's bill mostly input or output?").
+  // They sum to the 分摊成本 column by construction (#1097 keeps parts.total()
+  // equal to the total), so a reader can add the row up by eye.
+  { key: 'inputCost', title: '输入成本', width: '130px', align: 'right' as const },
+  { key: 'outputCost', title: '输出成本', width: '130px', align: 'right' as const },
   { key: 'share', title: '占比', minWidth: '220px' },
 ]);
 
-function costNumber(value: string | number | undefined): number {
+function costNumber(value: string | number | null | undefined): number {
   return Number(value ?? 0);
 }
 
@@ -185,6 +193,34 @@ function shareLabel(group: UsageGroup): string {
 
 function formatCost(value: string | number): string {
   return `¥${Number(value).toFixed(4)}`;
+}
+
+/**
+ * One component of the row's cost, as a cell (#1203).
+ *
+ * The split is only meaningful when the group was priced at all: an unpriced
+ * group reports every component as absent, and printing `¥0.0000` there would
+ * say "this traffic cost nothing" — the exact misreading #878 exists to
+ * prevent. Same rule for a component that is genuinely zero (a model with no
+ * cache traffic): the honest cell is `—`, because 0 of a split we cannot see
+ * the rest of is not a fact worth printing.
+ *
+ * `null` therefore means "no figure to show", and the caller renders `—`.
+ */
+function costPartOf(group: UsageGroup, part: 'input' | 'output'): number | null {
+  const base =
+    group.cost?.projectAllocated != null
+      ? group.cost?.gatewayObservedParts
+      : group.cost?.upstreamPaidParts;
+  if (!base) return null; // never priced
+  const raw = base[part];
+  if (raw == null) return null; // component absent from the split
+  return Number(raw);
+}
+
+function costPartLabel(group: UsageGroup, part: 'input' | 'output'): string {
+  const value = costPartOf(group, part);
+  return value === null ? '—' : formatCost(value);
 }
 
 function formatCount(value: number): string {
@@ -300,9 +336,15 @@ const budgetFormError = ref('');
 const budgetForm = ref({ projectId: '', amount: '', alertThresholdPct: '80' });
 const editingBudget = ref<BudgetView | null>(null);
 
+// #1291: 后端把 month=YYYY-MM 解释成 **UTC 日历月**窗口
+// （AdminBudgetService.spend() → atDay(1).atStartOfDay(ZoneOffset.UTC)），
+// 告警引擎按同一个窗口评估 BUDGET_THRESHOLD。这里曾用本地 getter 造月名：
+// UTC+8 的浏览器在本地 10-01 00:00–08:00 会请求 2026-10，而那个 UTC 窗口还没开始——
+// 面板显示「已用 0 / 正常」，告警此刻评估的却仍是 2026-09。与 #1234 的前端
+// UTC 口径（lib/quota-window-usage.ts）保持一致。
 const budgetMonth = computed(() => {
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 });
 
 const budgetTotalAmount = computed(() =>
@@ -442,7 +484,7 @@ function requestRemoveBudget(budget: BudgetView) {
     run: async () => {
       try {
         // budget rows come from the server budget list, so projectId is always set
-        await api.deleteProjectBudget(budget.projectId!, budget.month);
+        await api.deleteProjectBudget(budget.projectId!, budget.month ?? undefined);
         toast.success('预算已删除');
         await loadBudgets();
       } catch (error) {
@@ -619,7 +661,7 @@ onMounted(async () => {
         </div>
         <div
           v-for="b in budgets"
-          :key="b.projectId"
+          :key="b.projectId ?? undefined"
           class="next-cost__budget-row"
           data-testid="budget-row"
         >
@@ -634,7 +676,7 @@ onMounted(async () => {
             <UiStatusBadge
               variant="pill"
               :tone="budgetLevelTone[b.level ?? ''] ?? 'neutral'"
-              :label="budgetLevelLabel[b.level ?? ''] ?? b.level"
+              :label="budgetLevelLabel[b.level ?? ''] ?? b.level ?? ''"
               :data-testid="`budget-level-${b.projectCode}`"
             />
           </div>
@@ -708,6 +750,17 @@ onMounted(async () => {
             :total="costOf(asGroup(row))"
             v-bind="costPartsOf(asGroup(row))"
           />
+        </template>
+        <!-- #1203: the two component columns. `costPartOrNull` returns null when
+             there is nothing to report — the group was never priced, or this
+             component carried no usage — and the cell then shows the same
+             lower-bound marker the rest of the report uses (#878) rather than a
+             0 that reads as "this cost nothing". -->
+        <template #inputCost="{ row }">
+          <span class="ui-num">{{ costPartLabel(asGroup(row), 'input') }}</span>
+        </template>
+        <template #outputCost="{ row }">
+          <span class="ui-num">{{ costPartLabel(asGroup(row), 'output') }}</span>
         </template>
         <template #share="{ row }">
           <div class="next-cost__share">

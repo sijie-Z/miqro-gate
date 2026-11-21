@@ -5,6 +5,7 @@ import com.miqroera.miqrokey.controlplane.AbstractControlPlaneIntegrationTest;
 import com.miqroera.miqrokey.controlplane.dto.BootstrapRequest;
 import com.miqroera.miqrokey.controlplane.dto.PasswordChangeRequest;
 import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -12,11 +13,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -51,6 +55,32 @@ class GlobalErrorSemanticsIntegrationTest {
     MockMvc mockMvc;
     @Autowired
     ObjectMapper objectMapper;
+    @Autowired
+    NamedParameterJdbcTemplate jdbc;
+
+    /**
+     * The container is shared across control-plane integration classes, and
+     * {@code /auth/bootstrap} is a one-time operation per tenant: if a previous
+     * class left its users behind, our bootstrap answers 401 instead of 201 and the
+     * whole test fails before it reaches the error semantics it is about.
+     * Child-first cleanup, scoped to the same table set the sibling integration
+     * tests use; no data from another test is needed here.
+     */
+    @BeforeEach
+    void resetState() {
+        for (String table : List.of("quota_snapshots", "cost_allocations", "usage_event", "cache_hit_event",
+                "price_snapshot", "virtual_key_models", "key_project_binding", "model_approval", "virtual_keys",
+                "project_provider_grant_models", "project_provider_grants", "unattributed_policy",
+                "upstream_credential_versions", "upstream_credentials", "plan_seats", "upstream_subscriptions",
+                "project_memberships", "team_memberships", "project_repositories", "projects", "teams",
+                "provider_products", "providers", "admin_audit_events", "user_sessions", "users")) {
+            try {
+                jdbc.update("DELETE FROM " + table, new MapSqlParameterSource());
+            } catch (Exception ignored) {
+                // Ordering above is child-first for the canonical migration set.
+            }
+        }
+    }
 
     private static Cookie cookie(MvcResult result, String name) {
         if (result.getResponse().getCookies() == null) {

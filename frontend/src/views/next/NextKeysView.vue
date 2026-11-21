@@ -620,7 +620,7 @@ async function handleRotate(key: VirtualKeyView) {
         // server contract: listed keys always carry their id
         const response = await api.rotateVirtualKey(key.id!);
         await load();
-        openReveal(response, key.name ?? '', key.modelIds ?? [], key.purpose);
+        openReveal(response, key.name ?? '', key.modelIds ?? [], key.purpose ?? undefined);
       } catch (error) {
         if (error instanceof ApiError) {
           toast.error(`${error.message}（requestId: ${error.requestId ?? '-'}）`);
@@ -725,14 +725,16 @@ async function saveRename() {
   }
 }
 
-function formatDate(iso?: string): string {
+function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutral' {
+function statusTone(
+  status: string | null | undefined,
+): 'success' | 'warning' | 'danger' | 'neutral' {
   switch (status) {
     case 'ACTIVE':
       return 'success';
@@ -825,7 +827,7 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
             <div class="next-keys__extra-projects">
               <UiCheckbox
                 v-for="p in extraProjectOptions"
-                :key="p.id"
+                :key="p.id ?? undefined"
                 :model-value="createExtraProjectIds"
                 :value="p.id!"
                 :data-testid="`create-extra-project-${p.id}`"
@@ -1047,6 +1049,15 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
           </UiTooltip>
         </template>
         <template #projectTag="{ row }">
+          <!-- #1218 (owner decision: keep the two wordings). The picker asks
+               "which project do you want to bind" so a tagless option must say
+               what to do: （需补路由标签）, per #1149. This column states where
+               an existing key is bound, so the page-wide empty-value marker
+               suffices — a label here would fight the 120px column and the
+               page's own `—` convention (modelIds, timestamps). Via the API a
+               tagless non-system project cannot exist (#1218 count: create
+               derives the tag, update rejects blanks, V4 CHECK, V53 backfill),
+               so `—` renders only if a writer outside those paths appears. -->
           <span>{{ (row as VirtualKeyView).projectTag || '—' }}</span>
           <span
             v-if="((row as VirtualKeyView).boundProjects?.length ?? 0) > 1"
@@ -1062,7 +1073,11 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
         <template #status="{ row }">
           <UiStatusBadge
             :tone="statusTone((row as VirtualKeyView).status)"
-            :label="statusLabel[(row as VirtualKeyView).status!] ?? (row as VirtualKeyView).status"
+            :label="
+              statusLabel[(row as VirtualKeyView).status ?? ''] ??
+              (row as VirtualKeyView).status ??
+              ''
+            "
           />
         </template>
         <template #cachePolicy="{ row }">
@@ -1329,7 +1344,7 @@ function statusTone(status?: string): 'success' | 'warning' | 'danger' | 'neutra
         :key-name="usageKey?.name ?? ''"
         :base-url="gatewayBaseUrl()"
         :model="usageSelectedModel"
-        :default-app="defaultAppForPurpose(usageKey?.purpose)"
+        :default-app="defaultAppForPurpose(usageKey?.purpose ?? undefined)"
         import-test-id="usage-ccswitch"
       />
 

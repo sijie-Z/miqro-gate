@@ -193,6 +193,54 @@ describe('NextCostView', () => {
     );
   });
 
+  it('#1203: shows input and output cost as columns that add up to the row total', async () => {
+    const withSplit = summary(true);
+    const g0 = withSplit.groups![0]!;
+    // input + output = 0.9 + 0.4 = 1.3 of the row's 1.5; cacheRead/cacheCreation
+    // make up the remaining 0.2 (issue #1203 asks for the two dominant ones).
+    g0.cost = {
+      ...g0.cost,
+      gatewayObservedParts: { input: 0.9, output: 0.4, cacheRead: 0.1, cacheCreation: 0.1 },
+    } as unknown as UsageCost;
+    mockApi.adminUsageSummary.mockImplementation(async (q: { groupBy?: string }) => ({
+      ...withSplit,
+      groupBy: q.groupBy ?? 'project',
+    }));
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const headers = wrapper.findAll('[data-testid="cost-table"] thead th').map((th) => th.text());
+    expect(headers).toContain('输入成本');
+    expect(headers).toContain('输出成本');
+
+    const firstRow = wrapper.findAll('[data-testid="cost-table"] tbody tr')[0]!.text();
+    expect(firstRow).toContain('¥0.9000');
+    expect(firstRow).toContain('¥0.4000');
+    // 输入 + 输出 + 缓存读 + 缓存写 must equal the 分摊成本 figure printed beside them.
+    expect(firstRow).toContain('¥1.5000');
+  });
+
+  it('#1203: an unpriced row shows the dash, not ¥0.0000, in both component columns', async () => {
+    const unpriced = summary(true);
+    // No parts at all: the group carries a total but was never broken down.
+    unpriced.groups![0]!.cost = { projectAllocated: 1.5 } as unknown as UsageCost;
+    mockApi.adminUsageSummary.mockImplementation(async (q: { groupBy?: string }) => ({
+      ...unpriced,
+      groupBy: q.groupBy ?? 'project',
+    }));
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const cells = wrapper.findAll('[data-testid="cost-table"] tbody tr')[0]!.findAll('td');
+    const texts = cells.map((c) => c.text());
+    // A zero here would claim "this cost nothing", which is the misreading #878
+    // exists to prevent; the honest cell is the same dash the report uses elsewhere.
+    expect(texts).not.toContain('¥0.0000');
+    expect(texts.filter((t) => t === '—').length).toBeGreaterThanOrEqual(2);
+  });
+
   it('#1104: a failed load shows unknown on the cost cards, not ¥0.0000', async () => {
     mockApi.adminUsageSummary.mockRejectedValue(
       new (await import('@/api/http')).ApiError({
@@ -387,6 +435,32 @@ describe('NextCostView', () => {
     await flushPromises();
 
     expect(mockApi.deleteProjectBudget).toHaveBeenCalledWith('p1', '2026-09');
+  });
+
+  /**
+   * #1291: 面板的「月」必须是后端解释这个月名时用的那个日历月。
+   * `month=YYYY-MM` 由服务端按 **UTC 日历月** 解析成窗口
+   * （AdminBudgetService.spend() → UsageStatsService.summary(from, to)），
+   * 告警引擎也在同一窗口上评估 BUDGET_THRESHOLD；而这里过去用 new Date()
+   * 的本地 getter 造月名。UTC+8 的浏览器在本地 10-01 00:00–08:00 之间会
+   * 请求 2026-10 —— 那个 UTC 窗口还没开始：面板显示 已用 0 / 正常，
+   * 而告警引擎此刻评估的是仍在跑的 2026-09。
+   *
+   * 断言本身与时区无关（该瞬时在 UTC 就是 9 月）；它在 UTC+8 下复现红，
+   * 因为那时本地月已经是 10 月。只伪造 Date，flushPromises 的 setTimeout
+   * 仍是真时钟。
+   */
+  it('#1291: 预算面板取的是 UTC 日历月，与后端窗口同口径', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-30T16:30:00Z')); // 本地(UTC+8) = 2026-10-01 00:30
+    try {
+      mountView();
+      await flushPromises();
+
+      expect(mockApi.adminBudgets).toHaveBeenCalledWith('2026-09');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows the top-consumer and cache-hit token cards (I15)', async () => {

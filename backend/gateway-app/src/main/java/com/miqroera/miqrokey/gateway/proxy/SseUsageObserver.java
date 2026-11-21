@@ -9,6 +9,7 @@ import org.springframework.core.io.buffer.DataBuffer;
 import reactor.core.publisher.Flux;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -38,10 +39,11 @@ public final class SseUsageObserver {
     private final int maxObservations;
     private final ByteArrayOutputStream lineBuffer = new ByteArrayOutputStream();
     private final ByteArrayOutputStream eventData = new ByteArrayOutputStream();
-    private final List<UsageObservation> observations = new ArrayList<>();
+    private final List<TokenBucket> observations = new ArrayList<>();
     private boolean discardingLine;
     private boolean discardingEvent;
     private boolean observationLimitReached;
+    private boolean flushed;
 
     public SseUsageObserver() {
         this(new ObjectMapper(), DEFAULT_MAX_EVENT_BYTES);
@@ -57,9 +59,43 @@ public final class SseUsageObserver {
         this.maxObservations = maxObservations;
     }
 
-    /** Passes every buffer through unchanged while observing a bounded copy. */
+    /**
+     * Passes every buffer through unchanged while observing a bounded copy.
+     *
+     * <p>
+     * The terminal stages flush the pending event: a response that ends right after
+     * its last {@code data:} line, with no trailing blank line, leaves that event
+     * undelivered, and its usage would never be observed. A provider that drops the
+     * connection mid-stream gets the same treatment so whatever was already in hand
+     * is still counted. Flushing is pure observation — it never touches the
+     * response bytes, which have already gone through {@code doOnNext} untouched.
+     * </p>
+     */
     public Flux<DataBuffer> wrap(Flux<DataBuffer> body) {
-        return body.doOnNext(this::observe);
+        return body.doOnNext(this::observe).doOnComplete(this::flushPendingEvent).doOnCancel(this::flushPendingEvent)
+                .doOnError(e -> flushPendingEvent());
+    }
+
+    /**
+     * Dispatches whatever the buffers left un-dispatched, exactly once. A
+     * half-written line is completed as if the stream had ended it, so a truncated
+     * final frame still yields its usage when the fragment happens to be
+     * well-formed JSON.
+     */
+    private void flushPendingEvent() {
+        if (flushed) {
+            return;
+        }
+        flushed = true;
+        if (discardingLine) {
+            discardingLine = false;
+            lineBuffer.reset();
+            return;
+        }
+        if (lineBuffer.size() > 0) {
+            completeLine();
+        }
+        dispatchEvent();
     }
 
     private void observe(DataBuffer buffer) {
@@ -148,22 +184,29 @@ public final class SseUsageObserver {
      * </p>
      */
     private void extractUsage(byte[] jsonBytes) {
-        if (observationLimitReached) {
-            return;
-        }
         TokenBucket bucket = parseUsageJson(objectMapper, jsonBytes);
         if (bucket.isEmpty()) {
             return;
         }
-        observations.add(new UsageObservation(bucket.inputTokens(), bucket.outputTokens(),
-                bucket.cacheCreationInputTokens(), bucket.cacheReadInputTokens(), bucket.promptTokens(),
-                bucket.completionTokens(), bucket.totalTokens(), bucket.reasoningTokens()));
-        log.debug("SSE usage metadata observed");
-
-        if (observations.size() >= maxObservations) {
-            observationLimitReached = true;
-            log.debug("SSE usage observer reached the maximum observation limit ({})", maxObservations);
+        observations.add(bucket);
+        // Bounded memory without losing the tail: provider counters are cumulative
+        // within a response, so the LAST frames are the authoritative totals. The
+        // old behaviour stopped observing at the cap, which pinned the recorded
+        // value to frame #N while the response kept going — a long stream recorded
+        // only its first tenth. Fold the two oldest frames instead (overlay is
+        // "later non-null field wins", so folding them is lossless) and keep
+        // appending; every frame after the fold is still observed.
+        while (observations.size() > maxObservations) {
+            TokenBucket folded = observations.get(0).overlay(observations.get(1));
+            observations.remove(0);
+            observations.set(0, folded);
+            if (!observationLimitReached) {
+                observationLimitReached = true;
+                log.debug("SSE usage observer reached the observation limit ({}); folding older frames",
+                        maxObservations);
+            }
         }
+        log.debug("SSE usage metadata observed");
     }
 
     /**
@@ -195,6 +238,118 @@ public final class SseUsageObserver {
      * parseable.
      * </p>
      */
+    /**
+     * Extracts usage from a response body that was too large to keep whole, using
+     * only its retained tail.
+     *
+     * <p>
+     * The tail of an oversized body is not a parsable JSON document: it starts
+     * mid-value and may end mid-value too. Rather than guessing at the document
+     * shape, this scans for the last {@code "usage"} key and parses the balanced
+     * object that follows it. Every protocol puts {@code usage} at the tail of the
+     * response, so that object is inside the window whenever the window is large
+     * enough to contain it — and if it is not, this returns
+     * {@link TokenBucket#EMPTY}, which the caller already records as "usage
+     * missing" rather than inventing a number.
+     * </p>
+     *
+     * <p>
+     * The balanced-object scan is bracket counting over the raw bytes, ignoring
+     * braces inside JSON strings and their escapes. It never interprets content —
+     * it only locates the object boundaries and hands the slice to the ordinary
+     * parser, so all the protocol-specific normalisation stays in one place.
+     * </p>
+     */
+    public static TokenBucket parseUsageTail(ObjectMapper objectMapper, byte[] tailBytes) {
+        if (tailBytes == null || tailBytes.length == 0) {
+            return TokenBucket.EMPTY;
+        }
+        int keyAt = lastIndexOf(tailBytes, "\"usage\"");
+        if (keyAt < 0) {
+            return TokenBucket.EMPTY;
+        }
+        int colonAt = keyAt + "\"usage\"".length();
+        while (colonAt < tailBytes.length && isJsonWhitespace(tailBytes[colonAt])) {
+            colonAt++;
+        }
+        if (colonAt >= tailBytes.length || tailBytes[colonAt] != ':') {
+            return TokenBucket.EMPTY;
+        }
+        int startAt = colonAt + 1;
+        while (startAt < tailBytes.length && isJsonWhitespace(tailBytes[startAt])) {
+            startAt++;
+        }
+        if (startAt >= tailBytes.length || tailBytes[startAt] != '{') {
+            return TokenBucket.EMPTY;
+        }
+        int endAt = endOfBalancedObject(tailBytes, startAt);
+        if (endAt < 0) {
+            // The window cut the object short. A truncated usage object cannot be
+            // trusted field by field: a missing output_tokens would read as "the
+            // provider never billed output", which is a wrong number, not a gap.
+            return TokenBucket.EMPTY;
+        }
+        byte[] usageObject = java.util.Arrays.copyOfRange(tailBytes, startAt, endAt + 1);
+        // parseUsageJson looks for the counters under a "usage" key (root, message,
+        // or response). The slice is the counters themselves, so wrap it in that key
+        // rather than duplicating the field extraction here:
+        // slice {"input_tokens":120,...}
+        // wrapped {"usage":{"input_tokens":120,...}}
+        byte[] prefix = "{\"usage\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] wrapped = new byte[prefix.length + usageObject.length + 1];
+        System.arraycopy(prefix, 0, wrapped, 0, prefix.length);
+        System.arraycopy(usageObject, 0, wrapped, prefix.length, usageObject.length);
+        wrapped[wrapped.length - 1] = '}';
+        return parseUsageJson(objectMapper, wrapped);
+    }
+
+    private static int endOfBalancedObject(byte[] bytes, int openAt) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = openAt; i < bytes.length; i++) {
+            byte b = bytes[i];
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (b == '\\') {
+                    escaped = true;
+                } else if (b == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (b == '"') {
+                inString = true;
+            } else if (b == '{') {
+                depth++;
+            } else if (b == '}') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int lastIndexOf(byte[] haystack, String needle) {
+        byte[] target = needle.getBytes(StandardCharsets.US_ASCII);
+        outer: for (int i = haystack.length - target.length; i >= 0; i--) {
+            for (int j = 0; j < target.length; j++) {
+                if (haystack[i + j] != target[j]) {
+                    continue outer;
+                }
+            }
+            return i;
+        }
+        return -1;
+    }
+
+    private static boolean isJsonWhitespace(byte b) {
+        return b == ' ' || b == '\t' || b == '\n' || b == '\r';
+    }
+
     public static TokenBucket parseUsageJson(ObjectMapper objectMapper, byte[] jsonBytes) {
         try {
             JsonNode root = objectMapper.readTree(jsonBytes);
@@ -286,7 +441,11 @@ public final class SseUsageObserver {
      * Returns token counters only. Event JSON and model content are never retained.
      */
     public List<UsageObservation> getObservations() {
-        return List.copyOf(observations);
+        return observations.stream()
+                .map(b -> new UsageObservation(b.inputTokens(), b.outputTokens(), b.cacheCreationInputTokens(),
+                        b.cacheReadInputTokens(), b.promptTokens(), b.completionTokens(), b.totalTokens(),
+                        b.reasoningTokens()))
+                .toList();
     }
 
     /**
