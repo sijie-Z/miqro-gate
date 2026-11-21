@@ -18,6 +18,8 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -498,7 +500,25 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                        COALESCE(SUM(rur.duration_ms), 0) AS duration_sum_ms,
                        COUNT(rur.duration_ms) AS duration_count,
                        COALESCE(SUM(rur.time_to_first_byte_ms), 0) AS ttfb_sum_ms,
-                       COUNT(rur.time_to_first_byte_ms) AS ttfb_count
+                       COUNT(rur.time_to_first_byte_ms) AS ttfb_count,
+                       -- Latency percentiles over this group's own lifecycle rows. The mean
+                       -- hides the tail (one slow call barely moves it, the p99 doubles), and
+                       -- every cloud competitor reports percentiles for that reason.
+                       -- Gated on the sample floor here rather than in Java: a p99 computed
+                       -- over a handful of rows is the second-largest value, not a tail, and
+                       -- publishing it invites a decision the data cannot support.
+                       CASE WHEN COUNT(rur.duration_ms) >= %d
+                            THEN CAST(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY rur.duration_ms) AS bigint)
+                       END AS duration_p50_ms,
+                       CASE WHEN COUNT(rur.duration_ms) >= %d
+                            THEN CAST(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY rur.duration_ms) AS bigint)
+                       END AS duration_p99_ms,
+                       CASE WHEN COUNT(rur.time_to_first_byte_ms) >= %d
+                            THEN CAST(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY rur.time_to_first_byte_ms) AS bigint)
+                       END AS ttfb_p50_ms,
+                       CASE WHEN COUNT(rur.time_to_first_byte_ms) >= %d
+                            THEN CAST(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY rur.time_to_first_byte_ms) AS bigint)
+                       END AS ttfb_p99_ms
                 FROM usage_event ue
                 %s%s%s
                 %s
@@ -510,7 +530,10 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                 zeroIfUnpriced(cacheReadPrice), zeroIfUnpriced(cacheCreationPrice),
                 unpricedColumns(inputTokens, inputPrice, outputTokens, outputPrice, cacheReadTokens, cacheReadPrice,
                         cacheCreationTokens, cacheCreationPrice),
-                FAILED_STATUS_SQL, spec.join(), wb.joins(), adjustmentJoin, LIFECYCLE_JOIN, wb.where(), spec.groupBy());
+                FAILED_STATUS_SQL, UsageStatsAggregator.MIN_PERCENTILE_SAMPLES,
+                UsageStatsAggregator.MIN_PERCENTILE_SAMPLES, UsageStatsAggregator.MIN_PERCENTILE_SAMPLES,
+                UsageStatsAggregator.MIN_PERCENTILE_SAMPLES, spec.join(), wb.joins(), adjustmentJoin, LIFECYCLE_JOIN,
+                wb.where(), spec.groupBy());
         MapSqlParameterSource params = wb.params();
         List<UsageStatsAggregator.UsageAggRow> rows = new ArrayList<>();
         jdbc.query(sql, params, rs -> {
@@ -528,7 +551,9 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                     rs.getLong("unavailable_events"), 0L);
             UsageStatsAggregator.UsageAggRow.Outcome outcome = new UsageStatsAggregator.UsageAggRow.Outcome(
                     rs.getLong("failed_requests"), rs.getLong("cancelled_requests"), rs.getLong("duration_sum_ms"),
-                    rs.getLong("duration_count"), rs.getLong("ttfb_sum_ms"), rs.getLong("ttfb_count"));
+                    rs.getLong("duration_count"), rs.getLong("ttfb_sum_ms"), rs.getLong("ttfb_count"),
+                    nullableLong(rs, "duration_p50_ms"), nullableLong(rs, "duration_p99_ms"),
+                    nullableLong(rs, "ttfb_p50_ms"), nullableLong(rs, "ttfb_p99_ms"));
             rows.add(new UsageStatsAggregator.UsageAggRow(groupKey, label, productId, modelId, level, requests, tokens,
                     rs.getBigDecimal("input_cost"), rs.getBigDecimal("output_cost"),
                     rs.getBigDecimal("cache_read_cost"), rs.getBigDecimal("cache_creation_cost"), gap, outcome));
@@ -882,6 +907,15 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
     private static Long longOrNull(JsonNode node, String field) {
         JsonNode v = node.get(field);
         return v != null && v.canConvertToLong() ? v.asLong() : null;
+    }
+
+    /**
+     * A nullable bigint column. {@code rs.getLong} returns 0 for SQL NULL, which
+     * would turn "too few samples to say" into "the median is 0 ms".
+     */
+    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
+        long value = rs.getLong(column);
+        return rs.wasNull() ? null : value;
     }
 
     private static String key(String groupKey, UUID productId, String modelId) {

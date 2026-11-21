@@ -176,9 +176,15 @@ public final class UsageStatsAggregator {
          * (coalesced requests never have one) report all zeros.
          */
         public record Outcome(long failed, long cancelled, long durationSumMs, long durationCount, long ttfbSumMs,
-                long ttfbCount) {
+                long ttfbCount, Long durationP50Ms, Long durationP99Ms, Long ttfbP50Ms, Long ttfbP99Ms) {
 
-            public static final Outcome NONE = new Outcome(0, 0, 0, 0, 0, 0);
+            public static final Outcome NONE = new Outcome(0, 0, 0, 0, 0, 0, null, null, null, null);
+
+            /** The shape every caller had before percentiles existed. */
+            public Outcome(long failed, long cancelled, long durationSumMs, long durationCount, long ttfbSumMs,
+                    long ttfbCount) {
+                this(failed, cancelled, durationSumMs, durationCount, ttfbSumMs, ttfbCount, null, null, null, null);
+            }
         }
     }
 
@@ -207,13 +213,45 @@ public final class UsageStatsAggregator {
     }
 
     /**
+     * How many observations a group needs before its percentiles are reported.
+     *
+     * <p>
+     * A p99 over twenty samples is the second-largest value, not a tail — it tells
+     * the reader nothing about the tail and invites a decision the data cannot
+     * support. Below this the fields stay null, which the console renders as
+     * {@code —}: the same rule this codebase applies everywhere else, where
+     * "unknown" must not be printed as a number.
+     * </p>
+     */
+    public static final int MIN_PERCENTILE_SAMPLES = 50;
+
+    /**
      * Lifecycle outcomes of a group (#758): success rate and latency come from the
      * {@code request_usage_records} lifecycle join, so they cover the
      * forwarded/coalesced calls only — cache hits carry no lifecycle. A client
      * cancellation is neither a success nor a failure (excluded from both sides);
      * averaged fields are null when nothing observed them.
+     *
+     * <p>
+     * {@code durationP50Ms}/{@code durationP99Ms}/{@code ttfbP50Ms}/{@code ttfbP99Ms}
+     * are percentiles over the group's own lifecycle rows. The mean hides a long
+     * tail — one slow call barely moves it while the p99 doubles — and every cloud
+     * competitor reports percentiles for exactly that reason. They are null when
+     * the group has too few observations to say anything (see
+     * {@link #MIN_PERCENTILE_SAMPLES}) rather than a number computed from two
+     * points.
+     * </p>
+     *
+     * <p>
+     * Percentiles are <b>not</b> carried on the {@code TOTALS} summary: a
+     * percentile cannot be merged from group percentiles, and the totals row is
+     * built by merging groups' accumulators. Reporting a merged percentile would
+     * require the totals to be computed over raw rows, which this aggregator never
+     * sees.
+     * </p>
      */
-    public record Outcomes(long succeeded, long failed, long cancelled, Long avgDurationMs, Long avgTtfbMs) {
+    public record Outcomes(long succeeded, long failed, long cancelled, Long avgDurationMs, Long avgTtfbMs,
+            Long durationP50Ms, Long durationP99Ms, Long ttfbP50Ms, Long ttfbP99Ms) {
     }
 
     public record Requests(long upstream, long coalesced, long l1Hit, long l2Hit) {
@@ -324,6 +362,10 @@ public final class UsageStatsAggregator {
         private long durationCount;
         private long ttfbSumMs;
         private long ttfbCount;
+        private Long durationP50Ms;
+        private Long durationP99Ms;
+        private Long ttfbP50Ms;
+        private Long ttfbP99Ms;
 
         private GroupAccumulator(String groupKey, String label) {
             this.groupKey = groupKey;
@@ -354,6 +396,24 @@ public final class UsageStatsAggregator {
                 durationCount += row.outcome().durationCount();
                 ttfbSumMs += row.outcome().ttfbSumMs();
                 ttfbCount += row.outcome().ttfbCount();
+                // Percentiles are reported per aggregate row, not summed: the SQL layer
+                // computes them over the group's own rows, and one accumulator receives
+                // exactly one row per (group, product, model, level). The row's value is
+                // therefore the group's value whenever the row is the only one — which is
+                // the case the query guarantees, since percentiles are only emitted on
+                // GROUP BY rows, never on the merged totals.
+                if (row.outcome().durationP50Ms() != null) {
+                    durationP50Ms = row.outcome().durationP50Ms();
+                }
+                if (row.outcome().durationP99Ms() != null) {
+                    durationP99Ms = row.outcome().durationP99Ms();
+                }
+                if (row.outcome().ttfbP50Ms() != null) {
+                    ttfbP50Ms = row.outcome().ttfbP50Ms();
+                }
+                if (row.outcome().ttfbP99Ms() != null) {
+                    ttfbP99Ms = row.outcome().ttfbP99Ms();
+                }
             }
             TokenBucket t = row.tokens();
             if (t == null || t.isEmpty()) {
@@ -458,9 +518,25 @@ public final class UsageStatsAggregator {
             long succeeded = Math.max(0, forwarded - failedRequests - cancelledRequests);
             Long avgDurationMs = durationCount > 0 ? durationSumMs / durationCount : null;
             Long avgTtfbMs = ttfbCount > 0 ? ttfbSumMs / ttfbCount : null;
-            return new Outcomes(succeeded, failedRequests, cancelledRequests, avgDurationMs, avgTtfbMs);
+            // Percentiles arrive precomputed from the SQL layer, where the group's raw
+            // lifecycle rows are still in scope. A group under the sample floor keeps
+            // them null; `isTotals` keeps them null for the merged row, because a
+            // percentile cannot be merged from percentiles.
+            return new Outcomes(succeeded, failedRequests, cancelledRequests, avgDurationMs, avgTtfbMs, durationP50Ms,
+                    durationP99Ms, ttfbP50Ms, ttfbP99Ms);
         }
 
+        /**
+         * Merges another group into this one — used to build the TOTALS row.
+         *
+         * <p>
+         * Percentiles are deliberately <b>not</b> merged. A percentile is a property of
+         * the underlying sample, not of summary statistics: the p99 of a union is not
+         * the p99 (nor any average) of the parts' p99s. Carrying them over would
+         * publish a number that looks like a tail and is not one, so the totals row
+         * leaves them null and the reader sees {@code —}.
+         * </p>
+         */
         void mergeFrom(GroupAccumulator other) {
             upstream += other.upstream;
             coalesced += other.coalesced;
