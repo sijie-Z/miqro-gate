@@ -132,8 +132,8 @@ class CostAllocationServiceTest {
         }).when(jdbc).query(anyString(), any(MapSqlParameterSource.class), any(RowCallbackHandler.class));
         when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.INPUT), any()))
                 .thenReturn(Optional.of(price(new BigDecimal("1.00"))));
-        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.OUTPUT), any()))
-                .thenReturn(Optional.empty());
+        // No OUTPUT price stub: the row carries zero output tokens, and a dimension
+        // with no tokens is not looked up at all — it is a known zero, not a gap.
         // 15-day window of a 30-day subscription period -> half the price.
         Instant halfFrom = Instant.parse("2026-08-01T00:00:00Z");
         Instant halfTo = Instant.parse("2026-08-16T00:00:00Z");
@@ -142,6 +142,40 @@ class CostAllocationServiceTest {
 
         assertThat(rows).hasSize(1);
         assertThat(rows.get(0).fixedCost()).isEqualByComparingTo("50.00");
+    }
+
+    @Test
+    void allocateCountsCacheTokensAtTheirOwnPrice() {
+        // Cache read/creation are separately billed dimensions — the cost report
+        // sums all four, so the allocation must too. Counting only input/output
+        // made a cache-heavy project look almost free here while the report
+        // charged for it, and the two numbers are supposed to describe one window.
+        when(subscriptionRepository.findById(SUBSCRIPTION_ID)).thenReturn(Optional.of(subscription()));
+        doAnswer(inv -> {
+            RowCallbackHandler handler = inv.getArgument(2);
+            ResultSet rs = mock(ResultSet.class);
+            when(rs.getObject("project_id")).thenReturn(PROJECT_A);
+            when(rs.getObject("product_id")).thenReturn(PRODUCT_ID);
+            when(rs.getString("model_id")).thenReturn(MODEL);
+            when(rs.getLong("input_tokens")).thenReturn(10L);
+            when(rs.getLong("output_tokens")).thenReturn(20L);
+            when(rs.getLong("cache_read_tokens")).thenReturn(1_000_000L);
+            when(rs.getLong("cache_creation_tokens")).thenReturn(0L);
+            handler.processRow(rs);
+            return null;
+        }).when(jdbc).query(anyString(), any(MapSqlParameterSource.class), any(RowCallbackHandler.class));
+        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.INPUT), any()))
+                .thenReturn(Optional.of(price(new BigDecimal("1.00"))));
+        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.OUTPUT), any()))
+                .thenReturn(Optional.of(price(new BigDecimal("2.00"))));
+        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.CACHE_READ), any()))
+                .thenReturn(Optional.of(price(new BigDecimal("0.10"))));
+
+        List<CostAllocation> rows = service.allocate(TENANT, SUBSCRIPTION_ID, from, to);
+
+        // 1M cache-read tokens at 0.10/1e6 = 0.10, plus input/output ≈ 0.00005.
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).usageCost()).isGreaterThanOrEqualTo(new BigDecimal("0.10"));
     }
 
     @Test
@@ -179,12 +213,19 @@ class CostAllocationServiceTest {
 
     private static ResultSet row(UUID projectId, UUID productId, String modelId, long input, long output)
             throws Exception {
+        return row(projectId, productId, modelId, input, output, 0L, 0L);
+    }
+
+    private static ResultSet row(UUID projectId, UUID productId, String modelId, long input, long output,
+            long cacheRead, long cacheCreation) throws Exception {
         ResultSet rs = mock(ResultSet.class);
         when(rs.getObject("project_id")).thenReturn(projectId);
         when(rs.getObject("product_id")).thenReturn(productId);
         when(rs.getString("model_id")).thenReturn(modelId);
         when(rs.getLong("input_tokens")).thenReturn(input);
         when(rs.getLong("output_tokens")).thenReturn(output);
+        when(rs.getLong("cache_read_tokens")).thenReturn(cacheRead);
+        when(rs.getLong("cache_creation_tokens")).thenReturn(cacheCreation);
         return rs;
     }
 

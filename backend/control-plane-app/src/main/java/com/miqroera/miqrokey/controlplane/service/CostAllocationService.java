@@ -129,17 +129,27 @@ public class CostAllocationService {
     }
 
     /**
-     * Usage per project: tokens (input + output) per (product, model). Only events
-     * attributed to the subscription's credentials count. Metered cost is computed
-     * per (product, model) row (prices differ per model), then accumulated per
-     * project.
+     * Usage per project: tokens per (product, model) across all four billed
+     * dimensions. Only events attributed to the subscription's credentials count.
+     * Metered cost is computed per (product, model) row (prices differ per model),
+     * then accumulated per project.
+     *
+     * <p>
+     * Cache read/creation are counted here because they are billed: the cost report
+     * sums all four dimensions, and an allocation that counted only input/output
+     * made a cache-heavy project look nearly free in one view while the other
+     * charged for it. Two numbers describing one window have to agree on what the
+     * window contained.
+     * </p>
      */
     private List<ProjectAllocation> usageByProject(UpstreamSubscription subscription, Instant from, Instant to) {
         List<UsageRow> rows = new ArrayList<>();
         jdbc.query("""
                 SELECT ue.project_id AS project_id, ue.provider_product_id AS product_id, ue.model_id AS model_id,
                        SUM(COALESCE(ue.input_tokens, ue.prompt_tokens)) AS input_tokens,
-                       SUM(COALESCE(ue.output_tokens, ue.completion_tokens)) AS output_tokens
+                       SUM(COALESCE(ue.output_tokens, ue.completion_tokens)) AS output_tokens,
+                       SUM(COALESCE(ue.cache_read_input_tokens, 0)) AS cache_read_tokens,
+                       SUM(COALESCE(ue.cache_creation_input_tokens, 0)) AS cache_creation_tokens
                 FROM usage_event ue
                 WHERE ue.tenant_id = :tenantId
                   AND ue.credential_id IN (SELECT id FROM upstream_credentials
@@ -156,7 +166,9 @@ public class CostAllocationService {
                     String modelId = rs.getString("model_id");
                     long input = rs.getLong("input_tokens");
                     long output = rs.getLong("output_tokens");
-                    rows.add(new UsageRow(projectId, productId, modelId, input, output));
+                    long cacheRead = rs.getLong("cache_read_tokens");
+                    long cacheCreation = rs.getLong("cache_creation_tokens");
+                    rows.add(new UsageRow(projectId, productId, modelId, input, output, cacheRead, cacheCreation));
                 });
         Map<UUID, ProjectAllocation> byProject = new LinkedHashMap<>();
         for (UsageRow row : rows) {
@@ -204,13 +216,22 @@ public class CostAllocationService {
 
     /** Metered cost of one project's usage at the latest price snapshots. */
     private BigDecimal usageCost(UsageRow row) {
-        BigDecimal inputPrice = price(row.productId(), row.modelId(), PriceTokenType.INPUT);
-        BigDecimal outputPrice = price(row.productId(), row.modelId(), PriceTokenType.OUTPUT);
-        BigDecimal inputCost = inputPrice.multiply(BigDecimal.valueOf(row.input())).divide(PER_MILLION, 10,
+        return dimensionCost(row, PriceTokenType.INPUT, row.input())
+                .add(dimensionCost(row, PriceTokenType.OUTPUT, row.output()))
+                .add(dimensionCost(row, PriceTokenType.CACHE_READ, row.cacheRead()))
+                .add(dimensionCost(row, PriceTokenType.CACHE_CREATION, row.cacheCreation()));
+    }
+
+    /**
+     * One dimension's cost. A dimension the row did not use costs zero whatever the
+     * price list says — that is a known zero, not a gap.
+     */
+    private BigDecimal dimensionCost(UsageRow row, PriceTokenType type, long tokens) {
+        if (tokens == 0) {
+            return BigDecimal.ZERO;
+        }
+        return price(row.productId(), row.modelId(), type).multiply(BigDecimal.valueOf(tokens)).divide(PER_MILLION, 10,
                 RoundingMode.HALF_UP);
-        BigDecimal outputCost = outputPrice.multiply(BigDecimal.valueOf(row.output())).divide(PER_MILLION, 10,
-                RoundingMode.HALF_UP);
-        return inputCost.add(outputCost);
     }
 
     /**
@@ -224,10 +245,16 @@ public class CostAllocationService {
                 .map(PriceSnapshot::unitPrice).orElse(BigDecimal.ZERO);
     }
 
-    private record UsageRow(UUID projectId, UUID productId, String modelId, long input, long output) {
+    private record UsageRow(UUID projectId, UUID productId, String modelId, long input, long output, long cacheRead,
+            long cacheCreation) {
 
+        /**
+         * Weight for the fixed-cost split: every billed token counts, including the
+         * cache dimensions. Weighting on input+output alone would hand a cache-heavy
+         * project a share smaller than the usage it actually caused.
+         */
         long tokens() {
-            return input + output;
+            return input + output + cacheRead + cacheCreation;
         }
     }
 
