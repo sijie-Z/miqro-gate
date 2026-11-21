@@ -652,6 +652,28 @@ public class ProxyController {
                     publishLifecycleComplete(ctx, modelName, requestId, startedAt, streaming, wireProtocol, signal,
                             attempt.httpStatus.get(), attempt.providerRequestId.get(), attempt.upstreamError.get(),
                             attempt.ttfb, tokens, clientCancelled, attempts.get() - 1);
+                    // A cancelled request is still billed by the provider: the tokens
+                    // were generated upstream even though the client walked away. The
+                    // normal path publishes usage only on a fully written response, so
+                    // without this the cost/quota/report surfaces recorded zero for a
+                    // request the provider charged for — and the lifecycle row right
+                    // above carried the partial token counts, leaving two tables that
+                    // disagree about one request (#1521, owner decision 2026-11-22).
+                    //
+                    // Only what was actually observed is recorded: the provider never
+                    // told us the rest, and inventing a total would be worse than
+                    // reporting a partial one marked incomplete.
+                    //
+                    // Guarded on the success path not having published: when the
+                    // buffered bytes flush and the completion block runs, that block
+                    // writes the row (marked incomplete). Writing again here would
+                    // double-book the same request.
+                    if (clientCancelled && !tokens.isEmpty() && attempt.observedTokens.get() == null) {
+                        attempt.observedTokens.set(tokens);
+                        publishUsageEvent(ctx, modelName, cacheKey, tokens, attempt.httpStatus.get(),
+                                attempt.providerRequestId.get(), requestId, clock.millis() - startMillis, false, false,
+                                clientAddressResolver.resolve(exchange.getRequest()));
+                    }
                 });
     }
 
@@ -749,8 +771,14 @@ public class ProxyController {
                                             attempt.collector.overflow());
                                 }
                                 long latencyMs = clock.millis() - startMillis;
+                                // `complete` is not "the write call returned" — a client
+                                // that walks away mid-stream still lets the buffered bytes
+                                // flush, so this branch runs with whatever arrived before
+                                // the disconnect. Recording that as complete claimed the
+                                // provider had reported a total we never saw (#1521).
+                                boolean clientLeft = attempt.ttfb.terminalSignal() == SignalType.CANCEL;
                                 publishUsageEvent(ctx, modelName, cacheKey, tokens, status,
-                                        effectiveProviderRequestId(attempt), requestId, latencyMs, true,
+                                        effectiveProviderRequestId(attempt), requestId, latencyMs, !clientLeft,
                                         successful && tokens.isEmpty(),
                                         clientAddressResolver.resolve(exchange.getRequest()));
                                 // Retention (ADR-0014 增补): the reply is fully written —

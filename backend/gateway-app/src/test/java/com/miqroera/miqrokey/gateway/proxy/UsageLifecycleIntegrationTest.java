@@ -365,6 +365,16 @@ class UsageLifecycleIntegrationTest {
         assertThat(row).containsEntry("client_cancelled", true);
         assertThat(row).containsEntry("streaming", true);
         assertThat(row.get("finalized_at")).isNotNull();
+
+        // #1521: the provider generated and billed those tokens even though the
+        // client walked away, so the cost/report surfaces must see them too — marked
+        // incomplete, because the provider never told us the rest.
+        Map<String, Object> usage = awaitUsageEventFor((String) row.get("gateway_request_id"));
+        assertThat(usage).as("a cancelled request still books a row instead of vanishing").isNotNull();
+        assertThat(usage).as("truncated by the cancel, so it is not a total").containsEntry("is_complete", false);
+        // The exact counters depend on how far the stream got before the disconnect;
+        // what matters is that the row exists and does not claim completeness.
+        assertThat(((Number) usage.get("latency_ms")).longValue()).isGreaterThanOrEqualTo(0L);
     }
 
     @Test
@@ -410,6 +420,29 @@ class UsageLifecycleIntegrationTest {
             Thread.sleep(100);
         }
         throw new AssertionError("No lifecycle row appeared within 15s");
+    }
+
+    /**
+     * The usage row for one gateway request id, or null when none is written within
+     * the wait. Null is a legitimate answer here — a path that correctly records no
+     * usage must be distinguishable from one that is merely slow.
+     */
+    private Map<String, Object> awaitUsageEventFor(String gatewayRequestId) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            usageEventBus.flush();
+            var rows = jdbc.queryForList("""
+                    SELECT * FROM usage_event
+                    WHERE tenant_id = :tenantId AND gateway_request_id = :gid
+                    ORDER BY occurred_at DESC LIMIT 1
+                    """, new MapSqlParameterSource().addValue("tenantId", GatewayTestKeys.TENANT_ID).addValue("gid",
+                    gatewayRequestId));
+            if (!rows.isEmpty()) {
+                return rows.get(0);
+            }
+            Thread.sleep(100);
+        }
+        return null;
     }
 
     /** Counts fixture-tenant lifecycle rows that started at or after the mark. */
