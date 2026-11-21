@@ -1,5 +1,12 @@
-# OSSF Scorecard — supply-chain security posture, weekly + on PRs touching
-# workflow/security files. Publishes results to the Security dashboard.
+# OSSF Scorecard — supply-chain security posture, weekly + on every push to
+# main. Publishes results to the Security dashboard.
+#
+# No pull_request trigger: the action refuses to run outside the default
+# branch ("Only the default branch main is supported."), so every PR against
+# main showed a red check that could never pass. That is not a signal about
+# the PR — it was a permanent false negative that also made "all checks green
+# before merge" unsatisfiable. Coverage is unchanged: the main-branch push and
+# the weekly schedule both still upload SARIF.
 name: Scorecard supply-chain security
 on:
   workflow_dispatch:
@@ -7,11 +14,6 @@ on:
     - cron: "23 4 * * 1" # weekly, Monday ~12:23 CST
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/**"
-      - "deploy/security/**"
 
 permissions: read-all
 
