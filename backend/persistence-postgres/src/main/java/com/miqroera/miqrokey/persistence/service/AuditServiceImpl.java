@@ -105,6 +105,14 @@ public class AuditServiceImpl implements AuditService {
     @Transactional
     public void record(UUID tenantId, UUID actorId, String action, String targetType, UUID targetId,
             String changeSummary, String requestId) {
+        record(tenantId, actorId, action, targetType, targetId, changeSummary, requestId,
+                AdminAuditEvent.RESULT_SUCCESS);
+    }
+
+    @Override
+    @Transactional
+    public void record(UUID tenantId, UUID actorId, String action, String targetType, UUID targetId,
+            String changeSummary, String requestId, String result) {
 
         // #362: fixed to microseconds BEFORE hashing and persisting. Windows-class
         // clocks expose 100 ns ticks, and pgjdbc rounds sub-microsecond digits
@@ -147,8 +155,11 @@ public class AuditServiceImpl implements AuditService {
         byte[] currentHash = computeEventHash(id, tenantId, actorId, action, targetType, targetId, normalizedSummary,
                 boundedRequestId, now, previousHash);
 
+        // The outcome is carried on the row but NOT into the hash: the chain proves
+        // who did what and when, and folding the result in would invalidate every
+        // row written before this column existed. See AdminAuditEvent's javadoc.
         AdminAuditEvent event = new AdminAuditEvent(id, tenantId, actorId, action, targetType, targetId,
-                normalizedSummary, null, boundedRequestId, previousHash, currentHash, now, 0L);
+                normalizedSummary, null, boundedRequestId, previousHash, currentHash, now, 0L, result);
         // chainPosition == 0 is a placeholder — the database assigns the real
         // value via DEFAULT nextval('admin_audit_events_chain_seq') on INSERT.
         repository.insert(event);

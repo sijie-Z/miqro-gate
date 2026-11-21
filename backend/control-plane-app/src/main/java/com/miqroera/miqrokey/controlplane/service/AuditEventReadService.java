@@ -106,7 +106,8 @@ public class AuditEventReadService {
             decorated.add(new AuditEventView(event.id(), event.actorId(), event.actorName(), event.action(),
                     event.targetType(), event.targetId(), event.changeSummary(), event.createdAt(),
                     event.chainPosition(),
-                    event.targetId() == null ? null : names.get(event.targetType() + ":" + event.targetId())));
+                    event.targetId() == null ? null : names.get(event.targetType() + ":" + event.targetId()),
+                    event.result()));
         }
         return decorated;
     }
@@ -135,7 +136,7 @@ public class AuditEventReadService {
             decorated.add(new AuditEventView(event.id(), event.actorId(),
                     event.actorId() == null ? null : names.get(event.actorId()), event.action(), event.targetType(),
                     event.targetId(), event.changeSummary(), event.createdAt(), event.chainPosition(),
-                    event.targetName()));
+                    event.targetName(), event.result()));
         }
         return decorated;
     }
@@ -263,5 +264,5 @@ public class AuditEventReadService {
     private static final RowMapper<AuditEventView> ROW_MAPPER = (rs, rowNum) -> new AuditEventView(
             (UUID) rs.getObject("id"), (UUID) rs.getObject("actor_id"), null, rs.getString("action"),
             rs.getString("target_type"), (UUID) rs.getObject("target_id"), rs.getString("change_summary"),
-            rs.getTimestamp("created_at").toInstant(), rs.getLong("chain_position"), null);
+            rs.getTimestamp("created_at").toInstant(), rs.getLong("chain_position"), null, rs.getString("result"));
 }
