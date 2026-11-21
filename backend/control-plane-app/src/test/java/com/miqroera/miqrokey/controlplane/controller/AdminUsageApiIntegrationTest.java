@@ -420,6 +420,61 @@ class AdminUsageApiIntegrationTest {
     }
 
     @Test
+    @DisplayName("latency percentiles are reported once the group has enough samples, and are null below the floor")
+    void latencyPercentilesRespectTheSampleFloor() throws Exception {
+        fx.insertCatalogAndGrant();
+        UUID ownKey = fx.createOwnKey();
+        Instant t = Instant.now().minusSeconds(300);
+
+        // 100 calls: durations 1..100 ms. The median is ~50, the p99 ~99 — values the
+        // mean cannot express, and that a short sample could not support either.
+        for (int i = 1; i <= 100; i++) {
+            String gid = "greq-pct-" + i;
+            fx.insertUsageWithGatewayId(ownKey, "chatcmpl-pct-" + i, gid, 100L, 10L, MODEL, t);
+            fx.insertLifecycle(ownKey, gid, "SUCCEEDED", (long) i, (long) i, t);
+        }
+
+        MvcResult r = mockMvc.perform(get("/api/v1/admin/usage/summary").param("groupBy", "MODEL").cookie(adminSession))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode outcomes = objectMapper.readTree(r.getResponse().getContentAsString()).path("groups").get(0)
+                .path("outcomes");
+        long p50 = outcomes.path("durationP50Ms").asLong();
+        long p99 = outcomes.path("durationP99Ms").asLong();
+        Assertions.assertThat(p50).as("median of 1..100").isBetween(45L, 55L);
+        Assertions.assertThat(p99).as("p99 of 1..100 must be in the tail, far above the median").isGreaterThan(p50)
+                .isGreaterThanOrEqualTo(95L);
+
+        // The totals row cannot report percentiles: a percentile is not mergeable from
+        // group percentiles, so it stays absent rather than showing a plausible lie.
+        JsonNode totalsOutcomes = objectMapper.readTree(r.getResponse().getContentAsString()).path("totals")
+                .path("outcomes");
+        Assertions.assertThat(totalsOutcomes.path("durationP99Ms").isNull()).as("totals must not invent a p99")
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("a group below the sample floor reports no percentiles at all")
+    void percentilesAreNullBelowTheSampleFloor() throws Exception {
+        fx.insertCatalogAndGrant();
+        UUID ownKey = fx.createOwnKey();
+        Instant t = Instant.now().minusSeconds(300);
+
+        // Three samples: a "p99" here is just the largest of three, not a tail.
+        for (int i = 1; i <= 3; i++) {
+            String gid = "greq-few-" + i;
+            fx.insertUsageWithGatewayId(ownKey, "chatcmpl-few-" + i, gid, 100L, 10L, MODEL, t);
+            fx.insertLifecycle(ownKey, gid, "SUCCEEDED", (long) i, (long) i, t);
+        }
+
+        MvcResult r = mockMvc.perform(get("/api/v1/admin/usage/summary").param("groupBy", "MODEL").cookie(adminSession))
+                .andExpect(status().isOk()).andReturn();
+        JsonNode outcomes = objectMapper.readTree(r.getResponse().getContentAsString()).path("groups").get(0)
+                .path("outcomes");
+        Assertions.assertThat(outcomes.path("durationP99Ms").isNull()).as("too few samples to claim a tail").isTrue();
+        Assertions.assertThat(outcomes.path("durationP50Ms").isNull()).isTrue();
+    }
+
+    @Test
     @DisplayName("groupBy=PRODUCT carries success rate and average latency from the lifecycle (#758)")
     void productGroupByCarriesOutcomes() throws Exception {
         fx.insertCatalogAndGrant();

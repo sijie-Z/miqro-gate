@@ -303,6 +303,12 @@ interface BreakdownRow {
   /** Percent (0–100) over decided calls; null when nothing was decided yet. */
   successRate: number | null;
   avgLatencyMs: number | null;
+  /**
+   * Tail latency (p99). The mean barely moves when a few calls are slow, so it
+   * cannot answer "are the worst calls getting worse" — this can. Null when the
+   * group has too few observations for a tail to mean anything.
+   */
+  p99LatencyMs: number | null;
   share: number;
 }
 
@@ -331,6 +337,7 @@ const breakdownRows = computed<BreakdownRow[]>(() => {
         costCaveat: costGapNote(g) ?? '',
         successRate: decided > 0 ? (succeeded / decided) * 100 : null,
         avgLatencyMs: g.outcomes?.avgDurationMs ?? null,
+        p99LatencyMs: g.outcomes?.durationP99Ms ?? null,
         share: shareBase > 0 ? ((useCost ? cost : tokens) / shareBase) * 100 : 0,
       };
     })
@@ -348,6 +355,13 @@ const breakdownColumns = computed(() => [
   {
     key: 'avgLatencyMs',
     title: '平均延迟',
+    width: '100px',
+    align: 'right' as const,
+    sortable: true,
+  },
+  {
+    key: 'p99LatencyMs',
+    title: 'P99 延迟',
     width: '100px',
     align: 'right' as const,
     sortable: true,
@@ -1486,6 +1500,11 @@ onMounted(() => {
         <template #avgLatencyMs="{ row }">
           <span class="ui-num">{{
             fmtDuration((row as unknown as BreakdownRow).avgLatencyMs)
+          }}</span>
+        </template>
+        <template #p99LatencyMs="{ row }">
+          <span class="ui-num">{{
+            fmtDuration((row as unknown as BreakdownRow).p99LatencyMs)
           }}</span>
         </template>
         <template #share="{ row }">

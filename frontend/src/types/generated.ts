@@ -4396,6 +4396,14 @@ export interface components {
             avgDurationMs?: number | null;
             /** Format: int64 */
             avgTtfbMs?: number | null;
+            /** Format: int64 */
+            durationP50Ms?: number | null;
+            /** Format: int64 */
+            durationP99Ms?: number | null;
+            /** Format: int64 */
+            ttfbP50Ms?: number | null;
+            /** Format: int64 */
+            ttfbP99Ms?: number | null;
         };
         Requests: {
             /** Format: int64 */
