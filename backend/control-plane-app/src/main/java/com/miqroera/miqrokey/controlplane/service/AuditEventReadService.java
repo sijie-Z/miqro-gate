@@ -63,7 +63,7 @@ public class AuditEventReadService {
         }
         List<AuditEventView> events = jdbc.query("""
                 SELECT id, tenant_id, actor_id, action, target_type, target_id, change_summary, created_at,
-                       chain_position
+                       chain_position, result
                 FROM admin_audit_events
                 WHERE %s
                 ORDER BY chain_position DESC
