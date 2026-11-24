@@ -217,7 +217,14 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
 - `cache_level`（`UPSTREAM|COALESCED|L1_HIT|L2_HIT`，默认 `UPSTREAM`）
 - 六类 Token 列（`input/output/cache_creation_input/cache_read/prompt/completion/total/reasoning`），**可为 NULL**：缓存命中无 usage
 - `latency_ms`、`upstream_status_code`、`cache_key bytea`
-- `is_complete boolean`、`usage_missing boolean`（上游未返回 usage 时标记，用量记 0）
+- `is_complete boolean`、`usage_missing boolean`
+  - `usage_missing` 为真时，六类 Token 列**保持 NULL**（不是 0）——「上游没告诉我们用了多少」与「用了 0」是两个不同的事实，写成 0 会让未知读成免费（§6.2 的既有纪律）。
+  - ⚠️ **`usage_missing` 一个布尔混装三种情况**（#1522，2026-11-22 owner 拍板「当前版本接受混装，仅文档登记」）：
+    ① 上游确实没返回 usage（如 OpenAI Chat 流式未带 `stream_options.include_usage`）；
+    ② 网关主动放弃收集（响应体超过收集上限）；
+    ③ 上游给了但解析失败（字段形状不符）。
+    **读这一列时不能假定只有情况①**。反过来更要注意：观察上限截断、后帧零值覆盖这类「错误的非空」bucket **不会**置此列，所以只看 `usage_missing` 无法发现那类错账。
+    拆分需要新增可观测面（列或指标），已登记为独立待办。
 - `client_ip varchar(45)`（V52，#605：调用方地址——传输层对端，或可信代理名单下 `X-Forwarded-For` 最右非可信跳；可为 NULL）
 - `client_ip` 之后的 **CAA 归属列（V54，#633；V72 增候选基数）**，全部可空、存量行 NULL：
   - `session_id varchar(64)`（Agent 会话标识，源自 `X-Claude-Code-Session-Id`，超长/畸形即丢弃）
