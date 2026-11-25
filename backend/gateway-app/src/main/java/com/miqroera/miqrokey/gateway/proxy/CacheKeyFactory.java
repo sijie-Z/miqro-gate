@@ -146,6 +146,8 @@ public final class CacheKeyFactory {
         String scope = semanticScope(root);
         String normalized = scope.isEmpty() ? normalize(root) : scope;
         String canonical = ctx.tenantId() + "|" + ctx.projectId() + "|" + ctx.key().keyId() + "|" + ctx.productId()
+                + "|"
+                + (ctx.binding() == null || ctx.binding().credentialId() == null ? "" : ctx.binding().credentialId())
                 + "|" + (modelName == null ? "" : modelName) + "|"
                 + (ctx.key().purpose() == null ? "" : ctx.key().purpose()) + "|"
                 + (streamFlag(root) ? "stream=1" : "stream=0") + "|" + "family="

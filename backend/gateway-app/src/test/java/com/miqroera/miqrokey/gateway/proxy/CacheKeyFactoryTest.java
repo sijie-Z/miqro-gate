@@ -2,6 +2,7 @@ package com.miqroera.miqrokey.gateway.proxy;
 
 import tools.jackson.databind.ObjectMapper;
 import com.miqroera.miqrokey.domain.cache.CacheKey;
+import com.miqroera.miqrokey.domain.route.RouteSnapshot;
 import com.miqroera.miqrokey.gateway.vkey.AuthContext;
 import com.miqroera.miqrokey.spi.ProtocolFamily;
 import com.miqroera.miqrokey.testing.GatewayTestKeys;
@@ -38,6 +39,32 @@ class CacheKeyFactoryTest {
      * dimension itself — the chat endpoint's family (#1236).
      */
     private static final ProtocolFamily CHAT_FAMILY = ProtocolFamily.OPENAI_CHAT_COMPLETIONS;
+
+    @Test
+    @DisplayName("upstream credential is a key dimension: a rebound key must not read the old credential's answer")
+    void credentialChangesTheKey() {
+        byte[] body = json("{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+
+        // Same tenant, project, key, product and model — the two contexts differ ONLY
+        // in which upstream credential the binding routes to. That is a real state:
+        // an admin disables a grant and creates a replacement with another
+        // credential_id, so without this dimension the cache key is byte-identical and
+        // an answer produced under credential A is replayed to a request the operator
+        // routed to credential B (a wrong-account answer).
+        GatewayTestKeys.KeyFixture fixture = GatewayTestKeys.MULTI_BOUND_KEY;
+        RouteSnapshot.KeyRecord keyRecord = fixture.keyRecord(GatewayTestKeys.TENANT_ID);
+        RouteSnapshot.BindingRecord original = fixture.bindingRecord();
+        RouteSnapshot.BindingRecord rebound = new RouteSnapshot.BindingRecord(original.keyId(), original.projectId(),
+                original.projectTag(), GatewayTestKeys.OTHER_CREDENTIAL_ID, original.productId(), original.grantId());
+
+        AuthContext bound = new AuthContext(keyRecord, original, java.util.Set.copyOf(fixture.models()),
+                GatewayTestKeys.snapshot("http://mock.example", fixture));
+        AuthContext reboundCtx = new AuthContext(keyRecord, rebound, java.util.Set.copyOf(fixture.models()),
+                GatewayTestKeys.snapshot("http://mock.example", fixture));
+
+        assertThat(factory.compute(bound, "m", body, CHAT_FAMILY))
+                .isNotEqualTo(factory.compute(reboundCtx, "m", body, CHAT_FAMILY));
+    }
 
     @Test
     @DisplayName("wire protocol family is a key dimension (#1236)")
