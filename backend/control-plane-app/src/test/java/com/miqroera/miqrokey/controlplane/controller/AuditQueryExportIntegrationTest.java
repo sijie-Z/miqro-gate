@@ -309,8 +309,12 @@ class AuditQueryExportIntegrationTest {
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(csv).startsWith(String.valueOf((char) 0xFEFF))
                 .contains("created_at,action,target_type," + "target_id,actor_id,change_summary,chain_position\n");
-        // All four tenant rows + header; the foreign tenant row is absent.
-        assertThat(csv.lines().count()).isEqualTo(5);
+        // Four seeded tenant rows + header, plus the AUDIT_EVENTS_EXPORT event the
+        // FIRST export call in this test wrote (the export audits itself, and the
+        // second call reads what the first one recorded). The foreign tenant row is
+        // absent.
+        assertThat(csv.lines().count()).isEqualTo(6);
+        assertThat(csv).contains("AUDIT_EVENTS_EXPORT");
         assertThat(csv).doesNotContain("foreign");
         // Comma/quote-laden JSON summary is present in one properly formed data line.
         assertThat(csv).contains("has, comma and");

@@ -100,6 +100,52 @@ class UsageDeletionCascadeIndexIntegrationTest {
     }
 
     @Test
+    @DisplayName("删除同窗口的 usage_event 时一并删除 cache_hit_event，窗口不会只剩命中")
+    void deletionAlsoRemovesCacheHitEventsInTheWindow() {
+        // Cache hits are merged into the usage totals (AdminUsageStatsService /
+        // UsageStatsService), so leaving them behind meant a "deleted" window still
+        // reported every cache hit and its saved-token valuation — the operator saw
+        // the window shrink, not disappear.
+        jdbc.update("""
+                INSERT INTO cache_hit_event (id, tenant_id, cache_key, virtual_key_id, project_id,
+                    provider_product_id, level, occurred_at, gateway_request_id)
+                SELECT md5('ph27-cache-win-' || i)::uuid, :tenantId, md5('ph27-ck-win-' || i)::bytea,
+                       '1e000000-0000-4000-8000-0000000000f1', '1e000000-0000-4000-8000-0000000000f2',
+                       '1e000000-0000-4000-8000-0000000000f3', 'L1_HIT',
+                       CAST(:occurredAt AS timestamptz) + (i || ' seconds')::interval, 'ph27-cache-gw-win-' || i
+                  FROM generate_series(1, 5) i
+                """, new MapSqlParameterSource("tenantId", TENANT).addValue("occurredAt",
+                java.sql.Timestamp.from(WINDOW_FROM.plusSeconds(7200))));
+        // One hit outside the window must survive.
+        jdbc.update("""
+                INSERT INTO cache_hit_event (id, tenant_id, cache_key, virtual_key_id, project_id,
+                    provider_product_id, level, occurred_at, gateway_request_id)
+                VALUES (md5('ph27-cache-out')::uuid, :tenantId, md5('ph27-ck-out')::bytea,
+                       '1e000000-0000-4000-8000-0000000000f1', '1e000000-0000-4000-8000-0000000000f2',
+                       '1e000000-0000-4000-8000-0000000000f3', 'L1_HIT', :occurredAt, 'ph27-cache-gw-out')
+                """,
+                new MapSqlParameterSource("tenantId", TENANT).addValue("occurredAt", java.sql.Timestamp.from(OUTSIDE)));
+
+        long inWindowBefore = countCacheHits("ph27-cache-gw-win-%");
+        long outsideBefore = countCacheHits("ph27-cache-gw-out%");
+        assertThat(inWindowBefore).isEqualTo(5);
+        assertThat(outsideBefore).isEqualTo(1);
+
+        deleteWindowEvents();
+
+        // Every in-window hit is gone; the out-of-window one is untouched.
+        assertThat(countCacheHits("ph27-cache-gw-win-%")).isZero();
+        assertThat(countCacheHits("ph27-cache-gw-out%")).isEqualTo(1);
+    }
+
+    private long countCacheHits(String gatewayRequestIdPattern) {
+        Long n = jdbc.queryForObject(
+                "SELECT count(*) FROM cache_hit_event WHERE tenant_id = :tenantId AND gateway_request_id LIKE :p",
+                new MapSqlParameterSource("tenantId", TENANT).addValue("p", gatewayRequestIdPattern), Long.class);
+        return n == null ? 0L : n;
+    }
+
+    @Test
     @DisplayName("删除 2000 行 usage_event 不得对 usage_adjustments 逐行全表扫描")
     void deletionDoesNotSeqScanAdjustmentsPerRow() {
         long probeBaseline = seqScans("usage_adjustments");
@@ -276,8 +322,8 @@ class UsageDeletionCascadeIndexIntegrationTest {
      */
     private void reset() {
         MapSqlParameterSource tenant = new MapSqlParameterSource("tenantId", TENANT);
-        for (String table : List.of("usage_adjustments", "usage_deletions", "export_tasks", "usage_event",
-                "admin_audit_events", "users")) {
+        for (String table : List.of("usage_adjustments", "usage_deletions", "export_tasks", "cache_hit_event",
+                "usage_event", "admin_audit_events", "users")) {
             jdbc.update("DELETE FROM " + table + " WHERE tenant_id = :tenantId", tenant);
         }
         jdbc.update("DELETE FROM tenants WHERE id = :tenantId", tenant);

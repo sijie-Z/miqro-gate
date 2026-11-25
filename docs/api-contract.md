@@ -696,6 +696,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | `GET /api/v1/admin/usage-deletions?limit` | 最近请求列表（永不返回 token） |
 
 - 删除是物理且永久的（无软删除）；执行后写 `USAGE_DELETE` 审计事件，审计链本身永不删除。
+- **删除范围**：`usage_event` **与** `cache_hit_event` 同窗口一并删除。用量视图把两者合并计入（`AdminUsageStatsService` / `UsageStatsService`），只删前者的结果是"已删除"的窗口仍然报出每一次缓存命中和它的节省估值——操作者看到的是窗口缩小，而不是消失。`usage_adjustments` 经外键级联。
 - token 仅存 SHA-256 哈希；错误 token → `403 DELETION_TOKEN_INVALID`；确认窗口 1 小时 → `410 DELETION_EXPIRED`；重复确认 → `409 DELETION_NOT_CONFIRMABLE`。
 - **GC（F06）**：定时物理清理过期删除请求（同调度属性）——`PENDING_CONFIRMATION`/`CONFIRMED`/`EXPIRED` 且超过 `expires_at` 的行被删除；`EXECUTED` 行**永久保留**（执行审计，与 G4.4「请求本身与审计链保留」一致）。
 - 窗口 ≤ 93 天；`TIME_RANGE_INVALID` / `TIME_RANGE_TOO_WIDE`（400）。
