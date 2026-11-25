@@ -164,6 +164,36 @@ class VirtualKeyServiceTest {
     }
 
     @Test
+    void createRejectsAnExpiryAlreadyInThePast() {
+        // A key minted already dead fails on its very first request, which reads as
+        // "the product is broken" rather than "your date was wrong" — and is almost
+        // always seconds passed where millis were meant.
+        assertThatThrownBy(
+                () -> service.create(user, requestExpiringAt("k", Instant.now().minusSeconds(60)), "req"))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getCode()).isEqualTo("EXPIRY_IN_PAST");
+                });
+        verify(keyRepository, never()).insert(any());
+    }
+
+    @Test
+    void createStoresTheExpiryWhenItIsInTheFuture() {
+        Instant deadline = Instant.now().plus(Duration.ofDays(30));
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(TENANT, TAG)));
+        when(grantRepository.findById(GRANT_ID)).thenReturn(Optional.of(activeGrant()));
+        when(membershipRepository.exists(PROJECT_ID, USER_ID)).thenReturn(true);
+        when(grantRepository.findModelIds(GRANT_ID)).thenReturn(Set.of());
+        when(keyCrypto.generate(TENANT, TAG)).thenReturn(material());
+
+        service.create(user, requestExpiringAt("k", deadline), "req");
+
+        ArgumentCaptor<VirtualKey> inserted = ArgumentCaptor.forClass(VirtualKey.class);
+        verify(keyRepository).insert(inserted.capture());
+        assertThat(inserted.getValue().expiresAt()).isEqualTo(deadline);
+    }
+
+    @Test
     void createRejectsProjectOutsideTenant() {
         when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(OTHER_TENANT, TAG)));
 
@@ -599,6 +629,11 @@ class VirtualKeyServiceTest {
     private static CreateVirtualKeyRequest request(String name, List<String> models) {
         return new CreateVirtualKeyRequest(name, PROJECT_ID, null, PRODUCT_ID, GRANT_ID, VirtualKeyPurpose.CLAUDE_CODE,
                 models, null);
+    }
+
+    private static CreateVirtualKeyRequest requestExpiringAt(String name, Instant expiresAt) {
+        return new CreateVirtualKeyRequest(name, PROJECT_ID, null, PRODUCT_ID, GRANT_ID, VirtualKeyPurpose.CLAUDE_CODE,
+                List.of(), null, expiresAt);
     }
 
     private VirtualKey key(String name, VirtualKeyStatus status, Instant revokedAt) {

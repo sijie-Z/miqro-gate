@@ -4,6 +4,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.miqroera.miqrokey.controlplane.AbstractControlPlaneIntegrationTest;
 import com.miqroera.miqrokey.controlplane.dto.BootstrapRequest;
 import com.miqroera.miqrokey.controlplane.dto.PasswordChangeRequest;
+import com.miqroera.miqrokey.controlplane.service.AlertRuleService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -129,6 +130,24 @@ class AlertRuleInputValidationTest {
         body.put("threshold", 0.5);
         body.put("dedupeMinutes", 60);
         return body;
+    }
+
+    @Test
+    @DisplayName("every type the service accepts is also accepted by the CHECK constraint")
+    void everyAcceptedTypePassesTheDatabaseConstraint() throws Exception {
+        // The two lists are maintained in different places — Java in
+        // AlertRuleService.RULE_TYPES, SQL in whichever migration last rebuilt
+        // alert_rules_type_check. A migration that rebuilds the constraint from an
+        // older copy silently drops the types added in between, and every insert of
+        // one then fails as a 409 at runtime while the service still accepts it
+        // (exactly what V81 did to USAGE_QUEUE_SATURATION, UPSTREAM_RATE_LIMITED and
+        // KEY_REQUEST_RATE). Asking the database and the API the same question keeps
+        // the two honest.
+        for (String type : AlertRuleService.RULE_TYPES) {
+            Map<String, Object> body = validBody();
+            body.put("type", type);
+            create(body).andExpect(status().isOk());
+        }
     }
 
     @Test
