@@ -14,6 +14,13 @@ import java.time.Instant;
  */
 public final class QuotaGate {
 
+    /**
+     * Floor for {@code Retry-After}: the enforcement evaluator cycle plus the
+     * snapshot refresh that publishes a cleared verdict. A smaller value would tell
+     * a well-behaved client to retry while the block is still in the snapshot.
+     */
+    static final long MIN_RETRY_AFTER_SECONDS = 90;
+
     private QuotaGate() {
     }
 
@@ -36,11 +43,21 @@ public final class QuotaGate {
     }
 
     /**
-     * Seconds until the window rolls over (never below 1). Clients and retry
-     * libraries honour this instead of hammering a blocked key — the same "back off
-     * until reset" contract the comparable gateways advertise.
+     * Seconds until the window rolls over.
+     *
+     * <p>
+     * A blocked key is released by the enforcement evaluator on its next cycle plus
+     * the snapshot refresh that publishes the cleared verdict — up to about 90
+     * seconds with the shipped defaults. When the window end is already in the past
+     * (the block outlived its window while the snapshot still carries it),
+     * {@code Math.max(1, ...)} used to advertise {@code Retry-After: 1}: a client
+     * honouring the header would retry within a second and be refused again,
+     * repeatedly, for the whole release lag. Reporting the real worst case makes
+     * the header something a compliant client can actually act on.
+     * </p>
      */
-    private static long retryAfterSeconds(Instant until) {
-        return Math.max(1, Duration.between(Instant.now(), until).getSeconds());
+    static long retryAfterSeconds(Instant until) {
+        long computed = Duration.between(Instant.now(), until).getSeconds();
+        return Math.max(MIN_RETRY_AFTER_SECONDS, computed);
     }
 }
