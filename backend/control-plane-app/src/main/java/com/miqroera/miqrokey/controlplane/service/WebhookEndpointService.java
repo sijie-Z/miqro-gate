@@ -55,10 +55,11 @@ public class WebhookEndpointService {
     private final AuditService auditService;
 
     public WebhookEndpointService(NamedParameterJdbcTemplate jdbc, KeyEncryptionProvider keyEncryptionProvider,
-            UpstreamTargetValidator controlPlaneTargetValidator, AuditService auditService) {
+            @org.springframework.beans.factory.annotation.Qualifier("webhookTargetValidator") UpstreamTargetValidator targetValidator,
+            AuditService auditService) {
         this.jdbc = jdbc;
         this.keyEncryptionProvider = keyEncryptionProvider;
-        this.targetValidator = controlPlaneTargetValidator;
+        this.targetValidator = targetValidator;
         this.auditService = auditService;
     }
 
