@@ -99,6 +99,25 @@ public class AlertEventDispatcher {
     }
 
     /**
+     * Virtual-key expiring, mirroring {@link #notifyConsumerKeyExpiring}: same
+     * per-(key, day) dedupe, same opt-in rule semantics. Fires once a day while the
+     * key is inside the look-ahead window rather than once ever — a single email an
+     * operator misses would otherwise mean the key expires silently.
+     */
+    public void notifyVirtualKeyExpiring(UUID tenantId, String keyId, String name, java.time.Instant expiresAt) {
+        List<AlertRuleService.AlertRule> rules = enabledRulesOfType(tenantId, "VIRTUAL_KEY_EXPIRING");
+        if (rules.isEmpty()) {
+            return;
+        }
+        String dedupeKey = "VIRTUAL_KEY_EXPIRING:" + keyId + ":" + java.time.LocalDate.now();
+        Map<String, Object> details = Map.of("keyId", keyId, "name", name == null ? "" : name, "expiresAt",
+                expiresAt.toString());
+        for (AlertRuleService.AlertRule rule : rules) {
+            fireEvent(rule, dedupeKey, details);
+        }
+    }
+
+    /**
      * Inserts the event row and, when the rule carries an enabled endpoint,
      * delivers it.
      */

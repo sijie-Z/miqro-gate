@@ -194,6 +194,17 @@
                              against a genuinely hung JVM while giving the wind-down the
                              room it actually needs. -->
                         <forkedProcessExitTimeoutInSeconds>120</forkedProcessExitTimeoutInSeconds>
+                        <!-- 115 @SpringBootTest classes, nearly every one with its own
+                             @TestPropertySource, so Spring's context cache retains
+                             dozens of contexts in one fork. With no -Xmx the fork
+                             inherits the host's ergonomic default (1/4 of RAM) and
+                             grows into it; on a 13GB developer box the integration
+                             run died with `Native memory allocation (mmap) failed to
+                             map 148897792 bytes for G1 virtual space` after every
+                             test had passed (#1537). Pinning the heap keeps the run
+                             bounded and makes an actual leak fail the build instead
+                             of taking the machine down with it. -->
+                        <argLine>-Xmx2g</argLine>
                     </configuration>
                 </plugin>
                 <plugin>

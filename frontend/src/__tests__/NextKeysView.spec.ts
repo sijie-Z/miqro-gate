@@ -284,6 +284,54 @@ describe('NextKeysView', () => {
     });
   }
 
+  it('V81: reads an empty expiry as never, and a near one as a countdown', async () => {
+    const soon = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+    mockApi.listVirtualKeys.mockResolvedValue([
+      key({ id: 'k-never' }),
+      key({ id: 'k-soon', name: 'expiring', expiresAt: soon }),
+      key({ id: 'k-past', name: 'expired', expiresAt: '2020-01-01T00:00:00Z' }),
+    ]);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const text = wrapper.text();
+    // NULL is the shape every pre-V81 row has: saying so is what keeps an
+    // operator from reading a blank cell as "unknown".
+    expect(text).toContain('永不过期');
+    expect(text).toContain('剩 3 天');
+    expect(text).toContain('已过期');
+    expect(wrapper.findAll('.next-keys__expiry--soon')).toHaveLength(1);
+    expect(wrapper.findAll('.next-keys__expiry--past')).toHaveLength(1);
+  });
+
+  it('V81: sends the picked local expiry as an absolute instant', async () => {
+    mockApi.myGrants.mockResolvedValue(grants);
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.find('[data-testid="create-key-open"]').trigger('click');
+    await wrapper.find('[data-testid="create-name"]').setValue('dated-key');
+    await flushPromises();
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text().includes('Core AI'))!
+      .trigger('click');
+    await flushPromises();
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text().includes('Claude API'))!
+      .trigger('click');
+    await flushPromises();
+
+    await wrapper.find('[data-testid="create-expires-at"]').setValue('2027-03-04T05:06');
+    await wrapper.find('[data-testid="create-submit"]').trigger('click');
+    await flushPromises();
+
+    const sent = mockApi.createVirtualKey.mock.calls.at(-1)?.[0];
+    // The widget has no zone, so the value is local; the wire wants UTC.
+    expect(sent?.expiresAt).toBe(new Date('2027-03-04T05:06').toISOString());
+  });
+
   it('#1149: a tagless project is listed and labelled, never printed as the raw missing value', async () => {
     mockApi.myGrants.mockResolvedValue(grantsWithTaglessProject);
 
@@ -843,6 +891,7 @@ describe('NextKeysView', () => {
       purpose: 'CLAUDE_CODE',
       allowedModels: ['claude-3-7-sonnet', 'claude-3-5-haiku'],
       cachePolicy: 'DISABLED',
+      expiresAt: null,
     });
 
     // Secret dialog teleports to body — query the real DOM.

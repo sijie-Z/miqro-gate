@@ -190,14 +190,22 @@ public class VirtualKeyService {
         }
         String cachePolicy = request.cachePolicy() == null ? CACHE_POLICY_DISABLED : request.cachePolicy();
 
+        Instant now = Instant.now();
+        // A key created already in the past would be born dead — almost always a
+        // caller bug (e.g. seconds mistaken for millis), so reject it loudly rather
+        // than minting a key that fails its very first request. Checked before the
+        // secret is generated: refusing here should not cost a key generation plus
+        // its wipe.
+        if (request.expiresAt() != null && !request.expiresAt().isAfter(now)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "EXPIRY_IN_PAST", "到期时间必须晚于当前时刻。");
+        }
         VirtualKeyMaterial material = keyCrypto.generate(tenantId, project.projectTag());
         try {
-            Instant now = Instant.now();
             UUID keyId = UUID.randomUUID();
             VirtualKey key = new VirtualKey(keyId, tenantId, material.publicKeyId(), material.digest(),
                     material.displayPrefix(), material.lastFour(), ownerUserId, project.id(), grant.id(),
                     grant.upstreamCredentialId(), request.purpose(), request.name(), cachePolicy,
-                    VirtualKeyStatus.ACTIVE, now, null, null, null, 0L);
+                    VirtualKeyStatus.ACTIVE, now, null, null, null, 0L, request.expiresAt());
             keyRepository.insert(key);
             for (BindingPlan planned : plannedBindings) {
                 bindingRepository.insert(new KeyProjectBinding(UUID.randomUUID(), tenantId, keyId, planned.projectId(),
@@ -293,7 +301,11 @@ public class VirtualKeyService {
             VirtualKey replacement = new VirtualKey(newKeyId, oldKey.tenantId(), material.publicKeyId(),
                     material.digest(), material.displayPrefix(), material.lastFour(), oldKey.userId(),
                     oldKey.projectId(), oldKey.grantId(), oldKey.upstreamCredentialId(), oldKey.purpose(),
-                    oldKey.name(), oldKey.cachePolicy(), VirtualKeyStatus.ACTIVE, now, null, null, null, 0L);
+                    oldKey.name(), oldKey.cachePolicy(), VirtualKeyStatus.ACTIVE, now, null, null, null, 0L,
+                    // Rotating is not renewing: the replacement carries the deadline it
+                    // was created with. Dropping it here would turn "rotate before this
+                    // expires" — the advice the UI gives — into an indefinite extension.
+                    oldKey.expiresAt());
             keyRepository.insert(replacement);
             for (BindingPlan plan : mirrored) {
                 bindingRepository.insert(new KeyProjectBinding(UUID.randomUUID(), oldKey.tenantId(), newKeyId,
@@ -514,7 +526,7 @@ public class VirtualKeyService {
         return new VirtualKeyView(key.id(), key.name(), key.purpose(), key.status(), key.displayPrefix(),
                 key.lastFour(), key.displayPrefix() + "…" + key.lastFour(), keyRepository.findModelIds(key.id()),
                 key.projectId(), projectTag, bound, key.cachePolicy(), authProperties.getGatewayBaseUrl(),
-                key.createdAt(), key.lastUsedAt(), key.revokedAt());
+                key.createdAt(), key.lastUsedAt(), key.revokedAt(), key.expiresAt());
     }
 
     private CreateVirtualKeyResponse response(UUID keyId, VirtualKeyMaterial material, Instant now,

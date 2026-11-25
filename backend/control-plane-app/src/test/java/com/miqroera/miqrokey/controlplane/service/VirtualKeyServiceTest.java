@@ -164,6 +164,41 @@ class VirtualKeyServiceTest {
     }
 
     @Test
+    void createRejectsAnExpiryAlreadyInThePast() {
+        // A key minted already dead fails on its very first request, which reads as
+        // "the product is broken" rather than "your date was wrong" — and is almost
+        // always seconds passed where millis were meant. The lookup chain up to the
+        // expiry check has to succeed first, or a 404 would mask which check fired.
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(TENANT, TAG)));
+        when(grantRepository.findById(GRANT_ID)).thenReturn(Optional.of(activeGrant()));
+        when(membershipRepository.exists(PROJECT_ID, USER_ID)).thenReturn(true);
+        when(grantRepository.findModelIds(GRANT_ID)).thenReturn(Set.of());
+
+        assertThatThrownBy(() -> service.create(user, requestExpiringAt("k", Instant.now().minusSeconds(60)), "req"))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getCode()).isEqualTo("EXPIRY_IN_PAST");
+                });
+        verify(keyRepository, never()).insert(any());
+    }
+
+    @Test
+    void createStoresTheExpiryWhenItIsInTheFuture() {
+        Instant deadline = Instant.now().plus(Duration.ofDays(30));
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(TENANT, TAG)));
+        when(grantRepository.findById(GRANT_ID)).thenReturn(Optional.of(activeGrant()));
+        when(membershipRepository.exists(PROJECT_ID, USER_ID)).thenReturn(true);
+        when(grantRepository.findModelIds(GRANT_ID)).thenReturn(Set.of());
+        when(keyCrypto.generate(TENANT, TAG)).thenReturn(material());
+
+        service.create(user, requestExpiringAt("k", deadline), "req");
+
+        ArgumentCaptor<VirtualKey> inserted = ArgumentCaptor.forClass(VirtualKey.class);
+        verify(keyRepository).insert(inserted.capture());
+        assertThat(inserted.getValue().expiresAt()).isEqualTo(deadline);
+    }
+
+    @Test
     void createRejectsProjectOutsideTenant() {
         when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(OTHER_TENANT, TAG)));
 
@@ -335,6 +370,30 @@ class VirtualKeyServiceTest {
         assertThat(rotated.replacedByKeyId()).isEqualTo(replacement.id());
         assertThat(rotated.revokedAt()).isNotNull();
         assertThat(rotated.revokedAt()).isAfter(rotated.createdAt());
+    }
+
+    @Test
+    void rotateGivesTheReplacementTheSameDeadline() {
+        authProperties.setVirtualKeyRotateGrace(Duration.ofMinutes(5));
+        Instant deadline = Instant.now().plus(Duration.ofDays(2));
+        // The row this test rotates was created with an expiry; the replacement is
+        // the one that succeeds it, so it must inherit the deadline.
+        VirtualKey oldKey = new VirtualKey(UUID.randomUUID(), TENANT, "pk", new byte[32], "pre", "0000", USER_ID,
+                PROJECT_ID, GRANT_ID, CREDENTIAL_ID, VirtualKeyPurpose.CLAUDE_CODE, "old-key", "DISABLED",
+                VirtualKeyStatus.ACTIVE, Instant.now(), null, null, null, 0L, deadline);
+        when(keyRepository.findById(oldKey.id())).thenReturn(Optional.of(oldKey));
+        when(keyRepository.findModelIds(oldKey.id())).thenReturn(Set.of());
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(TENANT, TAG)));
+        when(keyCrypto.generate(TENANT, TAG)).thenReturn(material());
+        when(bindingRepository.findAllByVirtualKeyId(oldKey.id())).thenReturn(List.of());
+
+        service.rotate(user, oldKey.id(), "req-expiry");
+
+        ArgumentCaptor<VirtualKey> inserted = ArgumentCaptor.forClass(VirtualKey.class);
+        verify(keyRepository).insert(inserted.capture());
+        // Not null: "rotate before it expires" is the advice the UI gives, so
+        // rotating must not silently extend the key's life.
+        assertThat(inserted.getValue().expiresAt()).isEqualTo(deadline);
     }
 
     @Test
@@ -575,6 +634,11 @@ class VirtualKeyServiceTest {
     private static CreateVirtualKeyRequest request(String name, List<String> models) {
         return new CreateVirtualKeyRequest(name, PROJECT_ID, null, PRODUCT_ID, GRANT_ID, VirtualKeyPurpose.CLAUDE_CODE,
                 models, null);
+    }
+
+    private static CreateVirtualKeyRequest requestExpiringAt(String name, Instant expiresAt) {
+        return new CreateVirtualKeyRequest(name, PROJECT_ID, null, PRODUCT_ID, GRANT_ID, VirtualKeyPurpose.CLAUDE_CODE,
+                List.of(), null, expiresAt);
     }
 
     private VirtualKey key(String name, VirtualKeyStatus status, Instant revokedAt) {

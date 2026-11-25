@@ -48,12 +48,15 @@ public class VirtualKeyResolver {
     private final RouteSnapshotProvider routeSnapshotProvider;
     private final ObjectProvider<VirtualKeyCrypto> virtualKeyCrypto;
     private final RequestContextResolver requestContextResolver;
+    private final java.time.Clock clock;
 
     public VirtualKeyResolver(RouteSnapshotProvider routeSnapshotProvider,
-            ObjectProvider<VirtualKeyCrypto> virtualKeyCrypto, RequestContextResolver requestContextResolver) {
+            ObjectProvider<VirtualKeyCrypto> virtualKeyCrypto, RequestContextResolver requestContextResolver,
+            java.time.Clock clock) {
         this.routeSnapshotProvider = routeSnapshotProvider;
         this.virtualKeyCrypto = virtualKeyCrypto;
         this.requestContextResolver = requestContextResolver;
+        this.clock = clock;
     }
 
     /**
@@ -131,6 +134,15 @@ public class VirtualKeyResolver {
                 key.tenantId());
         if (!matched) {
             return invalid();
+        }
+        // Expiry is checked AFTER the HMAC match, so an expired key and a forged key
+        // are indistinguishable to someone who does not hold the secret: the caller
+        // must already have proven possession to learn that the key merely expired.
+        // The holder gets a distinct code because "renew it" is actionable to them
+        // and the key is high-entropy — there is no oracle to exploit.
+        if (key.expiredAt(clock.instant())) {
+            throw new AuthFailureException(HttpStatus.UNAUTHORIZED, "virtual_key_expired",
+                    "This virtual key has expired");
         }
         return new Identity(key, snapshot);
     }

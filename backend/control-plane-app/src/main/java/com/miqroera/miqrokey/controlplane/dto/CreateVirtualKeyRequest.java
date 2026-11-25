@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -30,5 +31,13 @@ import java.util.UUID;
  */
 public record CreateVirtualKeyRequest(@Size(max = 200) String name, @NotNull UUID projectId, List<UUID> projectIds,
         @NotNull UUID providerProductId, @NotNull UUID credentialGrantId, @NotNull VirtualKeyPurpose purpose,
-        List<@Size(max = 128) String> allowedModels, @Pattern(regexp = "DISABLED|ENABLED") String cachePolicy) {
+        List<@Size(max = 128) String> allowedModels, @Pattern(regexp = "DISABLED|ENABLED") String cachePolicy,
+        Instant expiresAt) {
+
+    /** The shape every caller had before expiry existed: never expires. */
+    public CreateVirtualKeyRequest(String name, UUID projectId, List<UUID> projectIds, UUID providerProductId,
+            UUID credentialGrantId, VirtualKeyPurpose purpose, List<String> allowedModels, String cachePolicy) {
+        this(name, projectId, projectIds, providerProductId, credentialGrantId, purpose, allowedModels, cachePolicy,
+                null);
+    }
 }

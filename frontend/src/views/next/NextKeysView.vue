@@ -72,6 +72,10 @@ const createGrantId = ref('');
 const createPurpose = ref<VirtualKeyPurpose>('CLAUDE_CODE');
 const createModels = ref<string[]>([]);
 const createCachePolicy = ref<'DISABLED' | 'ENABLED'>('DISABLED');
+// V81: optional hard expiry. `datetime-local` yields "YYYY-MM-DDTHH:mm" with no
+// zone, so it is read as the browser's local time — which is what an operator
+// picking a date in that widget means. Empty string = never expires.
+const createExpiresAt = ref('');
 const formError = ref('');
 const formRequestId = ref('');
 
@@ -124,6 +128,7 @@ const columns = [
   { key: 'cachePolicy', title: '缓存', width: '90px' },
   { key: 'usage', title: '用量 · 近 7 天', width: '150px' },
   { key: 'createdAt', title: '创建时间', width: '170px', sortable: true },
+  { key: 'expiresAt', title: '到期时间', width: '170px', sortable: true },
   { key: 'actions', title: '操作', width: '96px', align: 'center' as const },
 ];
 
@@ -434,6 +439,7 @@ function resetForm() {
   createPurpose.value = 'CLAUDE_CODE';
   createModels.value = [];
   createCachePolicy.value = 'DISABLED';
+  createExpiresAt.value = '';
   formError.value = '';
   formRequestId.value = '';
 }
@@ -457,6 +463,7 @@ async function createKey() {
       purpose: createPurpose.value,
       allowedModels: createModels.value,
       cachePolicy: createCachePolicy.value,
+      expiresAt: createExpiresAt.value ? new Date(createExpiresAt.value).toISOString() : null,
     });
     const createdName = createName.value;
     const createdModels = [...createModels.value];
@@ -732,6 +739,28 @@ function formatDate(iso?: string | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+// The listing is the only place an operator sees an expiry before it bites, so
+// it carries the relative distance the alert rule also looks for (7 days).
+const EXPIRING_SOON_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isExpired(iso?: string | null): boolean {
+  return !!iso && new Date(iso).getTime() <= Date.now();
+}
+
+function isExpiringSoon(iso?: string | null): boolean {
+  if (!iso) return false;
+  const left = new Date(iso).getTime() - Date.now();
+  return left > 0 && left <= EXPIRING_SOON_MS;
+}
+
+function formatExpiry(iso?: string | null): string {
+  if (!iso) return '永不过期';
+  const stamp = formatDate(iso);
+  if (isExpired(iso)) return `${stamp}（已过期）`;
+  const days = Math.ceil((new Date(iso).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+  return days <= 7 ? `${stamp}（剩 ${days} 天）` : stamp;
+}
+
 function statusTone(
   status: string | null | undefined,
 ): 'success' | 'warning' | 'danger' | 'neutral' {
@@ -904,6 +933,15 @@ function statusTone(
               开启后网关会缓存该密钥的响应（需客户端声明 X-MiQroKey-Cacheable:
               1；工具调用永不缓存）。
             </p>
+          </div>
+          <div v-if="createGrantId" class="next-keys__field">
+            <UiInput
+              v-model="createExpiresAt"
+              type="datetime-local"
+              label="到期时间（可选）"
+              hint="留空表示永不过期。到该时刻起，网关以 401（virtual_key_expired）拒绝请求；创建后不可修改，需要延期请轮换密钥。"
+              data-testid="create-expires-at"
+            />
           </div>
           <div v-if="createGrantId" class="next-keys__field">
             <span class="next-keys__field-label">允许模型（已默认勾选授权全集）</span>
@@ -1104,6 +1142,16 @@ function statusTone(
         <template #createdAt="{ row }">{{
           formatDate((row as VirtualKeyView).createdAt)
         }}</template>
+        <template #expiresAt="{ row }">
+          <span
+            :class="{
+              'next-keys__expiry--past': isExpired((row as VirtualKeyView).expiresAt),
+              'next-keys__expiry--soon': isExpiringSoon((row as VirtualKeyView).expiresAt),
+            }"
+          >
+            {{ formatExpiry((row as VirtualKeyView).expiresAt) }}
+          </span>
+        </template>
         <template #actions="{ row }">
           <DropdownMenuRoot>
             <DropdownMenuTrigger
@@ -1628,6 +1676,16 @@ function statusTone(
 
 .next-keys__usage--empty {
   color: var(--ui-foreground-faint);
+}
+
+.next-keys__expiry--past {
+  color: var(--ui-danger-fg);
+  font-weight: var(--ui-weight-medium);
+}
+
+.next-keys__expiry--soon {
+  color: var(--ui-warning-fg);
+  font-weight: var(--ui-weight-medium);
 }
 
 .next-keys__segmented {

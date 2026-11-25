@@ -148,10 +148,15 @@ public class AlertRuleService {
      * Rule types accepted by the API; mirrors the {@code alert_rules_type_check}
      * constraint.
      */
-    private static final List<String> RULE_TYPES = List.of("USAGE_MISSING_RATE", "UPSTREAM_ERROR_RATE",
+    /**
+     * Public so a test can assert the database's CHECK constraint accepts every
+     * entry: the two lists live in different files and drift silently otherwise (a
+     * migration rebuilding the constraint from an older copy).
+     */
+    public static final List<String> RULE_TYPES = List.of("USAGE_MISSING_RATE", "UPSTREAM_ERROR_RATE",
             "BALANCE_UNAVAILABLE", "USAGE_SURGE", "BUDGET_THRESHOLD", "QUOTA_THRESHOLD", "MODEL_APPROVAL_SUBMITTED",
             "MODEL_APPROVAL_APPROVED", "MODEL_APPROVAL_REJECTED", "ADMIN_API_KEY_EXPIRING", "CONSUMER_KEY_EXPIRING",
-            "USAGE_QUEUE_SATURATION", "UPSTREAM_RATE_LIMITED", "KEY_REQUEST_RATE");
+            "VIRTUAL_KEY_EXPIRING", "USAGE_QUEUE_SATURATION", "UPSTREAM_RATE_LIMITED", "KEY_REQUEST_RATE");
 
     private static void validateType(String type) {
         // #1252: `type` is optional in the submitted baseline, so "absent" reaches
