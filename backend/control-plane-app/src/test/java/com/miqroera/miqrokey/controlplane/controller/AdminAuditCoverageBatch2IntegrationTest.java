@@ -62,6 +62,7 @@ class AdminAuditCoverageBatch2IntegrationTest {
         registry.add("miqrokey.bootstrap-secret-file", () -> BootstrapHelper.secretFile().toAbsolutePath().toString());
         // The webhook fixture uses a loopback URL (creation-time SSRF gate).
         registry.add("miqrokey.control.provider-client.allowed-cidrs", () -> "127.0.0.0/8");
+        registry.add("miqrokey.control.webhook.allowed-cidrs", () -> "127.0.0.0/8");
     }
 
     @Autowired
