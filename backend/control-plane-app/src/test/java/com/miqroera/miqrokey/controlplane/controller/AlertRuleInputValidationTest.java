@@ -133,20 +133,29 @@ class AlertRuleInputValidationTest {
     }
 
     @Test
-    @DisplayName("every type the service accepts is also accepted by the CHECK constraint")
-    void everyAcceptedTypePassesTheDatabaseConstraint() throws Exception {
+    @DisplayName("every type the service accepts is accepted by the CHECK constraint")
+    void everyAcceptedTypePassesTheDatabaseConstraint() {
         // The two lists are maintained in different places — Java in
         // AlertRuleService.RULE_TYPES, SQL in whichever migration last rebuilt
         // alert_rules_type_check. A migration that rebuilds the constraint from an
         // older copy silently drops the types added in between, and every insert of
         // one then fails as a 409 at runtime while the service still accepts it
         // (exactly what V81 did to USAGE_QUEUE_SATURATION, UPSTREAM_RATE_LIMITED and
-        // KEY_REQUEST_RATE). Asking the database and the API the same question keeps
-        // the two honest.
+        // KEY_REQUEST_RATE).
+        //
+        // Probed against the constraint itself rather than through the create
+        // endpoint: some types require a scope (BUDGET_THRESHOLD needs a project,
+        // QUOTA_THRESHOLD a quota rule) that has nothing to do with whether the
+        // constraint names them, so an endpoint round trip would report 400 for the
+        // wrong reason.
         for (String type : AlertRuleService.RULE_TYPES) {
-            Map<String, Object> body = validBody();
-            body.put("type", type);
-            create(body).andExpect(status().isOk());
+            jdbc.update("""
+                    INSERT INTO alert_rules (id, tenant_id, name, type, threshold, dedupe_minutes, enabled, version)
+                    VALUES (:id, :tenantId, :name, :type, 1, 60, TRUE, 0)
+                    """, new MapSqlParameterSource().addValue("id", UUID.randomUUID())
+                    // The default seed tenant every integration fixture boots with.
+                    .addValue("tenantId", UUID.fromString("00000000-0000-0000-0000-000000000001"))
+                    .addValue("name", "probe-" + type).addValue("type", type));
         }
     }
 

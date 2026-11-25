@@ -167,7 +167,13 @@ class VirtualKeyServiceTest {
     void createRejectsAnExpiryAlreadyInThePast() {
         // A key minted already dead fails on its very first request, which reads as
         // "the product is broken" rather than "your date was wrong" — and is almost
-        // always seconds passed where millis were meant.
+        // always seconds passed where millis were meant. The lookup chain up to the
+        // expiry check has to succeed first, or a 404 would mask which check fired.
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(TENANT, TAG)));
+        when(grantRepository.findById(GRANT_ID)).thenReturn(Optional.of(activeGrant()));
+        when(membershipRepository.exists(PROJECT_ID, USER_ID)).thenReturn(true);
+        when(grantRepository.findModelIds(GRANT_ID)).thenReturn(Set.of());
+
         assertThatThrownBy(() -> service.create(user, requestExpiringAt("k", Instant.now().minusSeconds(60)), "req"))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);

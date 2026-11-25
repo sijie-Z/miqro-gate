@@ -190,15 +190,17 @@ public class VirtualKeyService {
         }
         String cachePolicy = request.cachePolicy() == null ? CACHE_POLICY_DISABLED : request.cachePolicy();
 
+        Instant now = Instant.now();
+        // A key created already in the past would be born dead — almost always a
+        // caller bug (e.g. seconds mistaken for millis), so reject it loudly rather
+        // than minting a key that fails its very first request. Checked before the
+        // secret is generated: refusing here should not cost a key generation plus
+        // its wipe.
+        if (request.expiresAt() != null && !request.expiresAt().isAfter(now)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "EXPIRY_IN_PAST", "到期时间必须晚于当前时刻。");
+        }
         VirtualKeyMaterial material = keyCrypto.generate(tenantId, project.projectTag());
         try {
-            Instant now = Instant.now();
-            // A key created already in the past would be born dead — almost always a
-            // caller bug (e.g. seconds mistaken for millis), so reject it loudly
-            // rather than minting a key that fails its very first request.
-            if (request.expiresAt() != null && !request.expiresAt().isAfter(now)) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "EXPIRY_IN_PAST", "到期时间必须晚于当前时刻。");
-            }
             UUID keyId = UUID.randomUUID();
             VirtualKey key = new VirtualKey(keyId, tenantId, material.publicKeyId(), material.digest(),
                     material.displayPrefix(), material.lastFour(), ownerUserId, project.id(), grant.id(),
