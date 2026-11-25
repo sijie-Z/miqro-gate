@@ -143,6 +143,31 @@ class AuthenticationServiceTest {
         }
 
         @Test
+        @DisplayName("failed logins on a DISABLED account never re-type it as LOCKED")
+        void disabledAccountIsNeverTurnedIntoALockedOne() {
+            // The attack this closes: login refuses a disabled user before verifying
+            // the password, so every attempt counts as a failure. With no guard those
+            // failures flipped the row to LOCKED, and applySuccessfulLogin maps an
+            // *expired* LOCKED back to ACTIVE — so the account owner could undo an
+            // admin's disable by failing five times, waiting out the lock, and logging
+            // in again.
+            User disabled = buildUser(4, null, UserStatus.DISABLED);
+            when(userRepository.findByTenantIdAndUsername(TENANT_ID, "admin")).thenReturn(Optional.of(disabled));
+            when(passwordHasher.verifyAgainstDummy("password")).thenReturn(false);
+            when(userRepository.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(disabled));
+
+            assertThatThrownBy(() -> service.login("admin", "password", "req-1"))
+                    .isInstanceOf(AuthenticationException.class).hasMessage(AuthenticationService.LOGIN_FAILED);
+
+            ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+            verify(userRepository).update(saved.capture());
+            assertThat(saved.getValue().status()).isEqualTo(UserStatus.DISABLED);
+            // The counter still advances, so the progressive delay keeps growing.
+            assertThat(saved.getValue().failedLoginCount()).isEqualTo(5);
+            assertThat(saved.getValue().lockedUntil()).isNull();
+        }
+
+        @Test
         @DisplayName("locked account returns same generic message")
         void lockedAccountGeneric() {
             User user = buildUser(5, Instant.now().plus(Duration.ofHours(1)), UserStatus.LOCKED);

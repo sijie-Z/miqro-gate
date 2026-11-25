@@ -84,6 +84,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class QuotaBlockSurvivesUsageDeletionIntegrationTest {
 
     private static final UUID TENANT = UUID.fromString("1e000000-0000-4000-8000-00000000c067");
+    private static final UUID ACTOR_ID = UUID.randomUUID();
     private static final UUID ADMIN = UUID.fromString("1e000000-0000-4000-8000-00000000a067");
     private static final UUID RULE = UUID.fromString("1e000000-0000-4000-8000-00000000c068");
     /**
@@ -145,7 +146,7 @@ class QuotaBlockSurvivesUsageDeletionIntegrationTest {
         Instant from = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant to = Instant.now().plusSeconds(1);
         UsageDeletionService.DeletionRequest request = deletions.create(TENANT, ADMIN, from, to);
-        long deleted = deletions.confirm(TENANT, request.id(), request.confirmToken()).deletedCount();
+        long deleted = deletions.confirm(TENANT, request.id(), request.confirmToken(), ACTOR_ID).deletedCount();
         System.out.println("[PH67] block row before deletion=" + blockRows() + " | deletion window=" + from + ".." + to
                 + " deleted=" + deleted + " window usage_event rows left=" + windowEventCount() + " tokens left="
                 + windowTokens());
@@ -225,7 +226,7 @@ class QuotaBlockSurvivesUsageDeletionIntegrationTest {
         Instant from = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant to = Instant.now().plusSeconds(1);
         UsageDeletionService.DeletionRequest request = deletions.create(TENANT, ADMIN, from, to);
-        long deleted = deletions.confirm(TENANT, request.id(), request.confirmToken()).deletedCount();
+        long deleted = deletions.confirm(TENANT, request.id(), request.confirmToken(), ACTOR_ID).deletedCount();
         assertThat(deleted).as("删除必须真的删掉窗口内的行（否则本测试无判定力）").isEqualTo(WINDOW_EVENTS);
 
         quotaEnforcement.evaluate();
@@ -271,7 +272,7 @@ class QuotaBlockSurvivesUsageDeletionIntegrationTest {
         Instant from = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant to = Instant.now().plusSeconds(1);
         UsageDeletionService.DeletionRequest request = deletions.create(TENANT, ADMIN, from, to);
-        long deleted = deletions.confirm(TENANT, request.id(), request.confirmToken()).deletedCount();
+        long deleted = deletions.confirm(TENANT, request.id(), request.confirmToken(), ACTOR_ID).deletedCount();
         assertThat(deleted).as("删除必须真的删掉窗口内的行（否则本测试无判定力）").isEqualTo(WINDOW_EVENTS);
 
         quotaEnforcement.evaluate();
@@ -305,7 +306,7 @@ class QuotaBlockSurvivesUsageDeletionIntegrationTest {
         Instant from = LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant to = Instant.now().plusSeconds(1);
         UsageDeletionService.DeletionRequest request = deletions.create(TENANT, ADMIN, from, to);
-        long deleted = deletions.confirm(TENANT, request.id(), request.confirmToken()).deletedCount();
+        long deleted = deletions.confirm(TENANT, request.id(), request.confirmToken(), ACTOR_ID).deletedCount();
         assertThat(deleted).as("删除必须真的删掉窗口内的行（否则本测试无判定力）").isEqualTo(WINDOW_EVENTS);
 
         quotaEnforcement.evaluate();

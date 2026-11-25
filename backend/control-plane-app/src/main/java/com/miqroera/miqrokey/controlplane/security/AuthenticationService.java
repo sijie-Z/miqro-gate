@@ -294,6 +294,24 @@ public class AuthenticationService {
         Instant lockedUntil = null;
         UserStatus newStatus = fresh.status();
 
+        // A DISABLED account must never be re-typed as LOCKED. Login refuses a
+        // disabled user before verifying the password (dummy verify, always false),
+        // so every attempt lands here and counts. Turning the row into LOCKED made
+        // the lock a *route back in*: applySuccessfulLogin treats an expired LOCKED
+        // as ACTIVE, so an admin's disable could be undone by the account owner
+        // failing the login five times, waiting out the lock, and logging in again.
+        // The failure counter still advances (letting the delay grow), but the
+        // status an administrator set is not something a failed login may rewrite.
+        if (fresh.status() == UserStatus.DISABLED) {
+            User updated = new User(fresh.id(), fresh.tenantId(), fresh.username(), fresh.displayName(),
+                    fresh.passwordHash(), fresh.role(), UserStatus.DISABLED, fresh.mustChangePassword(), newFailCount,
+                    fresh.lockedUntil(), fresh.lastLoginAt(), fresh.version() + 1, fresh.createdAt(), now);
+            userRepository.update(updated);
+            auditService.record(fresh.tenantId(), fresh.id(), "LOGIN_FAILED", "USER", fresh.id(),
+                    buildSummary(fresh.username()), requestId);
+            return;
+        }
+
         if (newFailCount >= authProperties.getLoginMaxFailures()) {
             // #1327: clamp the SHIFT, not just the product. Clamping only the multiplier
             // left

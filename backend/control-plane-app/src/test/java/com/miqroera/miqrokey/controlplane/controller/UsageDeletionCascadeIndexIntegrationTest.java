@@ -52,6 +52,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class UsageDeletionCascadeIndexIntegrationTest {
 
     private static final UUID TENANT = UUID.fromString("1e000000-0000-4000-8000-000000000001");
+    private static final UUID ACTOR_ID = UUID.randomUUID();
     private static final UUID ADMIN = UUID.fromString("1e000000-0000-4000-8000-0000000000a1");
 
     /** Number of usage_event rows deleted by the confirmed deletion request. */
@@ -154,7 +155,7 @@ class UsageDeletionCascadeIndexIntegrationTest {
 
     private long deleteWindowEvents() {
         UsageDeletionService.DeletionRequest request = deletions.create(TENANT, ADMIN, WINDOW_FROM, WINDOW_TO);
-        return deletions.confirm(TENANT, request.id(), request.confirmToken()).deletedCount();
+        return deletions.confirm(TENANT, request.id(), request.confirmToken(), ACTOR_ID).deletedCount();
     }
 
     /**
