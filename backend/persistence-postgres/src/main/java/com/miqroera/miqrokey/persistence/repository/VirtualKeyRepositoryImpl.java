@@ -48,7 +48,8 @@ public class VirtualKeyRepositoryImpl implements VirtualKeyRepository {
             rs.getTimestamp("created_at").toInstant(),
             rs.getTimestamp("effective_last_used") != null ? rs.getTimestamp("effective_last_used").toInstant() : null,
             rs.getTimestamp("revoked_at") != null ? rs.getTimestamp("revoked_at").toInstant() : null,
-            (UUID) rs.getObject("replaced_by_key_id"), rs.getLong("version"));
+            (UUID) rs.getObject("replaced_by_key_id"), rs.getLong("version"),
+            rs.getTimestamp("expires_at") != null ? rs.getTimestamp("expires_at").toInstant() : null);
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -125,11 +126,11 @@ public class VirtualKeyRepositoryImpl implements VirtualKeyRepository {
                 INSERT INTO virtual_keys (id, tenant_id, public_key_id, secret_digest, display_prefix,
                     last_four, user_id, project_id, grant_id, upstream_credential_id,
                     purpose, name, cache_policy, status, created_at, last_used_at, revoked_at,
-                    replaced_by_key_id, version)
+                    replaced_by_key_id, version, expires_at)
                 VALUES (:id, :tenantId, :publicKeyId, :secretDigest, :displayPrefix,
                     :lastFour, :userId, :projectId, :grantId, :upstreamCredentialId,
                     :purpose, :name, :cachePolicy, :status, :createdAt, :lastUsedAt, :revokedAt,
-                    :replacedByKeyId, :version)
+                    :replacedByKeyId, :version, :expiresAt)
                 """, toParams(key));
         return key;
     }
@@ -206,6 +207,7 @@ public class VirtualKeyRepositoryImpl implements VirtualKeyRepository {
                 .addValue("status", k.status().name()).addValue("createdAt", Timestamp.from(k.createdAt()))
                 .addValue("lastUsedAt", k.lastUsedAt() != null ? Timestamp.from(k.lastUsedAt()) : null)
                 .addValue("revokedAt", k.revokedAt() != null ? Timestamp.from(k.revokedAt()) : null)
-                .addValue("replacedByKeyId", k.replacedByKeyId()).addValue("version", k.version());
+                .addValue("replacedByKeyId", k.replacedByKeyId()).addValue("version", k.version())
+                .addValue("expiresAt", k.expiresAt() != null ? Timestamp.from(k.expiresAt()) : null);
     }
 }

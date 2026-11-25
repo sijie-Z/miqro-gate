@@ -154,15 +154,21 @@ public final class JdbcRouteSnapshotLoader {
         // (revoked_at), so a rotated key keeps working while the replacement
         // propagates through the snapshot.
         jdbc.query("""
-                SELECT id, tenant_id, user_id, public_key_id, secret_digest, cache_policy, purpose, grant_id
+                SELECT id, tenant_id, user_id, public_key_id, secret_digest, cache_policy, purpose, grant_id,
+                       expires_at
                 FROM virtual_keys
                 WHERE status = 'ACTIVE'
                    OR (status = 'ROTATING' AND revoked_at > now())
                 """, rs -> {
+            // expires_at is read but NOT filtered on: expiry is evaluated at request
+            // time so a key stops working at its exact expiry instant, not at the
+            // next snapshot refresh. Filtering here would make the moment
+            // unpredictable, and would let a stale snapshot keep a key alive past it.
             RouteSnapshot.KeyRecord key = new RouteSnapshot.KeyRecord((UUID) rs.getObject("id"),
                     (UUID) rs.getObject("tenant_id"), (UUID) rs.getObject("user_id"), rs.getString("public_key_id"),
                     rs.getBytes("secret_digest"), rs.getString("cache_policy"), rs.getString("purpose"),
-                    (UUID) rs.getObject("grant_id"));
+                    (UUID) rs.getObject("grant_id"),
+                    rs.getTimestamp("expires_at") != null ? rs.getTimestamp("expires_at").toInstant() : null);
             keys.put(key.publicKeyId(), key);
         });
         return keys;

@@ -64,7 +64,7 @@ class VirtualKeyResolverTest {
 
             RouteSnapshot snapshot = snapshot(crypto, material);
             VirtualKeyResolver resolver = new VirtualKeyResolver(() -> snapshot, providerOf(crypto),
-                    new RequestContextResolver());
+                    new RequestContextResolver(), java.time.Clock.systemUTC());
 
             AuthContext ctxA = resolver.resolve(bearer(presentedA));
             AuthContext ctxB = resolver.resolve(bearer(presentedB));
@@ -89,7 +89,7 @@ class VirtualKeyResolverTest {
             String core = material.fullDisplayString().substring(0, material.fullDisplayString().lastIndexOf('.'));
             RouteSnapshot snapshot = snapshot(crypto, material);
             VirtualKeyResolver resolver = new VirtualKeyResolver(() -> snapshot, providerOf(crypto),
-                    new RequestContextResolver());
+                    new RequestContextResolver(), java.time.Clock.systemUTC());
 
             assertThatThrownBy(() -> resolver.resolve(bearer(core + ".tag-c")))
                     .isInstanceOf(AuthFailureException.class);
@@ -101,6 +101,52 @@ class VirtualKeyResolverTest {
         } finally {
             material.destroy();
         }
+    }
+
+    @Test
+    @DisplayName("an expired key is rejected with 401 virtual_key_expired, and the boundary is inclusive")
+    void expiredKeyIsRejectedAtOrAfterItsExpiry() {
+        VirtualKeyCrypto crypto = new HmacVirtualKeyProvider(new KeyRing("v1", Map.of("v1", HMAC_KEY)));
+        VirtualKeyMaterial material = crypto.generate(TENANT, "tag-a");
+        String core = material.fullDisplayString().substring(0, material.fullDisplayString().lastIndexOf('.'));
+        Instant expiry = Instant.parse("2026-06-01T00:00:00Z");
+        try {
+            // Exactly at the expiry instant: already expired ("valid until T").
+            assertThatThrownBy(() -> resolverAt(material, expiry, expiry).resolve(bearer(core + ".tag-a")))
+                    .isInstanceOfSatisfying(AuthFailureException.class, e -> {
+                        assertThat(e.status()).isEqualTo(401);
+                        assertThat(e.code()).isEqualTo("virtual_key_expired");
+                        // Expiry does not lift on its own — no Retry-After hint.
+                        assertThat(e.retryAfterSeconds()).isNull();
+                    });
+            // One second before: still valid.
+            assertThat(resolverAt(material, expiry, expiry.minusSeconds(1)).resolve(bearer(core + ".tag-a")))
+                    .isNotNull();
+            // No expiry at all: never expires.
+            assertThat(
+                    resolverAt(material, null, Instant.parse("2099-01-01T00:00:00Z")).resolve(bearer(core + ".tag-a")))
+                    .isNotNull();
+        } finally {
+            material.destroy();
+        }
+    }
+
+    /**
+     * Resolver whose snapshot carries {@code expiresAt} and whose clock reads
+     * {@code now}.
+     */
+    private static VirtualKeyResolver resolverAt(VirtualKeyMaterial material, Instant expiresAt, Instant now) {
+        VirtualKeyCrypto crypto = new HmacVirtualKeyProvider(new KeyRing("v1", Map.of("v1", HMAC_KEY)));
+        RouteSnapshot.KeyRecord key = new RouteSnapshot.KeyRecord(KEY_ID, TENANT, USER, material.publicKeyId(),
+                material.digest(), "DISABLED", "CLAUDE_CODE", GRANT_A, expiresAt);
+        RouteSnapshot.BindingRecord binding = new RouteSnapshot.BindingRecord(KEY_ID, PROJECT_A, "tag-a", CRED_A,
+                PRODUCT, GRANT_A);
+        RouteSnapshot snapshot = new RouteSnapshot(1, Instant.EPOCH, Map.of(material.publicKeyId(), key),
+                Map.of(KEY_ID, Map.of("tag-a", binding)), Map.of(CRED_A, credential(CRED_A)), Map.of(), Map.of(),
+                Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), java.util.Map.of(),
+                java.util.Map.of());
+        return new VirtualKeyResolver(() -> snapshot, providerOf(crypto), new RequestContextResolver(),
+                java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));
     }
 
     // ------------------------------------------------------------------

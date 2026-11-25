@@ -18,5 +18,5 @@ import java.util.UUID;
 public record VirtualKeyView(UUID id, String name, VirtualKeyPurpose purpose, VirtualKeyStatus status,
         String displayPrefix, String lastFour, String display, Set<String> modelIds, UUID projectId, String projectTag,
         List<BoundProjectView> boundProjects, String cachePolicy, String baseUrl, Instant createdAt, Instant lastUsedAt,
-        Instant revokedAt) {
+        Instant revokedAt, Instant expiresAt) {
 }

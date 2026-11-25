@@ -193,11 +193,17 @@ public class VirtualKeyService {
         VirtualKeyMaterial material = keyCrypto.generate(tenantId, project.projectTag());
         try {
             Instant now = Instant.now();
+            // A key created already in the past would be born dead — almost always a
+            // caller bug (e.g. seconds mistaken for millis), so reject it loudly
+            // rather than minting a key that fails its very first request.
+            if (request.expiresAt() != null && !request.expiresAt().isAfter(now)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "EXPIRY_IN_PAST", "到期时间必须晚于当前时刻。");
+            }
             UUID keyId = UUID.randomUUID();
             VirtualKey key = new VirtualKey(keyId, tenantId, material.publicKeyId(), material.digest(),
                     material.displayPrefix(), material.lastFour(), ownerUserId, project.id(), grant.id(),
                     grant.upstreamCredentialId(), request.purpose(), request.name(), cachePolicy,
-                    VirtualKeyStatus.ACTIVE, now, null, null, null, 0L);
+                    VirtualKeyStatus.ACTIVE, now, null, null, null, 0L, request.expiresAt());
             keyRepository.insert(key);
             for (BindingPlan planned : plannedBindings) {
                 bindingRepository.insert(new KeyProjectBinding(UUID.randomUUID(), tenantId, keyId, planned.projectId(),
@@ -514,7 +520,7 @@ public class VirtualKeyService {
         return new VirtualKeyView(key.id(), key.name(), key.purpose(), key.status(), key.displayPrefix(),
                 key.lastFour(), key.displayPrefix() + "…" + key.lastFour(), keyRepository.findModelIds(key.id()),
                 key.projectId(), projectTag, bound, key.cachePolicy(), authProperties.getGatewayBaseUrl(),
-                key.createdAt(), key.lastUsedAt(), key.revokedAt());
+                key.createdAt(), key.lastUsedAt(), key.revokedAt(), key.expiresAt());
     }
 
     private CreateVirtualKeyResponse response(UUID keyId, VirtualKeyMaterial material, Instant now,

@@ -231,10 +231,31 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
      * ({@code virtual_keys.user_id}).
      */
     public record KeyRecord(UUID keyId, UUID tenantId, UUID userId, String publicKeyId, byte[] secretDigest,
-            String cachePolicy, String purpose, UUID grantId) {
+            String cachePolicy, String purpose, UUID grantId, java.time.Instant expiresAt) {
+
+        /** The shape every caller had before expiry existed: never expires. */
+        public KeyRecord(UUID keyId, UUID tenantId, UUID userId, String publicKeyId, byte[] secretDigest,
+                String cachePolicy, String purpose, UUID grantId) {
+            this(keyId, tenantId, userId, publicKeyId, secretDigest, cachePolicy, purpose, grantId, null);
+        }
 
         public KeyRecord {
             secretDigest = secretDigest.clone();
+        }
+
+        /**
+         * Whether this key has passed its expiry. Mirrors
+         * {@code ConsumerRecord.expiredAt}: the boundary is inclusive, so a key whose
+         * expiry equals the current instant is already expired.
+         *
+         * <p>
+         * Evaluated at request time rather than filtered in the loader: the snapshot
+         * refreshes on an interval, and filtering there would make a key stop working
+         * at an unpredictable moment between refreshes.
+         * </p>
+         */
+        public boolean expiredAt(java.time.Instant now) {
+            return expiresAt != null && !now.isBefore(expiresAt);
         }
 
         @Override
