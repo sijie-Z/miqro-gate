@@ -172,6 +172,7 @@ V1 migration 可以创建首批核心表；后续 Goal 只能追加 migration。
 - `user_id`, `project_id`, `grant_id`, `upstream_credential_id`
 - `purpose`, `name`, `status`
 - `created_at`, `last_used_at`, `revoked_at`
+- `expires_at timestamptz nullable`（**V81**）：可选硬到期，`NULL` = 永不过期（V81 之前的全部存量行）。**不是状态值**——"已过期"由该时间戳与当前时钟求值得出，因此没有定时任务去写 status，也不存在快照与表对"是否过期"各执一词的窗口。边界含端点：`now >= expires_at` 即过期。网关在 HMAC 校验**之后**才判定（否则伪造者能借响应差异探知某把 Key 是否存在），返回 401 `virtual_key_expired`，无 `Retry-After`。创建后不可修改，延期靠轮换。
 - `replaced_by_key_id nullable`
 - `version`
 

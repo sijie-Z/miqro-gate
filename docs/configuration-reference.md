@@ -171,6 +171,7 @@ miqrokey.crypto.hmac.versions[v2]: /etc/miqrokey/keys/vk-hmac-v2.key
 | `MIQROKEY_ALERTS_EVALUATION_INTERVAL_MS` | `300000` | 告警规则评估固定延迟（G4.5，`@Scheduled`）；也控制投递重试扫描节奏 |
 | `MIQROKEY_ALERTS_ADMIN_KEY_EXPIRY_INTERVAL_MS` | `21600000` | 管理密钥到期扫描间隔（`miqrokey.alerts.admin-key-expiry-interval-ms`，6 小时）：有启用的 ADMIN_API_KEY_EXPIRING 规则时检查 ≤7 天到期密钥并产生事件（规则 opt-in，默认关） |
 | `MIQROKEY_ALERTS_CONSUMER_KEY_EXPIRY_INTERVAL_MS` | `21600000` | 消费者密钥到期扫描间隔（`miqrokey.alerts.consumer-key-expiry-interval-ms`，6 小时，镜像管理密钥先例）：有启用的 CONSUMER_KEY_EXPIRING 规则时检查 ≤7 天到期消费者并产生事件（规则 opt-in，默认关） |
+| `MIQROKEY_ALERTS_VIRTUAL_KEY_EXPIRY_INTERVAL_MS` | `21600000` | 虚拟密钥到期扫描间隔（`miqrokey.alerts.virtual-key-expiry-interval-ms`，6 小时，V81）：有启用的 VIRTUAL_KEY_EXPIRING 规则时检查 ≤7 天到期的 ACTIVE/ROTATING 虚拟密钥并产生事件（规则 opt-in，默认关） |
 | `MIQROKEY_SERVICES_HEALTH_CYCLE_MS` | `15000` | 服务注册表健康探测周期（`miqrokey.services.health-cycle-ms`，#326）：按各服务自身间隔探测 ACTIVE 服务（GET baseUrl+checkPath，2xx 计健康）；DISABLED 不探测 |
 | `MIQROKEY_MCP_HEALTH_CYCLE_MS` | `15000` | MCP 服务健康探测周期（`miqrokey.mcp.health-cycle-ms`）：按各 MCP 服务自身间隔探测 ONLINE 服务（GET endpoint+checkPath，2xx 计健康）；OFFLINE 不探测 |
 | `MIQROKEY_MODEL_CATALOG_REPROBE_ENABLED` | `false` | 模型目录定期重探开关（`miqrokey.model-catalog.reprobe.enabled`，#350）：true 时按周期对种子租户 ACTIVE 订阅关联的 OFFICIAL_API 产品执行与手动探测同一实现的抓取（成功才落目录；失败记录在 V43 探测状态面）；默认关（doc 05「不要过于频繁」） |
