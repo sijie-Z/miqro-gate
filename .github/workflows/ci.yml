@@ -61,6 +61,10 @@ jobs:
               - '.github/dependabot.yml'
             frontend:
               - 'frontend/**'
+              # The committed OpenAPI baseline is the generator's input, so a
+              # change there can stale `src/types/generated.ts` on its own and
+              # the codegen drift check must run (#1533 shipped exactly that).
+              - 'docs/openapi/**'
               - '.github/workflows/ci.yml'
             client:
               - 'miqro-context/**'

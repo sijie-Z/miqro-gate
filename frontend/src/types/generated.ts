@@ -3206,6 +3206,8 @@ export interface components {
             purpose: "CLAUDE_CODE" | "CLAUDE_DESKTOP" | "CODEX" | "CUSTOM";
             allowedModels?: string[] | null;
             cachePolicy?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
         };
         BoundProjectView: {
             /** Format: uuid */
@@ -3249,6 +3251,8 @@ export interface components {
             lastUsedAt?: string | null;
             /** Format: date-time */
             revokedAt?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
         };
         SubmitModelApprovalRequest: {
             /** Format: uuid */
@@ -4228,6 +4232,8 @@ export interface components {
             purpose: "CLAUDE_CODE" | "CLAUDE_DESKTOP" | "CODEX" | "CUSTOM";
             allowedModels?: string[] | null;
             cachePolicy?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
         };
         ExportTask: {
             /** Format: uuid */
@@ -4938,6 +4944,7 @@ export interface components {
             /** Format: int64 */
             chainPosition?: number | null;
             targetName?: string | null;
+            result?: string | null;
         };
     };
     responses: never;
