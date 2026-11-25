@@ -332,7 +332,8 @@ describe('NextKeysView', () => {
     expect(sent?.expiresAt).toBe(new Date('2027-03-04T05:06').toISOString());
   });
 
-  it('#1149: a tagless project is listed and labelled, never printed as the raw missing value', async () => {    mockApi.myGrants.mockResolvedValue(grantsWithTaglessProject);
+  it('#1149: a tagless project is listed and labelled, never printed as the raw missing value', async () => {
+    mockApi.myGrants.mockResolvedValue(grantsWithTaglessProject);
 
     const wrapper = mountView();
     await flushPromises();
