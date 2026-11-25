@@ -168,8 +168,7 @@ class VirtualKeyServiceTest {
         // A key minted already dead fails on its very first request, which reads as
         // "the product is broken" rather than "your date was wrong" — and is almost
         // always seconds passed where millis were meant.
-        assertThatThrownBy(
-                () -> service.create(user, requestExpiringAt("k", Instant.now().minusSeconds(60)), "req"))
+        assertThatThrownBy(() -> service.create(user, requestExpiringAt("k", Instant.now().minusSeconds(60)), "req"))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
                     assertThat(e.getCode()).isEqualTo("EXPIRY_IN_PAST");
