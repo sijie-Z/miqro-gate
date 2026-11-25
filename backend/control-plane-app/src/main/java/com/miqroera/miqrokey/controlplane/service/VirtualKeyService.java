@@ -299,7 +299,11 @@ public class VirtualKeyService {
             VirtualKey replacement = new VirtualKey(newKeyId, oldKey.tenantId(), material.publicKeyId(),
                     material.digest(), material.displayPrefix(), material.lastFour(), oldKey.userId(),
                     oldKey.projectId(), oldKey.grantId(), oldKey.upstreamCredentialId(), oldKey.purpose(),
-                    oldKey.name(), oldKey.cachePolicy(), VirtualKeyStatus.ACTIVE, now, null, null, null, 0L);
+                    oldKey.name(), oldKey.cachePolicy(), VirtualKeyStatus.ACTIVE, now, null, null, null, 0L,
+                    // Rotating is not renewing: the replacement carries the deadline it
+                    // was created with. Dropping it here would turn "rotate before this
+                    // expires" — the advice the UI gives — into an indefinite extension.
+                    oldKey.expiresAt());
             keyRepository.insert(replacement);
             for (BindingPlan plan : mirrored) {
                 bindingRepository.insert(new KeyProjectBinding(UUID.randomUUID(), oldKey.tenantId(), newKeyId,

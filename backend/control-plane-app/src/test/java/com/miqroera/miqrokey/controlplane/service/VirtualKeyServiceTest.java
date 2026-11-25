@@ -338,6 +338,30 @@ class VirtualKeyServiceTest {
     }
 
     @Test
+    void rotateGivesTheReplacementTheSameDeadline() {
+        authProperties.setVirtualKeyRotateGrace(Duration.ofMinutes(5));
+        Instant deadline = Instant.now().plus(Duration.ofDays(2));
+        // The row this test rotates was created with an expiry; the replacement is
+        // the one that succeeds it, so it must inherit the deadline.
+        VirtualKey oldKey = new VirtualKey(UUID.randomUUID(), TENANT, "pk", new byte[32], "pre", "0000", USER_ID,
+                PROJECT_ID, GRANT_ID, CREDENTIAL_ID, VirtualKeyPurpose.CLAUDE_CODE, "old-key", "DISABLED",
+                VirtualKeyStatus.ACTIVE, Instant.now(), null, null, null, 0L, deadline);
+        when(keyRepository.findById(oldKey.id())).thenReturn(Optional.of(oldKey));
+        when(keyRepository.findModelIds(oldKey.id())).thenReturn(Set.of());
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(TENANT, TAG)));
+        when(keyCrypto.generate(TENANT, TAG)).thenReturn(material());
+        when(bindingRepository.findAllByVirtualKeyId(oldKey.id())).thenReturn(List.of());
+
+        service.rotate(user, oldKey.id(), "req-expiry");
+
+        ArgumentCaptor<VirtualKey> inserted = ArgumentCaptor.forClass(VirtualKey.class);
+        verify(keyRepository).insert(inserted.capture());
+        // Not null: "rotate before it expires" is the advice the UI gives, so
+        // rotating must not silently extend the key's life.
+        assertThat(inserted.getValue().expiresAt()).isEqualTo(deadline);
+    }
+
+    @Test
     void rotateRejectsKeyInOtherTenant() {
         VirtualKey otherTenantKey = new VirtualKey(UUID.randomUUID(), OTHER_TENANT, "pk", new byte[32], "pre", "0000",
                 USER_ID, PROJECT_ID, GRANT_ID, CREDENTIAL_ID, VirtualKeyPurpose.CLAUDE_CODE, "other", "DISABLED",
