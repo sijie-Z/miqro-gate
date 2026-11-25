@@ -97,7 +97,7 @@ public class UsageDeletionService {
      * </p>
      */
     @Transactional
-    public UsageDeletion confirm(UUID tenantId, UUID deletionId, String confirmToken) {
+    public UsageDeletion confirm(UUID tenantId, UUID deletionId, String confirmToken, UUID actingAdminId) {
         UsageDeletion deletion = findForUpdate(tenantId, deletionId);
         if (deletion.status() != UsageDeletionStatus.PENDING_CONFIRMATION) {
             throw new ApiException(HttpStatus.CONFLICT, "DELETION_NOT_CONFIRMABLE",
@@ -132,12 +132,18 @@ public class UsageDeletionService {
             throw new ApiException(HttpStatus.CONFLICT, "DELETION_NOT_CONFIRMABLE",
                     "The deletion request is not awaiting confirmation");
         }
-        auditService.record(tenantId, deletion.requestedBy(), "USAGE_DELETE", "DELETION", deletionId,
-                "{\"deletionId\":\"" + deletionId + "\",\"from\":\"" + deletion.periodFrom() + "\",\"to\":\""
-                        + deletion.periodTo() + "\",\"deletedCount\":" + deleted + "}",
+        // The actor is the admin who executed the deletion, not the one who requested
+        // it: they can differ (a different person holding the token, or a requester
+        // demoted since). A chain that names the requester records the wrong person
+        // for the only irreversible operation in the product — the requester is kept
+        // in the summary so both facts survive.
+        auditService.record(tenantId, actingAdminId, "USAGE_DELETE", "DELETION", deletionId,
+                "{\"deletionId\":\"" + deletionId + "\",\"requestedBy\":\"" + deletion.requestedBy() + "\",\"from\":\""
+                        + deletion.periodFrom() + "\",\"to\":\"" + deletion.periodTo() + "\",\"deletedCount\":"
+                        + deleted + "}",
                 null);
-        LOG.warn("Usage deletion executed: {} rows in {}..{} (request {}) by {}", deleted, deletion.periodFrom(),
-                deletion.periodTo(), deletionId, deletion.requestedBy());
+        LOG.warn("Usage deletion executed: {} rows in {}..{} (request {} requested by {}, executed by {})", deleted,
+                deletion.periodFrom(), deletion.periodTo(), deletionId, deletion.requestedBy(), actingAdminId);
         return find(tenantId, deletionId);
     }
 

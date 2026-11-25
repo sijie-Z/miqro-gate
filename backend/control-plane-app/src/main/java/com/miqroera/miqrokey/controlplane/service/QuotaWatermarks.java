@@ -74,16 +74,20 @@ class QuotaWatermarks {
 
     /**
      * The enforcement boundary on the raw reading: the reading {@code used} reached
-     * {@code limitValue} (#684). The percentage is rounded before it is compared,
-     * so the verdict is "at or above the limit", not "strictly above" — the
-     * sticky-verdict evaluator has to decide a recorded block by the same boundary
-     * that raised it, or a limit raised to exactly the recorded reading would read
-     * as a recovery. {@code
-     * limitValue} is guaranteed positive by the {@code quota_rules} check
-     * constraint.
+     * {@code limitValue} (#684).
+     *
+     * <p>
+     * Compared on the raw values, not on the rounded percentage. Rounding to two
+     * decimals before the comparison put the boundary 0.005% <em>below</em> the
+     * limit: {@code 999950 / 1000000} rounded to {@code 100.00} and blocked a
+     * request while usage was still strictly under it, which is a red-line
+     * violation for this product — it blocks traffic the operator never asked to
+     * block (ADR-0020). The displayed percentage is still rounded; only the
+     * decision is exact.
+     * </p>
      */
     static boolean reachesTheLimit(BigDecimal used, long limitValue) {
-        return percentage(used, limitValue).compareTo(HUNDRED) >= 0;
+        return used.compareTo(BigDecimal.valueOf(limitValue)) >= 0;
     }
 
     private static BigDecimal percentage(BigDecimal used, long limitValue) {

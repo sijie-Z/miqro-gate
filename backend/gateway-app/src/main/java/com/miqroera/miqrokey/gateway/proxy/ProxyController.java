@@ -794,7 +794,13 @@ public class ProxyController {
                                         attempt.collector.overflow());
 
                                 CachedResponse cached = null;
-                                boolean cacheableResponse = cacheKey != null && successful
+                                // A client that disconnected mid-stream leaves the collector
+                                // holding only the bytes that arrived before the disconnect.
+                                // Storing that as a complete response would replay a
+                                // permanently truncated stream to every later caller (#1521
+                                // established `complete` is not "the write call returned";
+                                // the fill path needed the same rule).
+                                boolean cacheableResponse = cacheKey != null && successful && !clientLeft
                                         && !attempt.collector.overflow() && !attempt.collector.containsToolCall();
                                 if (cacheableResponse) {
                                     String contentType = outHeaders.getFirst(HttpHeaders.CONTENT_TYPE);

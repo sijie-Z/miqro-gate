@@ -59,6 +59,17 @@ public class OriginInterceptor implements HandlerInterceptor {
         // ApiKeyAuthFilter.forLog).
         String loggedPath = forLog(path);
 
+        // A machine call authenticated by an admin API key carries no cookie and no
+        // browser Origin, so the Origin check has nothing to protect there: a valid
+        // bearer digest is the whole authentication. Requiring Origin made every
+        // scripted POST/PATCH/DELETE on the open admin surface fail with 403 in
+        // production, which is the surface scripts are the point of (same exemption
+        // CsrfInterceptor applies, for the same reason).
+        if (path.startsWith(AdminApiKeyAuthFilter.OPEN_PATH)
+                && request.getAttribute(AdminApiKeyAuthFilter.KEY_ATTR) != null) {
+            return true;
+        }
+
         String origin = request.getHeader("Origin");
         if (origin == null || origin.isBlank()) {
             if (authProperties.isProduction()) {

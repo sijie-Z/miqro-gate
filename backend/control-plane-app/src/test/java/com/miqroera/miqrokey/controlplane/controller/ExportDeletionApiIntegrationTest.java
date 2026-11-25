@@ -84,6 +84,7 @@ class ExportDeletionApiIntegrationTest {
     private Cookie sessionCookie;
     private Cookie csrfCookie;
     private String csrfToken;
+    private static final UUID ACTOR_ID = UUID.randomUUID();
     private final Fixture fx = new Fixture();
 
     @BeforeEach
@@ -262,7 +263,7 @@ class ExportDeletionApiIntegrationTest {
                 results.add(pool.submit(() -> {
                     start.await();
                     try {
-                        usageDeletionService.confirm(fx.tenantId, deletionId, token);
+                        usageDeletionService.confirm(fx.tenantId, deletionId, token, ACTOR_ID);
                         return "OK";
                     } catch (Exception e) {
                         return e.getClass().getSimpleName();

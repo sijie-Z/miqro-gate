@@ -8,6 +8,8 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -186,6 +188,26 @@ public class AlertEventDispatcher {
     }
 
     private void deliver(UUID eventId, AlertRuleService.AlertRule rule, WebhookEndpoint endpoint, BigDecimal value,
+            Instant occurredAt, Map<String, Object> details) {
+        // Delivery is a blocking HTTP POST to a tenant-controlled URL. When this runs
+        // inside a caller's transaction (e.g. a model-approval review), holding the
+        // connection and the row locks across that POST lets one slow endpoint stall
+        // every review and, at enough concurrency, exhaust the pool. Defer to
+        // after-commit so the write is durable and the transaction is closed first;
+        // no transaction (the evaluator path) delivers immediately, as before.
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deliverNow(eventId, rule, endpoint, value, occurredAt, details);
+                }
+            });
+            return;
+        }
+        deliverNow(eventId, rule, endpoint, value, occurredAt, details);
+    }
+
+    private void deliverNow(UUID eventId, AlertRuleService.AlertRule rule, WebhookEndpoint endpoint, BigDecimal value,
             Instant occurredAt, Map<String, Object> details) {
         byte[] payload;
         try {

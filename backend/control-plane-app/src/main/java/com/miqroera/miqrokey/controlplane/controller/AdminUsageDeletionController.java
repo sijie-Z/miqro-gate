@@ -55,8 +55,9 @@ public class AdminUsageDeletionController {
     /** Confirms with the one-time token and executes the permanent deletion. */
     @PostMapping("/{deletionId}/confirm")
     public UsageDeletionView confirm(@PathVariable UUID deletionId, @RequestBody ConfirmRequest body) {
+        var user = userContext.getUser();
         return UsageDeletionView
-                .from(deletionService.confirm(userContext.getUser().tenantId(), deletionId, body.confirmToken()));
+                .from(deletionService.confirm(user.tenantId(), deletionId, body.confirmToken(), user.id()));
     }
 
     /** Recent deletion requests (metadata only; never the token). */
