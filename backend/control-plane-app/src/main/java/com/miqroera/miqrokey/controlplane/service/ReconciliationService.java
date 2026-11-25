@@ -279,16 +279,28 @@ public class ReconciliationService {
         ImportOutcome outcome = findOrCreateReport(tenantId, context.actorId(), code, currency.trim().toUpperCase(),
                 windowFrom, windowTo, sha256, upload.length);
         if (outcome.created()) {
-            // Audit and parse only for the call that actually created the report: the
+            // Parse and audit only for the call that actually created the report: the
             // deduped caller must not append a second RECONCILIATION_CREATED nor start
             // a second parse of the same bill.
-            auditService.record(tenantId, context.actorId(), "RECONCILIATION_CREATED", "RECONCILIATION",
-                    outcome.reportId(),
-                    AuditSummaries.summary(context, "providerCode", code, "windowFrom", windowFrom.toString(),
-                            "windowTo", windowTo.toString(), "uploadSha256", sha256, "uploadBytes",
-                            String.valueOf(upload.length)),
-                    context.requestId());
+            //
+            // The run is submitted BEFORE the audit write, and the audit failure is
+            // caught. The report row is already committed at this point, so anything
+            // that throws between here and the submit would leave it PENDING with no
+            // run in flight — and the idempotent re-upload path would keep returning
+            // that zombie instead of re-running, until the next process restart swept
+            // it. An audit-chain write can throw (advisory-lock timeout, DB blip), so
+            // it must not be the thing standing between a created report and its run.
             executor.execute(() -> run(tenantId, outcome.reportId(), content));
+            try {
+                auditService.record(tenantId, context.actorId(), "RECONCILIATION_CREATED", "RECONCILIATION",
+                        outcome.reportId(),
+                        AuditSummaries.summary(context, "providerCode", code, "windowFrom", windowFrom.toString(),
+                                "windowTo", windowTo.toString(), "uploadSha256", sha256, "uploadBytes",
+                                String.valueOf(upload.length)),
+                        context.requestId());
+            } catch (RuntimeException e) {
+                LOG.error("Reconciliation {}: created but its audit event could not be written", outcome.reportId(), e);
+            }
         }
         return get(tenantId, outcome.reportId());
     }
