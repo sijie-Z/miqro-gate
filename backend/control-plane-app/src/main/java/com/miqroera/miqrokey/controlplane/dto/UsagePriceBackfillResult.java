@@ -13,7 +13,7 @@ package com.miqroera.miqrokey.controlplane.dto;
  * @param scanned
  *            rows that had never been evaluated and were stamped by this pass
  * @param complete
- *            all four token dimensions priced
+ *            every dimension that took part was priced
  * @param partial
  *            some dimensions priced, others had no price in force
  * @param unavailable

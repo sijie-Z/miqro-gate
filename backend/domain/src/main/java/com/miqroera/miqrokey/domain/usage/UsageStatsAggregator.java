@@ -90,7 +90,10 @@ public final class UsageStatsAggregator {
      * </p>
      */
     public enum PricingStatus {
-        /** Every token dimension that took part in the calculation had a price. */
+        /**
+         * Every token or per-call dimension that took part in the calculation had a
+         * price.
+         */
         COMPLETE,
         /** Some dimensions priced, at least one not. */
         PARTIAL,

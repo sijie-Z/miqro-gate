@@ -169,6 +169,27 @@ class AdminUsageApiIntegrationTest {
         Assertions.assertThat(cost.path("upstreamPaidParts").path("input").decimalValue()).isEqualByComparingTo("1");
     }
 
+    @Test
+    @DisplayName("ADR-0028 D5: one per-call kind priced and the other not is PARTIAL, not UNAVAILABLE")
+    void onePerCallKindPricedDoesNotCollapseTheGroup() throws Exception {
+        fx.insertCatalogAndGrant();
+        fx.insertPerCallPrice("WEB_SEARCH_CALL", "2.00");
+        UUID key = fx.createOwnKey();
+        // Search priced, fetch unpriced, no token usage. If `anyPriced` had been left
+        // without the per-call terms, this row would count as an unavailable event and
+        // the group would read UNAVAILABLE instead of PARTIAL.
+        fx.insertUsageWithToolCounts(key, "chatcmpl-mixed-call-kinds", 0L, 0L, 1L, 1L, 2L);
+
+        String body = mockMvc.perform(get("/api/v1/admin/usage/summary").cookie(adminSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode totals = objectMapper.readTree(body).path("totals");
+
+        Assertions.assertThat(totals.path("pricingStatus").asText()).isEqualTo("PARTIAL");
+        Assertions.assertThat(totals.path("unpriced").path("unpricedWebFetchCalls").asLong()).isEqualTo(1);
+        Assertions.assertThat(totals.path("unpriced").path("unpricedWebSearchCalls").asLong()).isZero();
+        Assertions.assertThat(totals.path("cost").path("upstreamPaid").decimalValue()).isEqualByComparingTo("2");
+    }
+
     private static BigDecimal sumParts(JsonNode parts) {
         return parts.path("input").decimalValue().add(parts.path("output").decimalValue())
                 .add(parts.path("cacheRead").decimalValue()).add(parts.path("cacheCreation").decimalValue())
