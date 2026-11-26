@@ -21,6 +21,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -44,7 +45,8 @@ import java.util.UUID;
  * <p>
  * Conflict policy against human input (issue #708). Two trigger paths share
  * this pipeline and differ only in what happens when a differing quote meets an
- * existing {@code MANUAL} snapshot for the same (product, model, token type):
+ * existing {@code MANUAL} snapshot for the same (product, model, price
+ * dimension):
  * </p>
  * <ul>
  * <li>{@link #sync} — admin-triggered. The official quote replaces the manual
@@ -119,14 +121,18 @@ public class AdminPriceSyncService {
         List<SourceModelPrice> quotes = fetchQuotes(tenantId, adminId, context);
         Instant now = Instant.now();
         Map<String, PriceSnapshot> latest = new LinkedHashMap<>();
+        Map<UUID, List<PriceSnapshot>> effectiveByProduct = new HashMap<>();
         for (PriceSnapshot snapshot : priceRepository.findAllLatestAt(now)) {
             latest.put(priceKey(snapshot.providerProductId(), snapshot.modelId(), snapshot.priceDimension()), snapshot);
+            effectiveByProduct.computeIfAbsent(snapshot.providerProductId(), ignored -> new ArrayList<>())
+                    .add(snapshot);
         }
 
         List<PriceSnapshot> toWrite = new ArrayList<>();
         List<Map<String, Object>> unmatched = new ArrayList<>();
         List<Map<String, Object>> conflicts = new ArrayList<>();
         List<String> skippedProducts = new ArrayList<>();
+        List<String> skippedNonCnyProducts = new ArrayList<>();
         int unchanged = 0;
         int syncedProducts = 0;
         BigDecimal rate = properties.getUsdCnyRate();
@@ -137,6 +143,14 @@ public class AdminPriceSyncService {
             String prefix = PriceCatalogMapper.PRODUCT_CODE_PREFIX.get(product.productCode());
             if (prefix == null) {
                 skippedProducts.add(product.productCode());
+                continue;
+            }
+            // ADR-0028 D6/D7: the source only quotes token prices in USD and this
+            // pipeline always writes CNY. Writing into a product that already has
+            // any non-CNY effective row would manufacture a mixed-currency catalog,
+            // so the whole product is skipped and reported instead.
+            if (hasNonCnyEffectivePrice(effectiveByProduct.get(product.id()))) {
+                skippedNonCnyProducts.add(product.productCode());
                 continue;
             }
             syncedProducts++;
@@ -160,11 +174,14 @@ public class AdminPriceSyncService {
                             && MANUAL_LABEL.equals(existing.source())) {
                         // Never let the unattended job overwrite a human price (#708):
                         // keep the manual snapshot and surface the conflict instead.
-                        conflicts.add(Map.of("productCode", product.productCode(), "modelId", modelId, "tokenType",
+                        conflicts.add(Map.of("productCode", product.productCode(), "modelId", modelId, "priceDimension",
                                 entry.getKey().name(), "manualPrice", existing.unitPrice(), "officialPrice",
                                 cnyPerMillion));
                         continue;
                     }
+                    // The legacy constructor fixes price_unit = PER_MILLION_TOKENS:
+                    // sync never writes a PER_CALL row (ADR-0028 D7), and the
+                    // explicit four-dimension map above is the allow-list.
                     toWrite.add(new PriceSnapshot(UUID.randomUUID(), product.id(), modelId, entry.getKey(),
                             CURRENCY_CNY, cnyPerMillion, now, SOURCE_LABEL, adminId, now));
                 }
@@ -174,9 +191,20 @@ public class AdminPriceSyncService {
         transactionTemplate.executeWithoutResult(status -> toWrite.forEach(priceRepository::insert));
         auditService.record(tenantId, adminId, "PRICE_SYNC", "PRICE_SNAPSHOT", null,
                 AuditSummaries.summary(context, "trigger", trigger, "written", toWrite.size(), "unchanged", unchanged,
-                        "conflicts", conflicts.size(), "unmatched", unmatched.size(), "syncedProducts", syncedProducts),
+                        "conflicts", conflicts.size(), "unmatched", unmatched.size(), "syncedProducts", syncedProducts,
+                        "currencySkipped", skippedNonCnyProducts.size()),
                 context.requestId());
-        return report(rate, trigger, toWrite.size(), unchanged, conflicts, unmatched, skippedProducts);
+        return report(rate, trigger, toWrite.size(), unchanged, conflicts, unmatched, skippedProducts,
+                skippedNonCnyProducts);
+    }
+
+    /**
+     * ADR-0028 D6: a product is skipped when any currently effective price row (any
+     * dimension, including a manual per-call row) is not CNY.
+     */
+    private static boolean hasNonCnyEffectivePrice(List<PriceSnapshot> effective) {
+        return effective != null && effective.stream().anyMatch(
+                snapshot -> snapshot.currency() != null && !CURRENCY_CNY.equalsIgnoreCase(snapshot.currency()));
     }
 
     private List<SourceModelPrice> fetchQuotes(UUID tenantId, UUID adminId, AuditContext context) {
@@ -217,7 +245,8 @@ public class AdminPriceSyncService {
     }
 
     private static Map<String, Object> report(BigDecimal rate, String trigger, int written, int unchanged,
-            List<Map<String, Object>> conflicts, List<Map<String, Object>> unmatched, List<String> skippedProducts) {
+            List<Map<String, Object>> conflicts, List<Map<String, Object>> unmatched, List<String> skippedProducts,
+            List<String> skippedNonCnyProducts) {
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("source", "openrouter");
         report.put("trigger", trigger);
@@ -228,6 +257,8 @@ public class AdminPriceSyncService {
         report.put("conflicts", conflicts);
         report.put("unmatched", unmatched);
         report.put("skippedProducts", skippedProducts);
+        // ADR-0028 D6: products with any non-CNY effective row are left untouched.
+        report.put("skippedNonCnyProducts", skippedNonCnyProducts);
         report.put("syncedAt", Instant.now().toString());
         return report;
     }

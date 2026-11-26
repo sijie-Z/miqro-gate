@@ -51,8 +51,8 @@ class AdminPriceServiceTest {
         when(priceRepository.insert(any(PriceSnapshot.class))).thenAnswer(inv -> {
             var s = inv.getArgument(0, PriceSnapshot.class);
             return new PriceSnapshot(UUID.fromString("0190-0000-0000-0000-000000000030"), s.providerProductId(),
-                    s.modelId(), s.priceDimension(), s.currency(), s.unitPrice(), s.effectiveFrom(), s.source(),
-                    s.createdBy(), s.createdAt());
+                    s.modelId(), s.priceDimension(), s.currency(), s.priceUnit(), s.unitPrice(), s.effectiveFrom(),
+                    s.source(), s.createdBy(), s.createdAt(), s.tierFromTokens(), s.tierToTokens());
         });
 
         var view = service.create(TENANT_ID, PRODUCT_ID, "claude-3-7-sonnet", "INPUT", "USD", new BigDecimal("3.0000"),
@@ -60,7 +60,8 @@ class AdminPriceServiceTest {
 
         assertThat(view.providerProductId()).isEqualTo(PRODUCT_ID);
         assertThat(view.modelId()).isEqualTo("claude-3-7-sonnet");
-        assertThat(view.tokenType()).isEqualTo("INPUT");
+        assertThat(view.priceDimension()).isEqualTo("INPUT");
+        assertThat(view.priceUnit()).isEqualTo(PriceSnapshot.PER_MILLION_TOKENS);
         assertThat(view.currency()).isEqualTo("USD");
         assertThat(view.unitPrice()).isEqualByComparingTo("3.0000");
         assertThat(view.source()).isEqualTo("MANUAL");
@@ -82,7 +83,7 @@ class AdminPriceServiceTest {
     }
 
     @Test
-    void rejectsUnknownTokenType() {
+    void rejectsUnknownPriceDimension() {
         when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
 
         assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "m", "REASONING", "CNY", BigDecimal.ONE,
@@ -130,6 +131,113 @@ class AdminPriceServiceTest {
         assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "m", "INPUT", "CNY", BigDecimal.ONE, "MANUAL",
                 1_000L, 1_000L, CREATOR_ID)).isInstanceOf(ApiException.class)
                 .extracting(e -> ((ApiException) e).getCode()).isEqualTo("PARAM_INVALID");
+    }
+
+    @Test
+    void perCallDimensionsDerivePerCallUnit() {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+        when(priceRepository.insert(any(PriceSnapshot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        for (String dimension : List.of("WEB_SEARCH_CALL", "WEB_FETCH_CALL")) {
+            var view = service.create(TENANT_ID, PRODUCT_ID, "*", dimension, "CNY", BigDecimal.ONE, "MANUAL", null,
+                    null, CREATOR_ID);
+
+            assertThat(view.priceDimension()).isEqualTo(dimension);
+            assertThat(view.priceUnit()).isEqualTo(PriceSnapshot.PER_CALL);
+            assertThat(view.modelId()).isEqualTo("*");
+        }
+    }
+
+    @Test
+    void rejectsConcreteModelForPerCallDimension() {
+        assertRejected("concrete-model", "WEB_SEARCH_CALL", "MANUAL", null, null, "modelId 必须是 '*'");
+    }
+
+    @Test
+    void rejectsWildcardModelForTokenDimension() {
+        assertRejected("*", "INPUT", "MANUAL", null, null, "modelId 不能为 '*'");
+    }
+
+    @Test
+    void rejectsNonManualSourceForPerCallDimension() {
+        assertRejected("*", "WEB_FETCH_CALL", "OFFICIAL", null, null, "只允许 source=MANUAL");
+    }
+
+    @Test
+    void rejectsTierBoundsForPerCallDimension() {
+        assertRejected("*", "WEB_SEARCH_CALL", "MANUAL", 0L, 1_000L, "平坦价");
+    }
+
+    @Test
+    void rejectsUnknownSourceBeforeTheDatabaseCheck() {
+        assertRejected("m", "INPUT", "BOGUS", null, null, "source 非法");
+    }
+
+    @Test
+    void rejectsCurrencyMismatchWithinTheSameModel() {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+        when(priceRepository.findAllLatestAt(any(Instant.class)))
+                .thenReturn(List.of(effective("m", PriceDimension.INPUT, "CNY")));
+
+        assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "m", "OUTPUT", "USD", BigDecimal.ONE, "MANUAL",
+                null, null, CREATOR_ID)).isInstanceOf(ApiException.class).hasMessageContaining("USD")
+                .hasMessageContaining("CNY").extracting(e -> ((ApiException) e).getCode()).isEqualTo("PARAM_INVALID");
+    }
+
+    @Test
+    void rejectsConcreteRowWhoseCurrencyDiffersFromTheWildcardRow() {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+        when(priceRepository.findAllLatestAt(any(Instant.class)))
+                .thenReturn(List.of(effectivePerCall("*", PriceDimension.WEB_FETCH_CALL, "USD")));
+
+        assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "m", "INPUT", "CNY", BigDecimal.ONE, "MANUAL",
+                null, null, CREATOR_ID)).isInstanceOf(ApiException.class).hasMessageContaining("USD")
+                .extracting(e -> ((ApiException) e).getCode()).isEqualTo("PARAM_INVALID");
+    }
+
+    @Test
+    void rejectsWildcardRowWhoseCurrencyDiffersFromAConcreteRow() {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+        when(priceRepository.findAllLatestAt(any(Instant.class)))
+                .thenReturn(List.of(effective("m", PriceDimension.INPUT, "CNY")));
+
+        assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, "*", "WEB_SEARCH_CALL", "USD", BigDecimal.ONE,
+                "MANUAL", null, null, CREATOR_ID)).isInstanceOf(ApiException.class).hasMessageContaining("USD")
+                .extracting(e -> ((ApiException) e).getCode()).isEqualTo("PARAM_INVALID");
+    }
+
+    @Test
+    void allowsAConcreteRowWhenOnlyAnotherModelUsesAnotherCurrency() {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+        when(priceRepository.findAllLatestAt(any(Instant.class)))
+                .thenReturn(List.of(effective("other-model", PriceDimension.INPUT, "USD")));
+        when(priceRepository.insert(any(PriceSnapshot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var view = service.create(TENANT_ID, PRODUCT_ID, "m", "INPUT", "CNY", BigDecimal.ONE, "MANUAL", null, null,
+                CREATOR_ID);
+
+        assertThat(view.currency()).isEqualTo("CNY");
+    }
+
+    private void assertRejected(String modelId, String dimension, String source, Long tierFrom, Long tierTo,
+            String messagePart) {
+        when(productRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(product()));
+
+        assertThatThrownBy(() -> service.create(TENANT_ID, PRODUCT_ID, modelId, dimension, "CNY", BigDecimal.ONE,
+                source, tierFrom, tierTo, CREATOR_ID)).isInstanceOf(ApiException.class)
+                .hasMessageContaining(messagePart).extracting(e -> ((ApiException) e).getCode())
+                .isEqualTo("PARAM_INVALID");
+    }
+
+    private static PriceSnapshot effective(String modelId, PriceDimension dimension, String currency) {
+        return new PriceSnapshot(UUID.randomUUID(), PRODUCT_ID, modelId, dimension, currency, BigDecimal.ONE,
+                Instant.now().minusSeconds(60), "MANUAL", CREATOR_ID, Instant.now().minusSeconds(60));
+    }
+
+    private static PriceSnapshot effectivePerCall(String modelId, PriceDimension dimension, String currency) {
+        return new PriceSnapshot(UUID.randomUUID(), PRODUCT_ID, modelId, dimension, currency, PriceSnapshot.PER_CALL,
+                BigDecimal.ONE, Instant.now().minusSeconds(60), "MANUAL", CREATOR_ID, Instant.now().minusSeconds(60),
+                null, null);
     }
 
     @Test

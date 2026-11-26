@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -36,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -96,7 +98,7 @@ class AdminPriceSyncServiceTest {
         List<Map<String, Object>> conflicts = conflictsOf(report);
         assertThat(conflicts).hasSize(1);
         assertThat(conflicts.get(0).get("modelId")).isEqualTo("deepseek-flash");
-        assertThat(conflicts.get(0).get("tokenType")).isEqualTo("INPUT");
+        assertThat(conflicts.get(0).get("priceDimension")).isEqualTo("INPUT");
         assertThat((BigDecimal) conflicts.get(0).get("manualPrice")).isEqualByComparingTo("9.990000");
         assertThat((BigDecimal) conflicts.get(0).get("officialPrice")).isEqualByComparingTo(OFFICIAL_INPUT_CNY);
         // The human entry stays the effective price: nothing was appended.
@@ -149,6 +151,62 @@ class AdminPriceSyncServiceTest {
                 anyString(), eq(REQUEST_ID));
     }
 
+    @Test
+    @DisplayName("ADR-0028 D6: a product with any non-CNY effective row is skipped and reported")
+    void nonCnyProductIsSkippedAndReported() {
+        // The product is skipped before the catalog query, so only the product
+        // list and the quote are needed here.
+        when(productRepository.findAll()).thenReturn(List.of(paygProduct()));
+        stubQuote();
+        when(priceRepository.findAllLatestAt(any(Instant.class)))
+                .thenReturn(List.of(snapshot("MANUAL", "USD", new BigDecimal("9.990000"))));
+
+        Map<String, Object> report = service.sync(TENANT_ID, ACTOR_ID, AuditContext.human(ACTOR_ID, "req-1"));
+
+        assertThat(report.get("written")).isEqualTo(0);
+        assertThat(report.get("unchanged")).isEqualTo(0);
+        assertThat(skippedNonCnyProductsOf(report)).containsExactly("deepseek-payg-api");
+        verify(priceRepository, never()).insert(any(PriceSnapshot.class));
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D6: a non-CNY per-call row also makes the whole product skip")
+    void nonCnyPerCallRowSkipsTheProduct() {
+        when(productRepository.findAll()).thenReturn(List.of(paygProduct()));
+        stubQuote();
+        when(priceRepository.findAllLatestAt(any(Instant.class))).thenReturn(List.of(perCallSnapshot("USD")));
+
+        Map<String, Object> report = service.sync(TENANT_ID, ACTOR_ID, AuditContext.human(ACTOR_ID, "req-1"));
+
+        assertThat(report.get("written")).isEqualTo(0);
+        assertThat(skippedNonCnyProductsOf(report)).containsExactly("deepseek-payg-api");
+        verify(priceRepository, never()).insert(any(PriceSnapshot.class));
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D7: sync only ever writes PER_MILLION_TOKENS token rows, never a PER_CALL row")
+    void syncNeverWritesPerCallRows() {
+        stubCatalog("deepseek-flash");
+        stubQuote();
+        when(priceRepository.findAllLatestAt(any(Instant.class))).thenReturn(List.of(perCallSnapshot()));
+
+        Map<String, Object> report = service.sync(TENANT_ID, ACTOR_ID, AuditContext.human(ACTOR_ID, "req-1"));
+
+        assertThat(report.get("written")).isEqualTo(1);
+        ArgumentCaptor<PriceSnapshot> written = ArgumentCaptor.forClass(PriceSnapshot.class);
+        verify(priceRepository, atLeastOnce()).insert(written.capture());
+        assertThat(written.getAllValues()).allSatisfy(snapshot -> {
+            assertThat(snapshot.priceUnit()).isEqualTo(PriceSnapshot.PER_MILLION_TOKENS);
+            assertThat(snapshot.priceDimension()).isIn(PriceDimension.INPUT, PriceDimension.OUTPUT,
+                    PriceDimension.CACHE_READ, PriceDimension.CACHE_CREATION);
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> skippedNonCnyProductsOf(Map<String, Object> report) {
+        return (List<String>) report.get("skippedNonCnyProducts");
+    }
+
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> conflictsOf(Map<String, Object> report) {
         return (List<Map<String, Object>>) report.get("conflicts");
@@ -171,8 +229,22 @@ class AdminPriceSyncServiceTest {
     }
 
     private static PriceSnapshot snapshot(String source, BigDecimal unitPrice) {
-        return new PriceSnapshot(UUID.randomUUID(), PRODUCT_ID, "deepseek-flash", PriceDimension.INPUT, "CNY",
+        return snapshot(source, "CNY", unitPrice);
+    }
+
+    private static PriceSnapshot snapshot(String source, String currency, BigDecimal unitPrice) {
+        return new PriceSnapshot(UUID.randomUUID(), PRODUCT_ID, "deepseek-flash", PriceDimension.INPUT, currency,
                 unitPrice, Instant.now().minusSeconds(60), source, ACTOR_ID, Instant.now().minusSeconds(60));
+    }
+
+    private static PriceSnapshot perCallSnapshot() {
+        return perCallSnapshot("CNY");
+    }
+
+    private static PriceSnapshot perCallSnapshot(String currency) {
+        return new PriceSnapshot(UUID.randomUUID(), PRODUCT_ID, "*", PriceDimension.WEB_SEARCH_CALL, currency,
+                PriceSnapshot.PER_CALL, new BigDecimal("0.500000"), Instant.now().minusSeconds(60), "MANUAL", ACTOR_ID,
+                Instant.now().minusSeconds(60), null, null);
     }
 
     private static ProviderProduct paygProduct() {

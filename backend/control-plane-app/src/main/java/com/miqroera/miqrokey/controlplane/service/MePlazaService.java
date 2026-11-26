@@ -186,8 +186,8 @@ public class MePlazaService {
     }
 
     /**
-     * Latest unit-price snapshot per (product, model, token type) as of now — the
-     * same read the admin price list uses.
+     * Latest unit-price snapshot per (product, model, price dimension) as of now —
+     * the same read the admin price list uses.
      */
     private Map<PriceKey, PriceSnapshot> latestPrices() {
         Map<PriceKey, PriceSnapshot> prices = new HashMap<>();
@@ -198,6 +198,12 @@ public class MePlazaService {
         return prices;
     }
 
+    /**
+     * Plaza prices stay the four token dimensions on purpose (ADR-0028 D2):
+     * per-call prices are product-level wildcard rows, and the plaza has no
+     * per-call column to show yet. If that changes, the lookup must fall back to
+     * {@code model_id = '*'} instead of using the concrete model id.
+     */
     private static MePlazaView.PlazaPrice priceOf(Map<PriceKey, PriceSnapshot> prices, UUID productId, String modelId) {
         PriceSnapshot input = prices.get(new PriceKey(productId, modelId, PriceDimension.INPUT));
         PriceSnapshot output = prices.get(new PriceKey(productId, modelId, PriceDimension.OUTPUT));
@@ -216,21 +222,30 @@ public class MePlazaService {
     }
 
     /**
-     * First available currency; snapshots of one model are written in one currency.
+     * The single currency shared by every available token snapshot; {@code null}
+     * when there is none or when they disagree. ADR-0028 D6: a mixed-currency model
+     * has no honest single number, so the caller must render "unknown" rather than
+     * pick the first snapshot's currency.
      */
     private static String currencyOf(PriceSnapshot... snapshots) {
+        String currency = null;
         for (PriceSnapshot snapshot : snapshots) {
-            if (snapshot != null && snapshot.currency() != null) {
-                return snapshot.currency();
+            if (snapshot == null || snapshot.currency() == null) {
+                continue;
+            }
+            if (currency == null) {
+                currency = snapshot.currency();
+            } else if (!currency.equalsIgnoreCase(snapshot.currency())) {
+                return null;
             }
         }
-        return null;
+        return currency;
     }
 
     private record ModelKey(UUID providerProductId, String modelId) {
     }
 
-    private record PriceKey(UUID providerProductId, String modelId, PriceDimension tokenType) {
+    private record PriceKey(UUID providerProductId, String modelId, PriceDimension priceDimension) {
     }
 
     private record CatalogRow(String modelId, String displayName, Integer contextWindow, Integer maxOutputTokens) {

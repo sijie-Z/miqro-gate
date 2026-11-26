@@ -104,10 +104,10 @@ class AdminPriceApiIntegrationTest {
                 post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON).cookie(sessionCookie, csrfCookie)
                         .header("X-CSRF-Token", csrfToken)
                         .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(),
-                                "modelId", "test-model", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "2.0000",
-                                "source", "MANUAL"))))
+                                "modelId", "test-model", "priceDimension", "INPUT", "currency", "CNY", "unitPrice",
+                                "2.0000", "source", "MANUAL"))))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.modelId").value("test-model"))
-                .andExpect(jsonPath("$.tokenType").value("INPUT")).andExpect(jsonPath("$.currency").value("CNY"));
+                .andExpect(jsonPath("$.priceDimension").value("INPUT")).andExpect(jsonPath("$.currency").value("CNY"));
 
         mockMvc.perform(get("/api/v1/admin/prices").cookie(sessionCookie)).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].modelId").value("test-model"))
@@ -121,7 +121,7 @@ class AdminPriceApiIntegrationTest {
         mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
                 .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
                 .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
-                        "tier-model", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1.5000", "source",
+                        "tier-model", "priceDimension", "INPUT", "currency", "CNY", "unitPrice", "1.5000", "source",
                         "MANUAL", "tierFromTokens", 0, "tierToTokens", 1_000_000))))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.tierFromTokens").value(0))
                 .andExpect(jsonPath("$.tierToTokens").value(1_000_000));
@@ -138,7 +138,7 @@ class AdminPriceApiIntegrationTest {
         mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
                 .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
                 .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
-                        "tier-model", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source",
+                        "tier-model", "priceDimension", "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source",
                         "MANUAL", "tierFromTokens", 1_000_000))))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.tierFromTokens").value(1_000_000))
                 .andExpect(jsonPath("$.tierToTokens").value(org.hamcrest.Matchers.nullValue()));
@@ -151,7 +151,7 @@ class AdminPriceApiIntegrationTest {
         mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
                 .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
                 .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
-                        "tier-model", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source",
+                        "tier-model", "priceDimension", "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source",
                         "MANUAL", "tierToTokens", 1_000_000))))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
     }
@@ -164,8 +164,8 @@ class AdminPriceApiIntegrationTest {
                 Map.of("tierFromTokens", 1_000_000, "tierToTokens", 1_000_000),
                 Map.of("tierFromTokens", 1_000_000, "tierToTokens", 999_999))) {
             var body = new java.util.HashMap<String, Object>(
-                    Map.of("providerProductId", fx.productId.toString(), "modelId", "tier-model", "tokenType", "INPUT",
-                            "currency", "CNY", "unitPrice", "1.0000", "source", "MANUAL"));
+                    Map.of("providerProductId", fx.productId.toString(), "modelId", "tier-model", "priceDimension",
+                            "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source", "MANUAL"));
             body.putAll(band);
             mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
                     .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
@@ -181,7 +181,7 @@ class AdminPriceApiIntegrationTest {
         mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
                 .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
                 .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
-                        "tier-model", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source",
+                        "tier-model", "priceDimension", "INPUT", "currency", "CNY", "unitPrice", "1.0000", "source",
                         "MANUAL", "tierFromTokens", -1))))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
     }
@@ -191,12 +191,11 @@ class AdminPriceApiIntegrationTest {
     void latestWins() throws Exception {
         fx.insertProviderAndProduct();
         for (String unitPrice : List.of("1.0000", "2.0000")) {
-            mockMvc.perform(
-                    post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
-                            .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
-                            .content(objectMapper.writeValueAsString(Map.of("providerProductId",
-                                    fx.productId.toString(), "modelId", "test-model", "tokenType", "INPUT", "currency",
-                                    "CNY", "unitPrice", unitPrice, "source", "MANUAL"))))
+            mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                    .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                    .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(),
+                            "modelId", "test-model", "priceDimension", "INPUT", "currency", "CNY", "unitPrice",
+                            unitPrice, "source", "MANUAL"))))
                     .andExpect(status().isCreated());
         }
 
@@ -208,23 +207,35 @@ class AdminPriceApiIntegrationTest {
     @Test
     @DisplayName("unknown product is rejected with 404")
     void unknownProduct() throws Exception {
-        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
-                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
-                .content(objectMapper
-                        .writeValueAsString(Map.of("providerProductId", UUID.randomUUID().toString(), "modelId", "m",
-                                "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1", "source", "MANUAL"))))
+        mockMvc.perform(
+                post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON).cookie(sessionCookie, csrfCookie)
+                        .header("X-CSRF-Token", csrfToken)
+                        .content(objectMapper.writeValueAsString(Map.of("providerProductId",
+                                UUID.randomUUID().toString(), "modelId", "m", "priceDimension", "INPUT", "currency",
+                                "CNY", "unitPrice", "1", "source", "MANUAL"))))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PRODUCT_NOT_FOUND"));
     }
 
     @Test
-    @DisplayName("unknown token type is rejected with 400")
-    void unknownTokenType() throws Exception {
+    @DisplayName("unknown price dimension is rejected with 400")
+    void unknownPriceDimension() throws Exception {
         fx.insertProviderAndProduct();
         mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
                 .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
                 .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
-                        "m", "tokenType", "REASONING", "currency", "CNY", "unitPrice", "1", "source", "MANUAL"))))
+                        "m", "priceDimension", "REASONING", "currency", "CNY", "unitPrice", "1", "source", "MANUAL"))))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D3: the removed tokenType field is rejected, not silently aliased")
+    void legacyTokenTypeFieldIsRejected() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
+                        "m", "tokenType", "INPUT", "currency", "CNY", "unitPrice", "1", "source", "MANUAL"))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
     @Test
@@ -236,13 +247,18 @@ class AdminPriceApiIntegrationTest {
         // The model id lands verbatim in the change_summary jsonb cast; a raw quote
         // used to make PostgreSQL reject it (22P02, surfaced as 409 RESOURCE_CONFLICT),
         // failing the request.
-        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
-                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
-                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
-                        modelId, "tokenType", "INPUT", "currency", "CNY", "unitPrice", "2.0000", "source", "MANUAL"))))
+        mockMvc.perform(
+                post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON).cookie(sessionCookie, csrfCookie)
+                        .header("X-CSRF-Token", csrfToken)
+                        .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(),
+                                "modelId", modelId, "priceDimension", "INPUT", "currency", "CNY", "unitPrice", "2.0000",
+                                "source", "MANUAL"))))
                 .andExpect(status().isCreated());
 
-        assertThat(objectMapper.readTree(latestSummary("PRICE_CREATE")).get("model").asText()).isEqualTo(modelId);
+        JsonNode summary = objectMapper.readTree(latestSummary("PRICE_CREATE"));
+        assertThat(summary.get("model").asText()).isEqualTo(modelId);
+        assertThat(summary.get("priceDimension").asText()).isEqualTo("INPUT");
+        assertThat(summary.get("tokenType")).isNull();
     }
 
     @Test
@@ -251,16 +267,176 @@ class AdminPriceApiIntegrationTest {
         fx.insertProviderAndProduct();
         String modelId = "m\",\"forged\":\"z";
 
-        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
-                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
-                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
-                        modelId, "tokenType", "INPUT", "currency", "CNY", "unitPrice", "2.0000", "source", "MANUAL"))))
+        mockMvc.perform(
+                post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON).cookie(sessionCookie, csrfCookie)
+                        .header("X-CSRF-Token", csrfToken)
+                        .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(),
+                                "modelId", modelId, "priceDimension", "INPUT", "currency", "CNY", "unitPrice", "2.0000",
+                                "source", "MANUAL"))))
                 .andExpect(status().isCreated());
 
         JsonNode summary = objectMapper.readTree(latestSummary("PRICE_CREATE"));
         assertThat(summary.get("forged")).isNull();
         assertThat(summary.get("model").asText()).isEqualTo(modelId);
         assertThat(summary.size()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("ADR-0028: all six price dimensions can be created through the admin API")
+    void allSixDimensionsCanBeCreated() throws Exception {
+        fx.insertProviderAndProduct();
+        for (String dimension : List.of("INPUT", "OUTPUT", "CACHE_READ", "CACHE_CREATION")) {
+            createPrice("six-model", dimension, "CNY", "1", "MANUAL").andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.priceDimension").value(dimension))
+                    .andExpect(jsonPath("$.priceUnit").value("PER_MILLION_TOKENS"));
+        }
+        for (String dimension : List.of("WEB_SEARCH_CALL", "WEB_FETCH_CALL")) {
+            mockMvc.perform(
+                    post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                            .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                            .content(objectMapper.writeValueAsString(Map.of("providerProductId",
+                                    fx.productId.toString(), "modelId", "*", "priceDimension", dimension, "currency",
+                                    "CNY", "unitPrice", "1", "source", "MANUAL"))))
+                    .andExpect(status().isCreated()).andExpect(jsonPath("$.priceDimension").value(dimension))
+                    .andExpect(jsonPath("$.priceUnit").value("PER_CALL"));
+        }
+
+        mockMvc.perform(get("/api/v1/admin/prices").cookie(sessionCookie)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(6));
+    }
+
+    @Test
+    @DisplayName("ADR-0028: a per-call dimension creates a wildcard row with priceUnit=PER_CALL")
+    void perCallDimensionCreatesWildcardRow() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(
+                post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON).cookie(sessionCookie, csrfCookie)
+                        .header("X-CSRF-Token", csrfToken)
+                        .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(),
+                                "modelId", "*", "priceDimension", "WEB_SEARCH_CALL", "currency", "CNY", "unitPrice",
+                                "0.5000", "source", "MANUAL"))))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.priceDimension").value("WEB_SEARCH_CALL"))
+                .andExpect(jsonPath("$.priceUnit").value("PER_CALL")).andExpect(jsonPath("$.modelId").value("*"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028: a token dimension with the wildcard model is rejected with 400")
+    void tokenDimensionRejectsWildcardModel() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
+                        "*", "priceDimension", "INPUT", "currency", "CNY", "unitPrice", "1", "source", "MANUAL"))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028: a per-call dimension with a concrete model is rejected with 400")
+    void perCallDimensionRejectsConcreteModel() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
+                        "concrete-model", "priceDimension", "WEB_SEARCH_CALL", "currency", "CNY", "unitPrice", "1",
+                        "source", "MANUAL"))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028: a per-call dimension only accepts source MANUAL")
+    void perCallDimensionRejectsOfficialSource() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(
+                        Map.of("providerProductId", fx.productId.toString(), "modelId", "*", "priceDimension",
+                                "WEB_FETCH_CALL", "currency", "CNY", "unitPrice", "1", "source", "OFFICIAL"))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028: a per-call dimension rejects tier bounds")
+    void perCallDimensionRejectsTierBounds() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
+                        "*", "priceDimension", "WEB_FETCH_CALL", "currency", "CNY", "unitPrice", "1", "source",
+                        "MANUAL", "tierFromTokens", 0))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D6: mixing currencies within one model is rejected")
+    void mixedCurrencySameModelIsRejected() throws Exception {
+        fx.insertProviderAndProduct();
+        createPrice("test-model", "INPUT", "CNY", "1", "MANUAL").andExpect(status().isCreated());
+        createPrice("test-model", "OUTPUT", "USD", "2", "MANUAL").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PARAM_INVALID"))
+                .andExpect(jsonPath("$.detail", org.hamcrest.Matchers.containsString("USD")));
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D6: a new wildcard row must match the product's effective concrete currency")
+    void wildcardRowMustMatchConcreteCurrency() throws Exception {
+        fx.insertProviderAndProduct();
+        createPrice("test-model", "INPUT", "CNY", "1", "MANUAL").andExpect(status().isCreated());
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(
+                        Map.of("providerProductId", fx.productId.toString(), "modelId", "*", "priceDimension",
+                                "WEB_SEARCH_CALL", "currency", "USD", "unitPrice", "1", "source", "MANUAL"))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D6: a new concrete row must match the product's effective wildcard currency")
+    void concreteRowMustMatchWildcardCurrency() throws Exception {
+        fx.insertProviderAndProduct();
+        jdbc.update("""
+                INSERT INTO price_snapshot
+                    (id, provider_product_id, model_id, price_dimension, price_unit, currency, unit_price,
+                     effective_from, source, created_at)
+                VALUES (gen_random_uuid(), :productId, '*', 'WEB_FETCH_CALL', 'PER_CALL', 'USD', 0.1,
+                        now() - interval '1 minute', 'MANUAL', now())
+                """, new MapSqlParameterSource("productId", fx.productId));
+        createPrice("test-model", "INPUT", "CNY", "1", "MANUAL").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("PARAM_INVALID"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D1: a client-supplied priceUnit cannot override the derived unit")
+    void clientSuppliedPriceUnitIsIgnored() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(), "modelId",
+                        "test-model", "priceDimension", "INPUT", "priceUnit", "PER_CALL", "currency", "CNY",
+                        "unitPrice", "1", "source", "MANUAL"))))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.priceUnit").value("PER_MILLION_TOKENS"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D6: a wildcard row is accepted when the product is already CNY")
+    void wildcardRowSharesCnyCurrency() throws Exception {
+        fx.insertProviderAndProduct();
+        createPrice("test-model", "INPUT", "CNY", "1", "MANUAL").andExpect(status().isCreated());
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(
+                        Map.of("providerProductId", fx.productId.toString(), "modelId", "*", "priceDimension",
+                                "WEB_SEARCH_CALL", "currency", "CNY", "unitPrice", "0.5", "source", "MANUAL"))))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.priceUnit").value("PER_CALL"));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions createPrice(String modelId, String dimension,
+            String currency, String unitPrice, String source) throws Exception {
+        return mockMvc
+                .perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                        .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                        .content(objectMapper.writeValueAsString(Map.of("providerProductId", fx.productId.toString(),
+                                "modelId", modelId, "priceDimension", dimension, "currency", currency, "unitPrice",
+                                unitPrice, "source", source))));
     }
 
     private String latestSummary(String action) {
