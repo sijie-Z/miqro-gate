@@ -356,17 +356,17 @@ class AdminBudgetApiIntegrationTest {
                 new MapSqlParameterSource(), UUID.class);
         jdbc.update("""
                 INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price)
-                VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice)
+                VALUES (:id, :productId, :modelId, :priceDimension, 'CNY', :unitPrice)
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
-                        .addValue("modelId", modelId).addValue("tokenType", "INPUT")
+                        .addValue("modelId", modelId).addValue("priceDimension", "INPUT")
                         .addValue("unitPrice", new java.math.BigDecimal("2")));
         jdbc.update("""
                 INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price)
-                VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice)
+                VALUES (:id, :productId, :modelId, :priceDimension, 'CNY', :unitPrice)
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
-                        .addValue("modelId", modelId).addValue("tokenType", "OUTPUT")
+                        .addValue("modelId", modelId).addValue("priceDimension", "OUTPUT")
                         .addValue("unitPrice", new java.math.BigDecimal("8")));
         jdbc.update("""
                 INSERT INTO usage_event

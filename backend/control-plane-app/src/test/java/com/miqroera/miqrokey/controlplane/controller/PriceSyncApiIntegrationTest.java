@@ -203,13 +203,12 @@ class PriceSyncApiIntegrationTest {
     @DisplayName("the scheduled run keeps a MANUAL snapshot and reports the conflict (#708)")
     void scheduledRunPreservesManualPrice() throws Exception {
         // A human-curated price already owns (deepseek-flash, INPUT).
-        jdbc.update(
-                """
-                        INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price,
-                            effective_from, source, created_by, created_at)
-                        VALUES (gen_random_uuid(), :productId, 'deepseek-flash', 'INPUT', 'CNY', 9.99, now(), 'MANUAL', NULL, now())
-                        """,
-                new MapSqlParameterSource("productId", fx.paygProductId));
+        jdbc.update("""
+                INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price,
+                    effective_from, source, created_by, created_at)
+                VALUES (gen_random_uuid(), :productId, 'deepseek-flash', 'INPUT', 'CNY', 9.99,
+                    now() - interval '1 second', 'MANUAL', NULL, now())
+                """, new MapSqlParameterSource("productId", fx.paygProductId));
 
         Map<String, Object> report = priceSyncService.syncPreservingManual(SEED_TENANT_ID,
                 com.miqroera.miqrokey.controlplane.service.AuditContext.human(null, "scheduled-price-sync"));
@@ -220,7 +219,7 @@ class PriceSyncApiIntegrationTest {
         List<Map<String, Object>> conflicts = (List<Map<String, Object>>) report.get("conflicts");
         assertThat(conflicts).hasSize(1);
         assertThat(conflicts.get(0).get("modelId")).isEqualTo("deepseek-flash");
-        assertThat(conflicts.get(0).get("tokenType")).isEqualTo("INPUT");
+        assertThat(conflicts.get(0).get("priceDimension")).isEqualTo("INPUT");
 
         // The manual entry is untouched and still the effective price for the key.
         assertThat(priceOf(listPrices(), "deepseek-flash", "INPUT")).isEqualByComparingTo("9.99");
@@ -233,15 +232,66 @@ class PriceSyncApiIntegrationTest {
         assertThat(countAudit("PRICE_SYNC")).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("ADR-0028 D6: a product with a non-CNY effective row is skipped and reported")
+    void nonCnyProductIsSkippedAndReported() throws Exception {
+        jdbc.update("""
+                INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price,
+                    effective_from, source)
+                VALUES (gen_random_uuid(), :productId, 'deepseek-flash', 'INPUT', 'USD', 1.0,
+                    now() - interval '1 second', 'MANUAL')
+                """, new MapSqlParameterSource("productId", fx.paygProductId));
+
+        mockMvc.perform(
+                post("/api/v1/admin/prices/sync").cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.written").value(0))
+                .andExpect(jsonPath("$.skippedNonCnyProducts.length()").value(1))
+                .andExpect(jsonPath("$.skippedNonCnyProducts[0]").value("deepseek-payg-api"));
+
+        Integer rows = jdbc.queryForObject("SELECT count(*) FROM price_snapshot", new MapSqlParameterSource(),
+                Integer.class);
+        assertThat(rows).isEqualTo(1);
+        Integer cnyRows = jdbc.queryForObject("SELECT count(*) FROM price_snapshot WHERE currency = 'CNY'",
+                new MapSqlParameterSource(), Integer.class);
+        assertThat(cnyRows).isZero();
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D7: a sync never writes, overwrites or deletes a PER_CALL row")
+    void syncLeavesPerCallRowsUntouched() throws Exception {
+        jdbc.update("""
+                INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, price_unit, currency,
+                    unit_price, effective_from, source)
+                VALUES (gen_random_uuid(), :productId, '*', 'WEB_SEARCH_CALL', 'PER_CALL', 'CNY', 0.5,
+                    now() - interval '1 second', 'MANUAL')
+                """, new MapSqlParameterSource("productId", fx.paygProductId));
+
+        mockMvc.perform(
+                post("/api/v1/admin/prices/sync").cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.written").value(6));
+
+        Integer perCallRows = jdbc.queryForObject("SELECT count(*) FROM price_snapshot WHERE price_unit = 'PER_CALL'",
+                new MapSqlParameterSource(), Integer.class);
+        assertThat(perCallRows).isEqualTo(1);
+        java.math.BigDecimal perCallPrice = jdbc.queryForObject(
+                "SELECT unit_price FROM price_snapshot WHERE price_unit = 'PER_CALL'", new MapSqlParameterSource(),
+                java.math.BigDecimal.class);
+        assertThat(perCallPrice).isEqualByComparingTo("0.5");
+        Integer officialRows = jdbc.queryForObject(
+                "SELECT count(*) FROM price_snapshot WHERE price_unit = 'PER_CALL' AND source <> 'MANUAL'",
+                new MapSqlParameterSource(), Integer.class);
+        assertThat(officialRows).isZero();
+    }
+
     private List<Map<String, Object>> listPrices() throws Exception {
         MvcResult result = mockMvc.perform(get("/api/v1/admin/prices").cookie(sessionCookie)).andExpect(status().isOk())
                 .andReturn();
         return objectMapper.readValue(result.getResponse().getContentAsString(), List.class);
     }
 
-    private static java.math.BigDecimal priceOf(List<Map<String, Object>> prices, String modelId, String tokenType) {
+    private static java.math.BigDecimal priceOf(List<Map<String, Object>> prices, String modelId, String dimension) {
         return prices.stream()
-                .filter(row -> modelId.equals(row.get("modelId")) && tokenType.equals(row.get("tokenType")))
+                .filter(row -> modelId.equals(row.get("modelId")) && dimension.equals(row.get("priceDimension")))
                 .map(row -> new java.math.BigDecimal(String.valueOf(row.get("unitPrice")))).findFirst().orElseThrow();
     }
 

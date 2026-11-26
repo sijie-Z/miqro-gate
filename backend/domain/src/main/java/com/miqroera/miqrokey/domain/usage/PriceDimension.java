@@ -12,5 +12,22 @@ package com.miqroera.miqrokey.domain.usage;
  * </p>
  */
 public enum PriceDimension {
-    INPUT, OUTPUT, CACHE_READ, CACHE_CREATION, WEB_SEARCH_CALL, WEB_FETCH_CALL
+    INPUT, OUTPUT, CACHE_READ, CACHE_CREATION, WEB_SEARCH_CALL, WEB_FETCH_CALL;
+
+    /**
+     * Whether this dimension is priced per invocation (the two {@code *_CALL}
+     * values) rather than per million tokens.
+     */
+    public boolean isPerCall() {
+        return this == WEB_SEARCH_CALL || this == WEB_FETCH_CALL;
+    }
+
+    /**
+     * The only unit V83 allows for this dimension (ADR-0028 D1). The database CHECK
+     * constraints encode the same pairing, but the service derives the value here
+     * so no caller can supply a contradicting unit.
+     */
+    public String priceUnit() {
+        return isPerCall() ? PriceSnapshot.PER_CALL : PriceSnapshot.PER_MILLION_TOKENS;
+    }
 }

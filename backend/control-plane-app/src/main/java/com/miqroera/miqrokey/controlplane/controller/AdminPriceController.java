@@ -26,7 +26,7 @@ import java.util.UUID;
 
 /**
  * Admin unit-price catalog (api-contract §5.9): latest price per (product,
- * model, token type) and append-only price snapshots. SYSTEM_ADMIN-only
+ * model, price dimension) and append-only price snapshots. SYSTEM_ADMIN-only
  * (RoleInterceptor deny-by-default).
  */
 @RestController
@@ -53,7 +53,7 @@ public class AdminPriceController {
     public ResponseEntity<PriceSnapshotView> create(@Valid @RequestBody PriceCreateRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(priceService.create(userContext.getUser().tenantId(), body.providerProductId(), body.modelId(),
-                        body.tokenType(), body.currency(), body.unitPrice(), body.source(), body.tierFromTokens(),
+                        body.priceDimension(), body.currency(), body.unitPrice(), body.source(), body.tierFromTokens(),
                         body.tierToTokens(), userContext.getUser().id()));
     }
 
@@ -74,15 +74,24 @@ public class AdminPriceController {
     }
 
     /**
+     * {@code priceDimension} is one of the six ADR-0028 dimensions; the service
+     * derives {@code priceUnit} from it, so clients never send a unit (D1). A
+     * per-call dimension requires {@code modelId="*"}, {@code source="MANUAL"} and
+     * no tier band; a token dimension forbids {@code "*"}. The same validation also
+     * enforces single-currency products (D6). Violations are
+     * {@code 400 PARAM_INVALID} rather than database CHECK errors.
+     *
+     * <p>
      * {@code tierFromTokens} / {@code tierToTokens} (#1498) describe the volume
      * band this snapshot prices: lower bound inclusive, upper bound exclusive, a
      * null upper bound meaning "unbounded". Both null is a flat price — the shape
      * every pre-V79 row has. The band rules (lower bound required, non-negative,
      * upper strictly above lower) are enforced by the service, which owns the
      * {@code PARAM_INVALID} error shape used elsewhere on this endpoint.
+     * </p>
      */
     public record PriceCreateRequest(@NotNull UUID providerProductId, @NotBlank @Size(max = 200) String modelId,
-            @NotBlank String tokenType, @NotBlank @Size(max = 8) String currency,
+            @NotBlank String priceDimension, @NotBlank @Size(max = 8) String currency,
             @NotNull @DecimalMin(value = "0", inclusive = false) BigDecimal unitPrice,
             @NotBlank @Size(max = 32) String source, Long tierFromTokens, Long tierToTokens) {
     }

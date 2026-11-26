@@ -513,7 +513,8 @@ export function listPrices(): Promise<PriceSnapshotView[]> {
 export function createPrice(body: {
   providerProductId: string;
   modelId: string;
-  tokenType: string;
+  /** ADR-0028: one of the six price dimensions; the server derives the unit. */
+  priceDimension: string;
   currency: string;
   unitPrice: string;
   source: string;
@@ -533,6 +534,8 @@ export interface PriceSyncReport {
   unchanged: number;
   unmatched: Array<{ productCode: string; modelId: string }>;
   skippedProducts: string[];
+  /** ADR-0028 D6: products left untouched because an effective row is not CNY. */
+  skippedNonCnyProducts: string[];
   syncedAt: string;
 }
 

@@ -259,14 +259,14 @@ class PriceBasisCostStabilityIntegrationTest {
                         .addValue("occurredAt", java.sql.Timestamp.from(EVENT_AT)));
     }
 
-    private void price(String tokenType, Instant effectiveFrom, String unitPrice) {
+    private void price(String priceDimension, Instant effectiveFrom, String unitPrice) {
         jdbc.update("""
                 INSERT INTO price_snapshot
                     (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source)
-                VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice, :effectiveFrom, 'MANUAL')
+                VALUES (:id, :productId, :modelId, :priceDimension, 'CNY', :unitPrice, :effectiveFrom, 'MANUAL')
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", product)
-                        .addValue("modelId", MODEL).addValue("tokenType", tokenType)
+                        .addValue("modelId", MODEL).addValue("priceDimension", priceDimension)
                         .addValue("unitPrice", new BigDecimal(unitPrice))
                         .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom)));
     }

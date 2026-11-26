@@ -242,6 +242,26 @@ class MePlazaApiIntegrationTest {
         assertThat(((Map<?, ?>) models.get(1)).get("price")).isNull();
     }
 
+    @Test
+    @DisplayName("ADR-0028 D6: mixed currencies in one model's prices read as unknown, not a pick")
+    void mixedCurrencyReadsAsUnknown() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant(TAG);
+        fx.catalogModel(MODEL_A, "Alpha");
+        fx.grantModel(MODEL_A);
+        createKey("key-one", List.of(MODEL_A));
+        fx.price(MODEL_A, "INPUT", "1.0", Instant.parse("2026-06-01T00:00:00Z"), "CNY");
+        fx.price(MODEL_A, "OUTPUT", "8.0", Instant.parse("2026-06-01T00:00:00Z"), "USD");
+
+        Map<?, ?> body = plaza();
+        Map<?, ?> alphaPrice = (Map<?, ?>) ((Map<?, ?>) ((List<?>) body.get("models")).get(0)).get("price");
+        assertThat(alphaPrice.get("currency")).isNull();
+        // The numbers themselves are still reported — only the currency claim is
+        // withheld.
+        assertThat(new BigDecimal(String.valueOf(alphaPrice.get("inputPerMillion"))))
+                .isEqualByComparingTo(new BigDecimal("1.0"));
+    }
+
     // ------------------------------------------------------------------
     // scope & auth
     // ------------------------------------------------------------------
@@ -398,16 +418,20 @@ class MePlazaApiIntegrationTest {
                     .addValue("modelId", modelId));
         }
 
-        void price(String modelId, String tokenType, String unitPrice, Instant effectiveFrom) {
+        void price(String modelId, String priceDimension, String unitPrice, Instant effectiveFrom) {
+            price(modelId, priceDimension, unitPrice, effectiveFrom, "USD");
+        }
+
+        void price(String modelId, String priceDimension, String unitPrice, Instant effectiveFrom, String currency) {
             jdbc.update(
                     """
                             INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price,
                                                         effective_from, source)
-                            VALUES (:id, :productId, :modelId, :tokenType, 'USD', :unitPrice, :effectiveFrom, 'MANUAL')
+                            VALUES (:id, :productId, :modelId, :priceDimension, :currency, :unitPrice, :effectiveFrom, 'MANUAL')
                             """,
                     new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
-                            .addValue("modelId", modelId).addValue("tokenType", tokenType)
-                            .addValue("unitPrice", new BigDecimal(unitPrice))
+                            .addValue("modelId", modelId).addValue("priceDimension", priceDimension)
+                            .addValue("currency", currency).addValue("unitPrice", new BigDecimal(unitPrice))
                             .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom)));
         }
     }

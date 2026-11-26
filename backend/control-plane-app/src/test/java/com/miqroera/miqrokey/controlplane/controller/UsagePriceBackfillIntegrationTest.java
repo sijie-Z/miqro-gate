@@ -717,8 +717,8 @@ class UsagePriceBackfillIntegrationTest {
         price(model, "CACHE_CREATION", effectiveFrom, cacheCreation);
     }
 
-    private void price(String model, String tokenType, Instant effectiveFrom, String unitPrice) {
-        price(model, tokenType, effectiveFrom, unitPrice, "CNY");
+    private void price(String model, String priceDimension, Instant effectiveFrom, String unitPrice) {
+        price(model, priceDimension, effectiveFrom, unitPrice, "CNY");
     }
 
     private void price(String model, String dimension, Instant effectiveFrom, String unitPrice, String currency) {
@@ -737,17 +737,17 @@ class UsagePriceBackfillIntegrationTest {
      * A tiered price row: {@code [from, to)}, with a null {@code to} open-ended
      * (#1498).
      */
-    private void priceBand(String model, String tokenType, Instant effectiveFrom, String unitPrice, Long tierFrom,
+    private void priceBand(String model, String priceDimension, Instant effectiveFrom, String unitPrice, Long tierFrom,
             Long tierTo) {
         jdbc.update("""
                 INSERT INTO price_snapshot
                     (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source,
                      tier_from_tokens, tier_to_tokens)
-                VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice, :effectiveFrom, 'MANUAL',
+                VALUES (:id, :productId, :modelId, :priceDimension, 'CNY', :unitPrice, :effectiveFrom, 'MANUAL',
                         :tierFrom, :tierTo)
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", PRODUCT)
-                        .addValue("modelId", model).addValue("tokenType", tokenType)
+                        .addValue("modelId", model).addValue("priceDimension", priceDimension)
                         .addValue("unitPrice", new BigDecimal(unitPrice))
                         .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom))
                         .addValue("tierFrom", tierFrom).addValue("tierTo", tierTo));
