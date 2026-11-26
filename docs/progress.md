@@ -1,5 +1,13 @@
 # 开发进度
 
+## 会话交接点 2026-11-27（ADR-0028 第 2a 轮：通配取价）
+
+- **形态**：实现轮，分支 `feat/adr-0028-wildcard-lookup`（基于 `develop 541f768e`）。
+- **范围**：D2——`PriceSnapshotSql.asOfUnitPrice` 与 `PriceSnapshotRepositoryImpl` 平坦 `findLatestAt` 改为 `model_id IN (model, '*')` 且**精确优先**；回填 `SELECT_BATCH` 新增两个按次维度 LATERAL join（同规则），但**只取价不写**（`DIMENSIONS`/`classify`/`baseCost`/`UPDATE_ROW` 未动）。
+- **未动**：5 参阶梯重载、API、前端、OpenAPI、migration、费率。
+- **验证**：Determinism 7、Tier 5、V83 11、回填集成 24 全绿；红证：把 `IN` 改回 `=` → 通配用例失败。
+- **下一步**：2b——`DIMENSIONS` 六维、`baseCost` 单位感知、按次状态判定与残差、`PricingGap`/`CostParts`、币种显式校验。
+
 ## 会话交接点 2026-11-27（ADR-0028 第 1 轮实施：V83 schema + 按种类采集）
 
 - **形态**：实现轮（非 Goal 线），分支 `feat/adr-0028-schema-capture`（基于 `develop d8d0cdbf`），本地提交见 `git log develop..HEAD`，**未 push**。
