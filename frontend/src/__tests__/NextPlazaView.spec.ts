@@ -94,6 +94,24 @@ describe('NextPlazaView', () => {
     expect(html).not.toContain('0 USD');
   });
 
+  it('shows unknown currency when snapshots disagree (ADR-0028 D6)', async () => {
+    const priced = PLAZA.models![0]!;
+    mockApi.getPlazaModels.mockResolvedValue({
+      ...PLAZA,
+      models: [
+        {
+          ...priced,
+          price: { ...priced.price!, currency: null },
+        },
+      ],
+      requestable: [],
+    });
+    const wrapper = await mountView();
+
+    expect(wrapper.text()).toContain('无法确定');
+    expect(wrapper.text()).not.toContain('0.14 USD');
+  });
+
   it('renders the approvable section and deep-links into the approval form', async () => {
     mockApi.getPlazaModels.mockResolvedValue(PLAZA);
     const wrapper = await mountView();

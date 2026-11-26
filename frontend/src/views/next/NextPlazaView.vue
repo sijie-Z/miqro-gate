@@ -89,9 +89,12 @@ function priceText(price: PlazaPrice | null | undefined, pick: 'input' | 'output
   if (!price) return '—';
   const value = pick === 'input' ? price.inputPerMillion : price.outputPerMillion;
   if (value === null || value === undefined) return '—';
+  // ADR-0028 D6: snapshots of one model disagreeing on currency have no honest
+  // single number, so the backend withholds the currency and we say so.
+  if (!price.currency) return '无法确定';
   const numeric = Number(value);
   const text = Number.isFinite(numeric) ? String(numeric) : String(value);
-  return price.currency ? `${text} ${price.currency}` : text;
+  return `${text} ${price.currency}`;
 }
 
 function contextText(value: number | null | undefined): string {

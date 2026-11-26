@@ -3785,7 +3785,7 @@ export interface components {
             /** Format: uuid */
             providerProductId: string;
             modelId: string;
-            tokenType: string;
+            priceDimension: string;
             currency: string;
             unitPrice: number;
             source: string;
@@ -3800,7 +3800,8 @@ export interface components {
             /** Format: uuid */
             providerProductId?: string | null;
             modelId?: string | null;
-            tokenType?: string | null;
+            priceDimension?: string | null;
+            priceUnit?: string | null;
             currency?: string | null;
             unitPrice?: number | null;
             /** Format: date-time */

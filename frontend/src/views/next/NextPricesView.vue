@@ -4,7 +4,7 @@
  * Behaviour parity with legacy prices page: append-only unit-price snapshots
  * driving cost accounting. Rendering on the v2 system; APIs untouched.
  */
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import * as api from '@/api';
 import { countWhenLoaded } from '@/utils/load-state';
 import { ApiError } from '@/api/http';
@@ -27,12 +27,20 @@ function productName(productId: string | null | undefined): string {
   return productById.value.get(productId ?? '')?.displayName ?? productId ?? '—';
 }
 
-const tokenTypeLabel: Record<string, string> = {
+const priceDimensionLabel: Record<string, string> = {
   INPUT: '输入',
   OUTPUT: '输出',
   CACHE_READ: '缓存读',
   CACHE_CREATION: '缓存写',
+  WEB_SEARCH_CALL: '网页搜索（按次）',
+  WEB_FETCH_CALL: '网页抓取（按次）',
 };
+
+const PER_CALL_DIMENSIONS = new Set(['WEB_SEARCH_CALL', 'WEB_FETCH_CALL']);
+
+function isPerCallDimension(dimension: string): boolean {
+  return PER_CALL_DIMENSIONS.has(dimension);
+}
 
 const sourceLabel: Record<string, string> = {
   MANUAL: '人工录入',
@@ -49,8 +57,8 @@ const productOptions = computed<UiSelectOption[]>(() =>
 const columns = [
   { key: 'product', title: '供应商产品', minWidth: '220px' },
   { key: 'modelId', title: '模型', minWidth: '190px' },
-  { key: 'tokenType', title: '类型', width: '90px' },
-  { key: 'unitPrice', title: '单价', width: '150px', align: 'right' as const },
+  { key: 'priceDimension', title: '计价维度', width: '150px' },
+  { key: 'unitPrice', title: '单价', width: '170px', align: 'right' as const },
   { key: 'effectiveFrom', title: '生效时间', width: '170px' },
   { key: 'source', title: '来源', width: '100px' },
 ];
@@ -60,21 +68,58 @@ const creating = ref(false);
 const form = ref({
   providerProductId: '',
   modelId: '',
-  tokenType: 'INPUT',
+  priceDimension: 'INPUT',
   currency: 'CNY',
   unitPrice: '',
   source: 'MANUAL',
+  tierFromTokens: '',
+  tierToTokens: '',
 });
 const submitting = ref(false);
 const formError = ref('');
 const formRequestId = ref('');
 
-const canCreate = computed(
-  () =>
-    form.value.providerProductId !== '' &&
-    form.value.modelId.trim().length > 0 &&
-    Number(form.value.unitPrice) > 0,
+const formIsPerCall = computed(() => isPerCallDimension(form.value.priceDimension));
+const formUnitLabel = computed(() =>
+  formIsPerCall.value ? '单价（每次）' : '单价（每百万 Token）',
 );
+// The submitted value for a per-call row is the wildcard literal, but the form
+// shows the human label the table uses.
+const modelInputValue = computed(() => (formIsPerCall.value ? '所有模型' : form.value.modelId));
+
+function onModelInput(value: string) {
+  if (!formIsPerCall.value) {
+    form.value.modelId = value;
+  }
+}
+
+// A per-call price is product-level: the model is the wildcard and tiers do not
+// apply (ADR-0028 D1/D2). The server repeats these checks; the form keeps the
+// inputs from offering a shape it would reject.
+watch(
+  () => form.value.priceDimension,
+  (dimension) => {
+    if (isPerCallDimension(dimension)) {
+      form.value.modelId = '*';
+      form.value.source = 'MANUAL';
+      form.value.tierFromTokens = '';
+      form.value.tierToTokens = '';
+    } else if (form.value.modelId === '*') {
+      form.value.modelId = '';
+    }
+  },
+);
+
+const canCreate = computed(() => {
+  const current = form.value;
+  if (current.providerProductId === '' || Number(current.unitPrice) <= 0) {
+    return false;
+  }
+  if (formIsPerCall.value) {
+    return current.modelId === '*' && current.source === 'MANUAL';
+  }
+  return current.modelId.trim().length > 0 && current.modelId.trim() !== '*';
+});
 
 // Price-source sync (#585): pulls the public index and upserts snapshots for
 // catalog models of mapped PAYG products.
@@ -87,6 +132,9 @@ async function syncPrices() {
     const parts = [`写入 ${report.written} 条`, `未变化 ${report.unchanged} 条`];
     if (report.unmatched.length) {
       parts.push(`未匹配 ${report.unmatched.length} 条`);
+    }
+    if (report.skippedNonCnyProducts?.length) {
+      parts.push(`跳过非 CNY 产品 ${report.skippedNonCnyProducts.length} 个`);
     }
     toast.success(`价格同步完成：${parts.join('，')}`);
     await load();
@@ -101,11 +149,13 @@ async function syncPrices() {
   }
 }
 
-const tokenTypeOptions: UiSelectOption[] = [
-  { value: 'INPUT', label: '输入' },
-  { value: 'OUTPUT', label: '输出' },
-  { value: 'CACHE_READ', label: '缓存读' },
-  { value: 'CACHE_CREATION', label: '缓存写' },
+const priceDimensionOptions: UiSelectOption[] = [
+  { value: 'INPUT', label: '输入（每百万 Token）' },
+  { value: 'OUTPUT', label: '输出（每百万 Token）' },
+  { value: 'CACHE_READ', label: '缓存读（每百万 Token）' },
+  { value: 'CACHE_CREATION', label: '缓存写（每百万 Token）' },
+  { value: 'WEB_SEARCH_CALL', label: '网页搜索（每次）' },
+  { value: 'WEB_FETCH_CALL', label: '网页抓取（每次）' },
 ];
 
 const currencyOptions: UiSelectOption[] = [
@@ -113,19 +163,27 @@ const currencyOptions: UiSelectOption[] = [
   { value: 'USD', label: 'USD（$）' },
 ];
 
-const sourceOptions: UiSelectOption[] = [
-  { value: 'MANUAL', label: '人工录入' },
-  { value: 'OFFICIAL', label: '官方同步' },
-];
+// Per-call prices are manual decisions by definition (ADR-0028 D7); the server
+// rejects any other source, so the form does not offer one.
+const sourceOptions = computed<UiSelectOption[]>(() =>
+  formIsPerCall.value
+    ? [{ value: 'MANUAL', label: '人工录入' }]
+    : [
+        { value: 'MANUAL', label: '人工录入' },
+        { value: 'OFFICIAL', label: '官方同步' },
+      ],
+);
 
 function resetForm() {
   form.value = {
     providerProductId: '',
     modelId: '',
-    tokenType: 'INPUT',
+    priceDimension: 'INPUT',
     currency: 'CNY',
     unitPrice: '',
     source: 'MANUAL',
+    tierFromTokens: '',
+    tierToTokens: '',
   };
   formError.value = '';
   formRequestId.value = '';
@@ -133,21 +191,32 @@ function resetForm() {
 
 async function createPrice() {
   if (!canCreate.value) {
-    formError.value = '产品、模型与大于 0 的单价必填。';
+    formError.value = formIsPerCall.value
+      ? '产品与大于 0 的单价必填；按次价为产品级人工录入。'
+      : '产品、具体模型与大于 0 的单价必填；token 维度不能用 * 通配。';
     return;
   }
   submitting.value = true;
   formError.value = '';
   formRequestId.value = '';
   try {
-    await api.createPrice({
+    const body: Parameters<typeof api.createPrice>[0] = {
       providerProductId: form.value.providerProductId,
-      modelId: form.value.modelId.trim(),
-      tokenType: form.value.tokenType,
+      modelId: formIsPerCall.value ? '*' : form.value.modelId.trim(),
+      priceDimension: form.value.priceDimension,
       currency: form.value.currency,
       unitPrice: String(form.value.unitPrice),
-      source: form.value.source,
-    });
+      source: formIsPerCall.value ? 'MANUAL' : form.value.source,
+    };
+    if (!formIsPerCall.value) {
+      if (form.value.tierFromTokens.trim() !== '') {
+        body.tierFromTokens = Number(form.value.tierFromTokens);
+      }
+      if (form.value.tierToTokens.trim() !== '') {
+        body.tierToTokens = Number(form.value.tierToTokens);
+      }
+    }
+    await api.createPrice(body);
     toast.success('单价快照已生效（仅影响此后的成本计算）');
     creating.value = false;
     resetForm();
@@ -178,11 +247,17 @@ function formatTime(iso?: string | null): string {
  * for `null` — a fabricated free price. Show a dash instead (#PH20-A).
  */
 function formatUnitPrice(snapshot: PriceSnapshotView): string {
-  const { currency, unitPrice } = snapshot;
+  const { currency, unitPrice, priceUnit } = snapshot;
   if (unitPrice === null || unitPrice === undefined || !Number.isFinite(Number(unitPrice))) {
     return '—';
   }
-  return `${currency === 'USD' ? '$' : '¥'}${Number(unitPrice).toFixed(4)} / 1M`;
+  const unit = priceUnit === 'PER_CALL' ? ' / 次' : ' / 1M';
+  return `${currency === 'USD' ? '$' : '¥'}${Number(unitPrice).toFixed(4)}${unit}`;
+}
+
+function modelLabel(modelId?: string | null): string {
+  if (modelId === '*') return '所有模型';
+  return modelId ?? '—';
 }
 
 async function load() {
@@ -216,9 +291,10 @@ onMounted(load);
       <div>
         <h1 class="ui-page-title">模型单价</h1>
         <p class="ui-page-desc">
-          按（产品、模型、Token 类型）配置每百万 Token
-          单价，驱动成本计算。单价是不可变快照：修改即追加，历史成本不重算。「从价格源同步」按公开价格索引（USD）经汇率换算写入
-          CNY 单价。
+          按（产品、模型、计价维度）配置单价：token 四维为每百万 Token，网页搜索 /
+          网页抓取两维为每次调用。
+          按次价是产品级（模型固定为「所有模型」）且只允许人工录入。单价是不可变快照：修改即追加，历史成本不重算。「从价格源同步」按公开价格索引（USD）经汇率换算写入
+          CNY 单价，永不写入或覆盖按次价；当前价目含非 CNY 行的产品会被跳过并报告。
         </p>
       </div>
       <div class="ui-page-actions">
@@ -257,16 +333,25 @@ onMounted(load);
             data-testid="price-create-product"
           />
           <UiInput
-            v-model="form.modelId"
+            :model-value="modelInputValue"
             label="模型 ID"
             required
-            placeholder="例如 claude-3-7-sonnet"
+            :disabled="formIsPerCall"
+            :placeholder="formIsPerCall ? '所有模型' : '例如 claude-3-7-sonnet'"
             data-testid="price-create-model"
+            @update:model-value="onModelInput"
           />
+          <p
+            v-if="formIsPerCall"
+            class="next-prices__hint"
+            data-testid="price-create-model-wildcard"
+          >
+            按次价为产品级：模型固定为「所有模型」（*），适用于该产品全部模型。
+          </p>
           <UiSelect
-            v-model="form.tokenType"
-            label="Token 类型"
-            :options="tokenTypeOptions"
+            v-model="form.priceDimension"
+            label="计价维度"
+            :options="priceDimensionOptions"
             data-testid="price-create-type"
           />
           <UiSelect
@@ -277,7 +362,7 @@ onMounted(load);
           />
           <UiInput
             v-model="form.unitPrice"
-            label="单价（每 1M Token）"
+            :label="formUnitLabel"
             required
             type="number"
             step="0.0001"
@@ -288,7 +373,24 @@ onMounted(load);
             v-model="form.source"
             label="来源"
             :options="sourceOptions"
+            :disabled="formIsPerCall"
             data-testid="price-create-source"
+          />
+          <UiInput
+            v-model="form.tierFromTokens"
+            label="档位下界（Token，含）"
+            type="number"
+            :disabled="formIsPerCall"
+            placeholder="留空 = 平坦价"
+            data-testid="price-create-tier-from"
+          />
+          <UiInput
+            v-model="form.tierToTokens"
+            label="档位上界（Token，不含）"
+            type="number"
+            :disabled="formIsPerCall"
+            placeholder="留空 = 无上界"
+            data-testid="price-create-tier-to"
           />
           <p v-if="formError" class="ui-form-error" data-testid="price-create-error">
             {{ formError
@@ -332,11 +434,11 @@ onMounted(load);
           productName((row as PriceSnapshotView).providerProductId)
         }}</template>
         <template #modelId="{ row }">
-          <span class="ui-mono">{{ (row as PriceSnapshotView).modelId }}</span>
+          <span class="ui-mono">{{ modelLabel((row as PriceSnapshotView).modelId) }}</span>
         </template>
-        <template #tokenType="{ row }">{{
-          tokenTypeLabel[(row as PriceSnapshotView).tokenType ?? ''] ??
-          (row as PriceSnapshotView).tokenType
+        <template #priceDimension="{ row }">{{
+          priceDimensionLabel[(row as PriceSnapshotView).priceDimension ?? ''] ??
+          (row as PriceSnapshotView).priceDimension
         }}</template>
         <template #unitPrice="{ row }">
           <span class="next-prices__price ui-num">{{
@@ -390,5 +492,12 @@ onMounted(load);
 
 .next-prices__price {
   font-variant-numeric: tabular-nums;
+}
+
+.next-prices__hint {
+  grid-column: 1 / -1;
+  margin: calc(-1 * var(--ui-space-2)) 0 0;
+  color: var(--ui-text-muted);
+  font-size: var(--ui-font-size-sm);
 }
 </style>

@@ -23,6 +23,7 @@ const SelectStub = defineComponent({
     modelValue: { type: String, default: '' },
     options: { type: Array, default: () => [] },
     label: { type: String, default: '' },
+    disabled: { type: Boolean, default: false },
   },
   emits: ['update:modelValue', 'change'],
   setup(props, { emit }) {
@@ -64,13 +65,26 @@ const price = (overrides: Partial<PriceSnapshotView> = {}): PriceSnapshotView =>
   id: '0190-0000-0000-0040',
   providerProductId: product.id,
   modelId: 'deepseek-chat',
-  tokenType: 'INPUT',
+  priceDimension: 'INPUT',
+  priceUnit: 'PER_MILLION_TOKENS',
   currency: 'CNY',
   unitPrice: 2,
   effectiveFrom: '2026-08-26T00:00:00Z',
   source: 'MANUAL',
   createdBy: 'root',
   createdAt: '2026-08-26T00:00:00Z',
+  ...overrides,
+});
+
+const syncReport = (overrides: Partial<api.PriceSyncReport> = {}): api.PriceSyncReport => ({
+  source: 'openrouter',
+  usdCnyRate: '7.2',
+  written: 6,
+  unchanged: 2,
+  unmatched: [{ productCode: 'deepseek-payg-api', modelId: 'ghost-model' }],
+  skippedProducts: [],
+  skippedNonCnyProducts: [],
+  syncedAt: '2026-09-15T08:00:00Z',
   ...overrides,
 });
 
@@ -81,7 +95,7 @@ describe('NextPricesView', () => {
     toastState.items.splice(0);
     mockApi.listPrices.mockResolvedValue([
       price(),
-      price({ id: '0041', tokenType: 'OUTPUT', unitPrice: 16, currency: 'USD' }),
+      price({ id: '0041', priceDimension: 'OUTPUT', unitPrice: 16, currency: 'USD' }),
     ]);
     mockApi.listProviderProducts.mockResolvedValue([product]);
   });
@@ -92,6 +106,23 @@ describe('NextPricesView', () => {
     });
   }
 
+  async function openFormAndPickProduct(wrapper: ReturnType<typeof mountView>) {
+    await wrapper.find('[data-testid="price-create-open"]').trigger('click');
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text().includes('DeepSeek PAYG'))!
+      .trigger('click');
+    await flushPromises();
+  }
+
+  function selectOptionByText(wrapper: ReturnType<typeof mountView>, testId: string, text: string) {
+    return wrapper
+      .find(`[data-testid="${testId}"]`)
+      .findAll('.stub-option')
+      .find((el) => el.text().includes(text))!
+      .trigger('click');
+  }
+
   it('renders price snapshots with resolved product names and prices', async () => {
     const wrapper = mountView();
     await flushPromises();
@@ -99,9 +130,27 @@ describe('NextPricesView', () => {
     expect(wrapper.find('[data-testid="prices-table"]').exists()).toBe(true);
     expect(wrapper.text()).toContain('DeepSeek PAYG');
     expect(wrapper.text()).toContain('deepseek-chat');
-    expect(wrapper.text()).toContain('¥2.0000');
-    expect(wrapper.text()).toContain('$16.0000');
+    expect(wrapper.text()).toContain('¥2.0000 / 1M');
+    expect(wrapper.text()).toContain('$16.0000 / 1M');
     expect(wrapper.text()).toContain('人工录入');
+  });
+
+  it('renders a wildcard per-call row as all models with a per-call unit', async () => {
+    mockApi.listPrices.mockResolvedValue([
+      price({
+        id: '0093',
+        modelId: '*',
+        priceDimension: 'WEB_SEARCH_CALL',
+        priceUnit: 'PER_CALL',
+        unitPrice: 0.5,
+      }),
+    ]);
+    const wrapper = mountView();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('所有模型');
+    expect(wrapper.text()).toContain('网页搜索（按次）');
+    expect(wrapper.text()).toContain('¥0.5000 / 次');
   });
 
   it('degrades gracefully when a snapshot has no unit price (#PH20-A)', async () => {
@@ -125,27 +174,21 @@ describe('NextPricesView', () => {
     expect(wrapper.find('.next-prices__price').text()).not.toContain('0.0000');
   });
 
-  it('creates a price snapshot and reloads', async () => {
+  it('creates a token price snapshot and reloads', async () => {
     mockApi.createPrice.mockResolvedValue(price({ id: '0042' }));
     const wrapper = mountView();
     await flushPromises();
     const callsBefore = (mockApi.listPrices as ReturnType<typeof vi.fn>).mock.calls.length;
 
-    await wrapper.find('[data-testid="price-create-open"]').trigger('click');
-    await wrapper
-      .findAll('.stub-option')
-      .find((el) => el.text().includes('DeepSeek PAYG'))!
-      .trigger('click');
-    await flushPromises();
+    await openFormAndPickProduct(wrapper);
     const model = wrapper.find('[data-testid="price-create-model"]');
     await model.setValue('deepseek-chat');
     const unit = wrapper.find('[data-testid="price-create-unit"]');
     await unit.setValue('2.5');
+    await wrapper.find('[data-testid="price-create-tier-from"]').setValue('0');
+    await wrapper.find('[data-testid="price-create-tier-to"]').setValue('1000000');
     // 默认 INPUT/CNY/MANUAL 已选 — currency 切 USD
-    await wrapper
-      .findAll('.stub-option')
-      .find((el) => el.text() === 'USD（$）')!
-      .trigger('click');
+    await selectOptionByText(wrapper, 'price-create-currency', 'USD（$）');
     await flushPromises();
     await wrapper.find('[data-testid="price-create-submit"]').trigger('click');
     await flushPromises();
@@ -153,25 +196,93 @@ describe('NextPricesView', () => {
     expect(mockApi.createPrice).toHaveBeenCalledWith({
       providerProductId: product.id,
       modelId: 'deepseek-chat',
-      tokenType: 'INPUT',
+      priceDimension: 'INPUT',
       currency: 'USD',
       unitPrice: '2.5',
       source: 'MANUAL',
+      tierFromTokens: 0,
+      tierToTokens: 1000000,
     });
     expect((mockApi.listPrices as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(
       callsBefore,
     );
   });
 
+  it('offers six dimensions; per-call fixes the wildcard model, MANUAL source and disables tiers', async () => {
+    mockApi.createPrice.mockResolvedValue(
+      price({ id: '0044', priceDimension: 'WEB_SEARCH_CALL', priceUnit: 'PER_CALL' }),
+    );
+    const wrapper = mountView();
+    await flushPromises();
+    await openFormAndPickProduct(wrapper);
+
+    const optionTexts = wrapper
+      .find('[data-testid="price-create-type"]')
+      .findAll('.stub-option')
+      .map((el) => el.text());
+    expect(optionTexts).toEqual([
+      '输入（每百万 Token）',
+      '输出（每百万 Token）',
+      '缓存读（每百万 Token）',
+      '缓存写（每百万 Token）',
+      '网页搜索（每次）',
+      '网页抓取（每次）',
+    ]);
+
+    await selectOptionByText(wrapper, 'price-create-type', '网页搜索（每次）');
+    await flushPromises();
+
+    const model = wrapper.find('[data-testid="price-create-model"]');
+    expect((model.element as HTMLInputElement).value).toBe('所有模型');
+    expect(model.attributes('disabled')).toBeDefined();
+    expect(wrapper.find('[data-testid="price-create-model-wildcard"]').exists()).toBe(true);
+    expect(
+      wrapper.find('[data-testid="price-create-tier-from"]').attributes('disabled'),
+    ).toBeDefined();
+    expect(
+      wrapper.find('[data-testid="price-create-tier-to"]').attributes('disabled'),
+    ).toBeDefined();
+    expect(
+      wrapper
+        .find('[data-testid="price-create-source"]')
+        .findAll('.stub-option')
+        .map((el) => el.text()),
+    ).toEqual(['人工录入']);
+    expect(wrapper.text()).toContain('单价（每次）');
+
+    await wrapper.find('[data-testid="price-create-unit"]').setValue('0.5');
+    await wrapper.find('[data-testid="price-create-submit"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.createPrice).toHaveBeenCalledWith({
+      providerProductId: product.id,
+      modelId: '*',
+      priceDimension: 'WEB_SEARCH_CALL',
+      currency: 'CNY',
+      unitPrice: '0.5',
+      source: 'MANUAL',
+    });
+  });
+
+  it('refuses the wildcard model for token dimensions', async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openFormAndPickProduct(wrapper);
+
+    await wrapper.find('[data-testid="price-create-model"]').setValue('*');
+    await wrapper.find('[data-testid="price-create-unit"]').setValue('1');
+    await flushPromises();
+
+    expect(
+      wrapper.find('[data-testid="price-create-submit"]').attributes('disabled'),
+    ).toBeDefined();
+  });
+
   it('blocks submission without a unit price', async () => {
     const wrapper = mountView();
     await flushPromises();
 
-    await wrapper.find('[data-testid="price-create-open"]').trigger('click');
-    await wrapper
-      .findAll('.stub-option')
-      .find((el) => el.text().includes('DeepSeek PAYG'))!
-      .trigger('click');
+    await openFormAndPickProduct(wrapper);
     await wrapper.find('[data-testid="price-create-model"]').setValue('deepseek-chat');
     await flushPromises();
 
@@ -183,16 +294,10 @@ describe('NextPricesView', () => {
     expect(mockApi.createPrice).not.toHaveBeenCalled();
   });
 
-  it('syncs from the price source and reloads the list', async () => {
-    mockApi.syncPrices.mockResolvedValue({
-      source: 'openrouter',
-      usdCnyRate: '7.2',
-      written: 6,
-      unchanged: 2,
-      unmatched: [{ productCode: 'deepseek-payg-api', modelId: 'ghost-model' }],
-      skippedProducts: [],
-      syncedAt: '2026-09-15T08:00:00Z',
-    });
+  it('syncs from the price source and reports skipped non-CNY products', async () => {
+    mockApi.syncPrices.mockResolvedValue(
+      syncReport({ skippedNonCnyProducts: ['deepseek-payg-api'] }),
+    );
     const wrapper = mountView();
     await flushPromises();
     const callsBefore = (mockApi.listPrices as ReturnType<typeof vi.fn>).mock.calls.length;
@@ -204,6 +309,7 @@ describe('NextPricesView', () => {
     const messages = toastState.items.map((t) => t.message);
     expect(messages.some((m) => m.includes('写入 6 条') && m.includes('未变化 2 条'))).toBe(true);
     expect(messages.some((m) => m.includes('未匹配 1 条'))).toBe(true);
+    expect(messages.some((m) => m.includes('跳过非 CNY 产品 1 个'))).toBe(true);
     expect((mockApi.listPrices as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(
       callsBefore,
     );
