@@ -2,7 +2,7 @@
 
 ## 会话交接点 2026-11-27（ADR-0028 第 1 轮实施：V83 schema + 按种类采集）
 
-- **形态**：实现轮（非 Goal 线），分支 `feat/adr-0028-schema-capture`（基于 `develop d8d0cdbf`），本地 3 个提交，**未 push**。
+- **形态**：实现轮（非 Goal 线），分支 `feat/adr-0028-schema-capture`（基于 `develop d8d0cdbf`），本地 5 个提交，**未 push**。
 - **范围**：ADR-0028 §4 第 1、2 步——V83 migration（`price_unit` / `token_type→price_dimension` / 六维与 5 组 CHECK；两表按种类计数列；`usage_event` 两列按次冻结价）；`PriceTokenType→PriceDimension` 与 `price_dimension` 读路径跟随；网关解析并持久化 `web_search_requests` / `web_fetch_requests`（NULL=未上报、0=明确 0、多帧取末帧）。
 - **验证**：V83 迁移 11 例、持久化读取 3 例、网关生命周期 12 例、控制面价格/回填/配额相关集成用例全绿（详见 `.scratch/logs/`）；红证：删 CHECK → `perCallMustBeManual` 失败；删 `web_fetch` 解析 → 2 例失败，恢复后全绿。
 - **评审**：`.scratch/reports/adr-0028-r1-review.md`；代码/schema 面无未决 blocker。
