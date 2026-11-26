@@ -166,17 +166,18 @@ class UsagePriceBackfillIntegrationTest {
     }
 
     @Test
-    @DisplayName("the batch statement fetches per-call wildcard prices but never stamps them")
-    void selectBatchFetchesPerCallWildcardPricesWithoutWriting() throws Exception {
-        seedEventWithToolCalls(MODEL, EVENT_AT, 2L, 3L);
+    @DisplayName("the batch statement fetches per-call wildcard prices and the stamp freezes them")
+    void selectBatchFetchesAndStampsPerCallWildcardPrices() throws Exception {
+        // A tool-only event: no token dimensions participate, so the per-call prices
+        // alone decide the verdict and the amount.
+        seedEventWithToolCounts(MODEL, EVENT_AT, null, null, 2L, 3L, 5L);
         priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_BEFORE_EVENT, "0.03");
         priceWildcardPerCall("WEB_FETCH_CALL", PRICE_BEFORE_EVENT, "0.07");
         // Effective only after the event: the as-of rule must not pick it up.
         priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_AFTER_EVENT, "9.99");
 
-        // Execute the production statement itself: the two per-call prices are
-        // fetched for the next round's decision, and are not observable anywhere
-        // else yet, so there is no cheaper honest way to check the join.
+        // Execute the production statement itself: the wildcard join and the as-of
+        // rule are only visible in its output.
         Map<String, Object> selected = jdbc.queryForMap(selectBatchSql(),
                 new MapSqlParameterSource("tenantId", TENANT)
                         .addValue("from", java.sql.Timestamp.from(EVENT_AT.minusSeconds(3600)))
@@ -186,15 +187,15 @@ class UsagePriceBackfillIntegrationTest {
                 .isEqualByComparingTo("0.03");
         assertThat((BigDecimal) selected.get("price_web_fetch_call")).isEqualByComparingTo("0.07");
 
-        // Fetching is not writing: this round leaves the frozen per-call columns
-        // NULL (they are absent from DIMENSIONS, classify, baseCost and UPDATE_ROW).
+        // Fetching is now also writing: both per-call prices are frozen on the row.
         backfill();
-        Map<String, Object> stamped = jdbc.queryForMap("""
-                SELECT price_web_search_call, price_web_fetch_call
-                  FROM usage_event WHERE tenant_id = :tenantId AND model_id = :modelId
-                """, new MapSqlParameterSource("tenantId", TENANT).addValue("modelId", MODEL));
-        assertThat(stamped.get("price_web_search_call")).isNull();
-        assertThat(stamped.get("price_web_fetch_call")).isNull();
+        Map<String, Object> stamped = priceColumnsOf(MODEL);
+        assertThat(stamped.get("price_web_search_call")).isEqualTo(new BigDecimal("0.0300000000"));
+        assertThat(stamped.get("price_web_fetch_call")).isEqualTo(new BigDecimal("0.0700000000"));
+        assertThat(stamped.get("price_currency")).isEqualTo("CNY");
+        assertThat(stamped.get("price_status")).isEqualTo("COMPLETE");
+        // 2 x 0.03 + 3 x 0.07 = 0.27, NOT divided by a million.
+        assertThat(stamped.get("base_cost_amount")).isEqualTo(new BigDecimal("0.2700000000"));
     }
 
     @Test
@@ -313,6 +314,139 @@ class UsagePriceBackfillIntegrationTest {
 
         // cache_creation tokens exist and have no price, so this one really is short.
         assertThat(priceColumnsOf(MODEL).get("price_status")).isEqualTo("PARTIAL");
+    }
+
+    // -------------------------------------------------------------------
+    // ADR-0028 D5/D6/D8: per-call usage, unknown kinds, units and currency
+
+    @Test
+    @DisplayName("per-call usage with no price keeps the row off COMPLETE")
+    void perCallUsageWithoutPriceIsNotComplete() throws Exception {
+        seedEventWithToolCalls(MODEL, EVENT_AT, 2L, 3L);
+        priceAllDimensions(MODEL, PRICE_BEFORE_EVENT, "1.00", "4.00", "0.10", "0.20");
+
+        Map<String, Object> result = backfill();
+        assertThat(result.get("partial")).isEqualTo(1);
+
+        Map<String, Object> row = priceColumnsOf(MODEL);
+        assertThat(row.get("price_status")).as("unknown per-call usage is not free").isEqualTo("PARTIAL");
+        assertThat(row.get("price_web_search_call")).isNull();
+        assertThat(row.get("price_web_fetch_call")).isNull();
+        // The known token part is still frozen; the gap is the per-call part.
+        assertThat(row.get("base_cost_amount")).isEqualTo(new BigDecimal("0.0030000000"));
+    }
+
+    @Test
+    @DisplayName("per-call cost is money as it stands — never divided by a million")
+    void perCallCostIsNotDividedByAMillion() throws Exception {
+        seedEventWithToolCounts(MODEL, EVENT_AT, null, null, 3L, null, 3L);
+        priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_BEFORE_EVENT, "2.00");
+
+        Map<String, Object> result = backfill();
+        assertThat(result.get("complete")).isEqualTo(1);
+
+        Map<String, Object> row = priceColumnsOf(MODEL);
+        assertThat(row.get("price_status")).isEqualTo("COMPLETE");
+        // 3 calls x 2.00 = 6.00 — not 0.000006.
+        assertThat(row.get("base_cost_amount")).isEqualTo(new BigDecimal("6.0000000000"));
+    }
+
+    @Test
+    @DisplayName("unknown tool kinds are witnessed and never allow COMPLETE")
+    void unknownToolKindsPreventComplete() throws Exception {
+        // 4 tool calls in total, only 1 named: the other 3 are kinds this build does
+        // not know. Every known dimension is priced, so only the residual stands in
+        // the way of COMPLETE.
+        seedEventWithToolCounts(MODEL, EVENT_AT, 1000L, 500L, 1L, null, 4L);
+        priceAllDimensions(MODEL, PRICE_BEFORE_EVENT, "1.00", "4.00", "0.10", "0.20");
+        priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_BEFORE_EVENT, "0.03");
+
+        backfill();
+
+        Map<String, Object> row = priceColumnsOf(MODEL);
+        assertThat(row.get("price_status")).as("3 unknown calls cannot be priced by construction").isEqualTo("PARTIAL");
+        assertThat(row.get("price_web_search_call")).isEqualTo(new BigDecimal("0.0300000000"));
+        // The known part still includes the priced web search: 0.003 + 1 x 0.03.
+        assertThat(row.get("base_cost_amount")).isEqualTo(new BigDecimal("0.0330000000"));
+    }
+
+    @Test
+    @DisplayName("a missing tool total is not a completeness witness")
+    void nullToolTotalDoesNotInventAResidual() throws Exception {
+        // server_tool_calls is NULL ("not reported"), so absent split counters must
+        // not manufacture unknown calls. All token dimensions are priced.
+        seedEvent(MODEL, EVENT_AT);
+        priceAllDimensions(MODEL, PRICE_BEFORE_EVENT, "1.00", "4.00", "0.10", "0.20");
+
+        backfill();
+
+        assertThat(priceColumnsOf(MODEL).get("price_status")).isEqualTo("COMPLETE");
+    }
+
+    @Test
+    @DisplayName("mixed currencies are UNAVAILABLE and write no price basis")
+    void mixedCurrencyIsUnavailableAndWritesNoPrices() throws Exception {
+        seedEvent(MODEL, EVENT_AT);
+        price(MODEL, "INPUT", PRICE_BEFORE_EVENT, "1.00", "CNY");
+        price(MODEL, "OUTPUT", PRICE_BEFORE_EVENT, "4.00", "USD");
+
+        Map<String, Object> result = backfill();
+        assertThat(result.get("unavailable")).isEqualTo(1);
+        assertThat(result.get("mixedCurrency")).isEqualTo(1);
+
+        Map<String, Object> row = priceColumnsOf(MODEL);
+        assertThat(row.get("price_status")).isEqualTo("UNAVAILABLE");
+        assertThat(row.get("price_input")).isNull();
+        assertThat(row.get("price_output")).isNull();
+        assertThat(row.get("price_cache_read")).isNull();
+        assertThat(row.get("price_cache_creation")).isNull();
+        assertThat(row.get("price_web_search_call")).isNull();
+        assertThat(row.get("price_web_fetch_call")).isNull();
+        assertThat(row.get("price_currency")).as("no single currency can be written").isNull();
+        assertThat(row.get("base_cost_amount")).as("no basis, no amount").isNull();
+    }
+
+    @Test
+    @DisplayName("an unused dimension's currency does not contaminate the price basis")
+    void unusedDimensionsCurrencyIsNotPartOfTheBasis() throws Exception {
+        // Only OUTPUT tokens participate; the INPUT price row is in another currency
+        // but priced nothing for this event, so the basis is still USD.
+        seedEventWithToolCounts(MODEL, EVENT_AT, null, 500L, null, null, null);
+        price(MODEL, "INPUT", PRICE_BEFORE_EVENT, "1.00", "CNY");
+        price(MODEL, "OUTPUT", PRICE_BEFORE_EVENT, "4.00", "USD");
+
+        backfill();
+
+        Map<String, Object> row = priceColumnsOf(MODEL);
+        assertThat(row.get("price_status")).isEqualTo("COMPLETE");
+        assertThat(row.get("price_currency")).isEqualTo("USD");
+        assertThat(row.get("base_cost_amount")).isEqualTo(new BigDecimal("0.0020000000"));
+    }
+
+    @Test
+    @DisplayName("re-running never rewrites frozen per-call prices or their amount")
+    void stampedPerCallBasisIsNeverRewritten() throws Exception {
+        seedEventWithToolCounts(MODEL, EVENT_AT, 1000L, 500L, 3L, 1L, 4L);
+        priceAllDimensions(MODEL, PRICE_BEFORE_EVENT, "1.00", "4.00", "0.10", "0.20");
+        priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_BEFORE_EVENT, "2.00");
+        priceWildcardPerCall("WEB_FETCH_CALL", PRICE_BEFORE_EVENT, "5.00");
+
+        backfill();
+        Map<String, Object> first = priceColumnsOf(MODEL);
+        // 0.003 token + 3 x 2.00 + 1 x 5.00 = 11.003.
+        assertThat(first.get("base_cost_amount")).isEqualTo(new BigDecimal("11.0030000000"));
+
+        // A later, much cheaper catalogue row must not move a stamped decision.
+        priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_AFTER_EVENT, "0.01");
+        Map<String, Object> second = backfill();
+        assertThat(second.get("scanned")).isEqualTo(0);
+        assertThat(second.get("reclassified")).isEqualTo(0);
+
+        Map<String, Object> after = priceColumnsOf(MODEL);
+        assertThat(after.get("price_web_search_call")).isEqualTo(new BigDecimal("2.0000000000"));
+        assertThat(after.get("price_web_fetch_call")).isEqualTo(new BigDecimal("5.0000000000"));
+        assertThat(after.get("base_cost_amount")).isEqualTo(new BigDecimal("11.0030000000"));
+        assertThat(after.get("price_status")).isEqualTo("COMPLETE");
     }
 
     // -------------------------------------------------------------------
@@ -584,13 +718,17 @@ class UsagePriceBackfillIntegrationTest {
     }
 
     private void price(String model, String tokenType, Instant effectiveFrom, String unitPrice) {
+        price(model, tokenType, effectiveFrom, unitPrice, "CNY");
+    }
+
+    private void price(String model, String dimension, Instant effectiveFrom, String unitPrice, String currency) {
         jdbc.update("""
                 INSERT INTO price_snapshot
                     (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source)
-                VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice, :effectiveFrom, 'MANUAL')
+                VALUES (:id, :productId, :modelId, :dimension, :currency, :unitPrice, :effectiveFrom, 'MANUAL')
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", PRODUCT)
-                        .addValue("modelId", model).addValue("tokenType", tokenType)
+                        .addValue("modelId", model).addValue("dimension", dimension).addValue("currency", currency)
                         .addValue("unitPrice", new BigDecimal(unitPrice))
                         .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom)));
     }
@@ -621,29 +759,46 @@ class UsagePriceBackfillIntegrationTest {
      * {@code WEB_FETCH_CALL}.
      */
     private void priceWildcardPerCall(String dimension, Instant effectiveFrom, String unitPrice) {
+        priceWildcardPerCall(dimension, effectiveFrom, unitPrice, "CNY");
+    }
+
+    private void priceWildcardPerCall(String dimension, Instant effectiveFrom, String unitPrice, String currency) {
         jdbc.update("""
                 INSERT INTO price_snapshot
                     (id, provider_product_id, model_id, price_dimension, price_unit, currency, unit_price,
                      effective_from, source)
-                VALUES (:id, :productId, '*', :dimension, 'PER_CALL', 'CNY', :unitPrice, :effectiveFrom, 'MANUAL')
+                VALUES (:id, :productId, '*', :dimension, 'PER_CALL', :currency, :unitPrice, :effectiveFrom, 'MANUAL')
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", PRODUCT)
-                        .addValue("dimension", dimension).addValue("unitPrice", new BigDecimal(unitPrice))
+                        .addValue("dimension", dimension).addValue("currency", currency)
+                        .addValue("unitPrice", new BigDecimal(unitPrice))
                         .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom)));
     }
 
     private void seedEventWithToolCalls(String model, Instant occurredAt, long webSearchCalls, long webFetchCalls) {
+        seedEventWithToolCounts(model, occurredAt, 1000L, 500L, webSearchCalls, webFetchCalls, null);
+    }
+
+    /**
+     * One event with explicit token and tool counters. Any argument may be null —
+     * that is the "provider did not report it" fact, which is different from zero.
+     */
+    private void seedEventWithToolCounts(String model, Instant occurredAt, Long inputTokens, Long outputTokens,
+            Long webSearchCalls, Long webFetchCalls, Long serverToolCalls) {
         jdbc.update("""
                 INSERT INTO usage_event (id, tenant_id, virtual_key_id, project_id, provider_product_id, model_id,
                     gateway_request_id, input_tokens, output_tokens, web_search_calls, web_fetch_calls,
-                    is_complete, usage_missing, occurred_at)
+                    server_tool_calls, is_complete, usage_missing, occurred_at)
                 VALUES (:id, :tenantId, :keyId, :projectId, :productId, :modelId,
-                    :requestId, 1000, 500, :webSearchCalls, :webFetchCalls, TRUE, FALSE, :occurredAt)
+                    :requestId, :inputTokens, :outputTokens, :webSearchCalls, :webFetchCalls,
+                    :serverToolCalls, TRUE, FALSE, :occurredAt)
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", TENANT)
                         .addValue("keyId", UUID.randomUUID()).addValue("projectId", UUID.randomUUID())
                         .addValue("productId", PRODUCT).addValue("modelId", model).addValue("requestId", "gw-" + model)
+                        .addValue("inputTokens", inputTokens).addValue("outputTokens", outputTokens)
                         .addValue("webSearchCalls", webSearchCalls).addValue("webFetchCalls", webFetchCalls)
+                        .addValue("serverToolCalls", serverToolCalls)
                         .addValue("occurredAt", java.sql.Timestamp.from(occurredAt)));
     }
 
@@ -677,7 +832,9 @@ class UsagePriceBackfillIntegrationTest {
      */
     private Map<String, Object> priceColumnsOfAt(String model, Instant occurredAt) {
         return jdbc.queryForMap("""
-                SELECT price_input, price_output, price_status, price_effective_from, base_cost_amount
+                SELECT price_input, price_output, price_cache_read, price_cache_creation,
+                       price_web_search_call, price_web_fetch_call, price_currency, price_status,
+                       price_effective_from, base_cost_amount
                   FROM usage_event
                  WHERE tenant_id = :tenantId AND model_id = :modelId AND occurred_at = :occurredAt
                 """, new MapSqlParameterSource("tenantId", TENANT).addValue("modelId", model).addValue("occurredAt",
@@ -686,7 +843,9 @@ class UsagePriceBackfillIntegrationTest {
 
     private Map<String, Object> priceColumnsOf(String model) {
         return jdbc.queryForMap("""
-                SELECT price_input, price_output, price_status, price_effective_from, base_cost_amount
+                SELECT price_input, price_output, price_cache_read, price_cache_creation,
+                       price_web_search_call, price_web_fetch_call, price_currency, price_status,
+                       price_effective_from, base_cost_amount
                   FROM usage_event WHERE tenant_id = :tenantId AND model_id = :modelId
                 """, new MapSqlParameterSource("tenantId", TENANT).addValue("modelId", model));
     }
