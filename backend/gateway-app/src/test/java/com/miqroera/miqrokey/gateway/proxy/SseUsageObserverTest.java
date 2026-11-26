@@ -301,6 +301,21 @@ class SseUsageObserverTest {
     }
 
     @Test
+    @DisplayName("an explicitly reported zero per-kind counter stays zero")
+    void explicitZeroPerKindCounterStaysZero() throws Exception {
+        // ADR-0028 D4: 0 = the provider explicitly reported zero invocations;
+        // NULL = the provider did not report the counter at all.
+        byte[] json = "{\"usage\":{\"server_tool_use\":{\"web_search_requests\":0}}}"
+                .getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
+
+        assertThat(bucket.webSearchCalls()).isZero();
+        assertThat(bucket.webFetchCalls()).isNull();
+        assertThat(bucket.serverToolCalls()).isZero();
+    }
+
+    @Test
     @DisplayName("a missing server_tool_use leaves both per-kind counters null")
     void missingServerToolUseLeavesPerKindCountersNull() throws Exception {
         byte[] json = "{\"usage\":{\"input_tokens\":10}}".getBytes(StandardCharsets.UTF_8);

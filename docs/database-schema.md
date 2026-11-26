@@ -217,7 +217,7 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
 - `provider_request_id`、`gateway_request_id`（必填）
 - `cache_level`（`UPSTREAM|COALESCED|L1_HIT|L2_HIT`，默认 `UPSTREAM`）
 - 六类 Token 列（`input/output/cache_creation_input/cache_read/prompt/completion/total/reasoning`），**可为 NULL**：缓存命中无 usage
-- `server_tool_calls bigint`（**V82**，可空）：上游报告的服务端工具调用总次数——Anthropic `usage.server_tool_use` 中**所有数值字段之和**（当前是 `web_search_requests`，未来可能增加 `web_fetch_requests`；非数值字段忽略）。**未上报 = NULL，不是 0**：「上游没报告这个计数」与「报告了 0 次」是两个不同的事实。本列**只采集与持久化，不参与任何计价**（定价另行设计）。
+- `server_tool_calls bigint`（**V82**，可空）：上游报告的服务端工具调用总次数——Anthropic `usage.server_tool_use` 中**所有数值字段之和**（V83 起已按 `web_search_requests` / `web_fetch_requests` 分别落列，本列继续作为总和/完整性见证；非数值字段忽略）。**未上报 = NULL，不是 0**：「上游没报告这个计数」与「报告了 0 次」是两个不同的事实。本列**只采集与持久化，不参与任何计价**（定价另行设计）。
 - `web_search_calls bigint` / `web_fetch_calls bigint`（**V83**，可空）：同一 `usage.server_tool_use` 对象中**按种类**的两个计数（`web_search_requests` / `web_fetch_requests`），逐字段判空——对象存在但只报告其中一种时，另一种是 **NULL 而不是 0**。与 `server_tool_calls` 的关系是「分种类之和 ≤ 总和」，差额见证尚未识别的工具种类（ADR-0028 D4）。本列此刻仍只采集；按次计价的状态/成本接入是 ADR-0028 后续步骤。
 - `latency_ms`、`upstream_status_code`、`cache_key bytea`
 - `is_complete boolean`、`usage_missing boolean`

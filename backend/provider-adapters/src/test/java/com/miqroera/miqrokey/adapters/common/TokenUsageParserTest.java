@@ -74,6 +74,18 @@ class TokenUsageParserTest {
     }
 
     @Test
+    @DisplayName("an explicitly reported zero kind stays zero, distinct from missing")
+    void explicitZeroKindStaysZero() throws Exception {
+        JsonNode usage = objectMapper.readTree("{\"server_tool_use\":{\"web_search_requests\":0}}");
+
+        UsageObservation observation = TokenUsageParser.parse(usage).orElseThrow();
+
+        assertThat(observation.webSearchCalls()).isZero();
+        assertThat(observation.webFetchCalls()).isNull();
+        assertThat(observation.serverToolCalls()).isZero();
+    }
+
+    @Test
     @DisplayName("a missing server_tool_use leaves both kinds null")
     void absentServerToolUseLeavesKindsNull() throws Exception {
         JsonNode usage = objectMapper.readTree("{\"input_tokens\":10}");
