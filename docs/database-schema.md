@@ -217,6 +217,7 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
 - `provider_request_id`、`gateway_request_id`（必填）
 - `cache_level`（`UPSTREAM|COALESCED|L1_HIT|L2_HIT`，默认 `UPSTREAM`）
 - 六类 Token 列（`input/output/cache_creation_input/cache_read/prompt/completion/total/reasoning`），**可为 NULL**：缓存命中无 usage
+- `server_tool_calls bigint`（**V82**，可空）：上游报告的服务端工具调用总次数——Anthropic `usage.server_tool_use` 中**所有数值字段之和**（当前是 `web_search_requests`，未来可能增加 `web_fetch_requests`；非数值字段忽略）。**未上报 = NULL，不是 0**：「上游没报告这个计数」与「报告了 0 次」是两个不同的事实。本列**只采集与持久化，不参与任何计价**（定价另行设计）。
 - `latency_ms`、`upstream_status_code`、`cache_key bytea`
 - `is_complete boolean`、`usage_missing boolean`
   - `usage_missing` 为真时，六类 Token 列**保持 NULL**（不是 0）——「上游没告诉我们用了多少」与「用了 0」是两个不同的事实，写成 0 会让未知读成免费（§6.2 的既有纪律）。
@@ -337,6 +338,7 @@ CAA 逐请求上下文证据审计（append-only）：`id`、`tenant_id`、`requ
 - `http_status`、`request_status`（`IN_FLIGHT|SUCCEEDED|UPSTREAM_REJECTED|CLIENT_CANCELLED|UPSTREAM_UNAVAILABLE|TIMEOUT_BEFORE_FIRST_BYTE|STREAM_INTERRUPTED`）
 - `streaming`、`client_cancelled`、`partial_response`、`retry_count`
 - 六类 Token（`input/output/cache_creation_input/cache_read/prompt/completion/total/reasoning`，可为 NULL）
+- `server_tool_calls bigint`（**V82**，可空）：与 `usage_event.server_tool_calls` 同口径——上游 `usage.server_tool_use` 各数值字段之和；**未上报 = NULL（不是 0）**，只观察、不参与计价
 - `usage_missing`（SUCCEEDED 但上游未返回 usage 时显式标记）
 - `finalized_at`
 

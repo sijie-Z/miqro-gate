@@ -73,6 +73,7 @@ public final class TokenUsageParser {
         Long cacheCreation = longValue(usage, "cache_creation_input_tokens");
         Long prompt = longValue(usage, "prompt_tokens");
         Long completion = longValue(usage, "completion_tokens");
+        Long serverToolCalls = serverToolCalls(usage);
         // OpenAI-family cache reads (#767), Anthropic-standard names first:
         // Responses' input_tokens_details, Chat/GLM's prompt_tokens_details, then
         // DeepSeek's flat prompt_cache_hit_tokens.
@@ -111,7 +112,7 @@ public final class TokenUsageParser {
             }
         }
         if (input == null && output == null && prompt == null && completion == null && cacheRead == null
-                && cacheCreation == null) {
+                && cacheCreation == null && serverToolCalls == null) {
             return Optional.empty();
         }
         String modelId = usage.path("model").asText(null);
@@ -120,7 +121,7 @@ public final class TokenUsageParser {
         }
         return Optional.of(new UsageObservation(modelId != null && !modelId.isBlank() ? modelId : "unknown",
                 prompt != null ? prompt : input, completion != null ? completion : output, cacheRead, cacheCreation,
-                null, null, null, UsageSource.PROVIDER_RESPONSE, 1.0));
+                null, null, null, UsageSource.PROVIDER_RESPONSE, 1.0, serverToolCalls));
     }
 
     /** Parses a provider response body (OpenAI or Anthropic entry shape). */
@@ -144,5 +145,27 @@ public final class TokenUsageParser {
     private static Long longValue(JsonNode usage, String fieldName) {
         JsonNode value = usage.get(fieldName);
         return value != null && value.canConvertToLong() ? value.longValue() : null;
+    }
+
+    /**
+     * Sums the numeric counters under {@code usage.server_tool_use}. The object is
+     * absent for providers (and responses) that do not use provider-side tools;
+     * that stays {@code null}, distinct from a reported zero.
+     */
+    private static Long serverToolCalls(JsonNode usage) {
+        JsonNode serverToolUse = usage.get("server_tool_use");
+        if (serverToolUse == null || !serverToolUse.isObject()) {
+            return null;
+        }
+        long total = 0;
+        boolean reported = false;
+        for (var entry : serverToolUse.properties()) {
+            JsonNode value = entry.getValue();
+            if (value.isNumber()) {
+                total += value.longValue();
+                reported = true;
+            }
+        }
+        return reported ? total : null;
     }
 }

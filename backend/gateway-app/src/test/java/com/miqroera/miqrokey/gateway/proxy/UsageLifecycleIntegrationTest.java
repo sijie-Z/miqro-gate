@@ -213,6 +213,11 @@ class UsageLifecycleIntegrationTest {
         assertThat(row.get("completed_at")).isNotNull();
         assertThat(row.get("finalized_at")).isNotNull();
         assertThat(row.get("duration_ms")).isNotNull();
+        assertThat(row.get("server_tool_calls")).as("the provider never reported server_tool_use: NULL, not 0")
+                .isNull();
+        Map<String, Object> usage = awaitUsageEventFor((String) row.get("gateway_request_id"));
+        assertThat(usage).isNotNull();
+        assertThat(usage.get("server_tool_calls")).as("usage_event keeps the same NULL, not 0").isNull();
     }
 
     @Test
@@ -310,6 +315,31 @@ class UsageLifecycleIntegrationTest {
         assertThat(row).containsEntry("output_tokens", 340L);
         assertThat(row).containsEntry("cache_read_input_tokens", 900L);
         assertThat(row).containsEntry("cache_creation_input_tokens", 15L);
+    }
+
+    @Test
+    @Order(6)
+    @DisplayName("server_tool_use counters land in both tables as the cumulative last frame")
+    void serverToolCallsPersistToBothUsageTables() throws Exception {
+        // message_start reports web_search_requests: 1; message_delta restates it
+        // as 3. Anthropic's counters are cumulative, so the recorded total is 3 —
+        // summing the frames would invent a fourth invocation.
+        mockProvider.configure(
+                AnthropicMockProvider.ResponseConfig.builder().statusCode(200).contentType("text/event-stream")
+                        .body(AnthropicFixtures.RESPONSE_STREAMING_SERVER_TOOL_USE).streaming(true).build());
+
+        webTestClient.post().uri("/v1/messages").bodyValue(AnthropicFixtures.REQUEST_STREAMING).exchange()
+                .expectStatus().isOk().expectBody().returnResult().getResponseBody();
+
+        Map<String, Object> lifecycle = awaitLatestLifecycleRow();
+        assertThat(lifecycle).containsEntry("request_status", "SUCCEEDED");
+        assertThat(((Number) lifecycle.get("server_tool_calls")).longValue()).as("cumulative total 3, not 1 + 3")
+                .isEqualTo(3L);
+
+        Map<String, Object> usage = awaitUsageEventFor((String) lifecycle.get("gateway_request_id"));
+        assertThat(usage).as("the observed fact must reach usage_event as well").isNotNull();
+        assertThat(((Number) usage.get("server_tool_calls")).longValue()).as("cumulative total 3, not 1 + 3")
+                .isEqualTo(3L);
     }
 
     @Test
