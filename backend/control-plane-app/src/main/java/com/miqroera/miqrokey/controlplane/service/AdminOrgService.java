@@ -152,6 +152,11 @@ public class AdminOrgService {
         userRepository.update(updated);
         if (status == UserStatus.DISABLED || status == UserStatus.LOCKED) {
             sessionService.revokeOtherSessions(userId, null);
+            // The gateway snapshot only carries keys whose owner is ACTIVE, so a
+            // disabled or locked account stops routing at the next refresh. Ask for
+            // that refresh now: until the snapshot turns over, the revoked user's
+            // Virtual Keys still spend money.
+            routeRefreshPublisher.publishChanged();
         }
         auditService.record(tenantId, adminId, "USER_UPDATE", "USER", userId, AuditSummaries.summary("displayName",
                 AuditSummaries.sanitize(newDisplayName), "status", newStatus.name()), null);

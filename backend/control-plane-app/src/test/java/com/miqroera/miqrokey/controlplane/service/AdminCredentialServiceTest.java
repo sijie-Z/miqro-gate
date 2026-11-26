@@ -107,9 +107,17 @@ class AdminCredentialServiceTest {
 
     @BeforeEach
     void setUp() {
+        // The service runs its writes through a TransactionTemplate so the provider
+        // probe can stay outside any transaction (#728). A status object that
+        // executes the callback inline reproduces that shape without a real database.
+        var transactionManager = org.mockito.Mockito
+                .mock(org.springframework.transaction.PlatformTransactionManager.class);
+        org.mockito.Mockito.lenient().when(transactionManager.getTransaction(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
         service = new AdminCredentialService(credentialRepository, versionRepository, subscriptionRepository,
                 keyEncryptionProvider, new FormatCredentialValidator(), auditService, authProperties,
-                RouteRefreshPublisher.NONE, adapterRegistry, clientFactory, productRepository, jdbc, agentRepository);
+                RouteRefreshPublisher.NONE, adapterRegistry, clientFactory, productRepository, jdbc, agentRepository,
+                transactionManager);
         admin = new User(UUID.randomUUID(), TENANT, "admin", "Admin", new byte[32], UserRole.SYSTEM_ADMIN,
                 UserStatus.ACTIVE, false, 0, null, null, 0L, Instant.now(), Instant.now());
     }
@@ -281,7 +289,8 @@ class AdminCredentialServiceTest {
 
     @Test
     void rotateWithInvalidSecretAbortsBeforeAnyWrite() {
-        when(credentialRepository.findByIdForUpdate(any())).thenReturn(Optional.of(credential()));
+        // No repository stubbing on purpose: a malformed secret is rejected before any
+        // read, which is what this test now pins in addition to "no writes".
 
         assertThatThrownBy(
                 () -> service.rotate(admin, UUID.randomUUID(), new RotateCredentialRequest("short"), "req-1"))
@@ -422,6 +431,96 @@ class AdminCredentialServiceTest {
     }
 
     // ------------------------------------------------------------------
+
+    /**
+     * A product whose base URL resolves, so the activation probe actually runs.
+     */
+    private static ProviderProduct probeableProduct() {
+        return new ProviderProduct(UUID.randomUUID(), UUID.randomUUID(), "probe-code", "Probe Product", null, null,
+                null, null, "[]", "[{\"url\":\"https://api.example.test\"}]", "{}", null, null, null, null, null, 0L,
+                Instant.now(), Instant.now());
+    }
+
+    /**
+     * Wire product → adapter → client so {@code validateCredential} answers with
+     * the given outcome; an empty one models an unreachable provider.
+     */
+    private void wireProbe(ProviderProduct product, Optional<CredentialCheck> check) {
+        var adapter = mock(com.miqroera.miqrokey.spi.ProviderProductAdapter.class);
+        var client = mock(com.miqroera.miqrokey.controlplane.client.HttpProviderClient.class);
+        when(productRepository.findById(any())).thenReturn(Optional.of(product));
+        when(adapterRegistry.findById("probe-code")).thenReturn(Optional.of(adapter));
+        when(clientFactory.create(any(), any(), any())).thenReturn(client);
+        when(adapter.validateCredential(client)).thenReturn(check.map(reactor.core.publisher.Mono::just)
+                .orElseGet(() -> reactor.core.publisher.Mono.error(new IllegalStateException("upstream down"))));
+    }
+
+    @Test
+    void createRejectsACredentialTheProviderRefuses() {
+        when(subscriptionRepository.findById(SUBSCRIPTION)).thenReturn(Optional.of(subscription()));
+        wireProbe(probeableProduct(),
+                Optional.of(CredentialCheck.invalid("credential rejected by provider", Instant.now())));
+
+        assertThatThrownBy(() -> service.create(admin,
+                new AdminCredentialCreateRequest("bad-key", SUBSCRIPTION, SECRET, null), "req-1"))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getCode()).isEqualTo("CREDENTIAL_VERIFICATION_FAILED");
+                });
+        // The whole point: a refused credential is never persisted.
+        verify(credentialRepository, never()).insert(any());
+        verify(versionRepository, never()).insert(any());
+    }
+
+    @Test
+    void rotateRejectsACredentialTheProviderRefuses() {
+        when(credentialRepository.findById(any())).thenReturn(Optional.of(credential()));
+        when(subscriptionRepository.findById(SUBSCRIPTION)).thenReturn(Optional.of(subscription()));
+        wireProbe(probeableProduct(),
+                Optional.of(CredentialCheck.invalid("credential rejected by provider", Instant.now())));
+
+        assertThatThrownBy(() -> service.rotate(admin, UUID.randomUUID(), new RotateCredentialRequest(SECRET), "req-1"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("CREDENTIAL_VERIFICATION_FAILED"));
+        verify(versionRepository, never()).insert(any());
+        verify(credentialRepository, never()).update(any());
+    }
+
+    @Test
+    void rotateProceedsWhenTheProviderCannotBeReachedButRecordsIt() {
+        // An outage must not make rotation impossible — that is precisely when an
+        // operator may need to change a credential. The failure is recorded instead.
+        when(credentialRepository.findById(any())).thenReturn(Optional.of(credential()));
+        when(credentialRepository.findByIdForUpdate(any())).thenReturn(Optional.of(credential()));
+        when(subscriptionRepository.findById(SUBSCRIPTION)).thenReturn(Optional.of(subscription()));
+        when(keyEncryptionProvider.encrypt(any(), any(), any()))
+                .thenReturn(new EncryptedSecret(new byte[]{1}, new byte[]{2}, "v1"));
+        wireProbe(probeableProduct(), Optional.empty());
+
+        service.rotate(admin, UUID.randomUUID(), new RotateCredentialRequest(SECRET), "req-1");
+
+        var captor = org.mockito.ArgumentCaptor.forClass(UpstreamCredential.class);
+        verify(credentialRepository).update(captor.capture());
+        assertThat(captor.getValue().lastValidationError()).contains("UNREACHABLE");
+        assertThat(captor.getValue().lastValidatedAt()).isNull();
+    }
+
+    @Test
+    void rotateRecordsSuccessfulVerification() {
+        when(credentialRepository.findById(any())).thenReturn(Optional.of(credential()));
+        when(credentialRepository.findByIdForUpdate(any())).thenReturn(Optional.of(credential()));
+        when(subscriptionRepository.findById(SUBSCRIPTION)).thenReturn(Optional.of(subscription()));
+        when(keyEncryptionProvider.encrypt(any(), any(), any()))
+                .thenReturn(new EncryptedSecret(new byte[]{1}, new byte[]{2}, "v1"));
+        wireProbe(probeableProduct(), Optional.of(CredentialCheck.valid(Instant.now())));
+
+        service.rotate(admin, UUID.randomUUID(), new RotateCredentialRequest(SECRET), "req-1");
+
+        var captor = org.mockito.ArgumentCaptor.forClass(UpstreamCredential.class);
+        verify(credentialRepository).update(captor.capture());
+        assertThat(captor.getValue().lastValidatedAt()).isNotNull();
+        assertThat(captor.getValue().lastValidationError()).isNull();
+    }
 
     private static UpstreamSubscription subscription() {
         return new UpstreamSubscription(SUBSCRIPTION, TENANT, UUID.randomUUID(), "Sub", null, BillingMode.PAYG,

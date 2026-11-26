@@ -506,6 +506,27 @@ class MeVirtualKeyApiIntegrationTest {
                 .andExpect(jsonPath("$.projects[0].id").value(fx.projectId.toString()));
     }
 
+    @Test
+    @DisplayName("停用账号后，其 Virtual Key 立即退出路由快照（不再花公司的钱）")
+    void disablingTheOwnerRemovesTheirKeysFromTheSnapshot() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant(TAG);
+        UUID keyId = createKey(TAG);
+        String publicKeyId = jdbc.queryForObject("SELECT public_key_id FROM virtual_keys WHERE id = :id",
+                new MapSqlParameterSource("id", keyId), String.class);
+        UUID ownerId = jdbc.queryForObject("SELECT user_id FROM virtual_keys WHERE id = :id",
+                new MapSqlParameterSource("id", keyId), UUID.class);
+
+        assertThat(snapshot().keys()).containsKey(publicKeyId);
+
+        // Disabling an account revokes portal sessions; the Virtual Key is what
+        // actually spends money, so it must stop routing as well. The snapshot only
+        // carries keys whose owner is ACTIVE.
+        jdbc.update("UPDATE users SET status = 'DISABLED' WHERE id = :id", new MapSqlParameterSource("id", ownerId));
+
+        assertThat(snapshot().keys()).doesNotContainKey(publicKeyId);
+    }
+
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
