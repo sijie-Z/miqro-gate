@@ -217,8 +217,8 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
 - `provider_request_id`、`gateway_request_id`（必填）
 - `cache_level`（`UPSTREAM|COALESCED|L1_HIT|L2_HIT`，默认 `UPSTREAM`）
 - 六类 Token 列（`input/output/cache_creation_input/cache_read/prompt/completion/total/reasoning`），**可为 NULL**：缓存命中无 usage
-- `server_tool_calls bigint`（**V82**，可空）：上游报告的服务端工具调用总次数——Anthropic `usage.server_tool_use` 中**所有数值字段之和**（V83 起已按 `web_search_requests` / `web_fetch_requests` 分别落列，本列继续作为总和/完整性见证；非数值字段忽略）。**未上报 = NULL，不是 0**：「上游没报告这个计数」与「报告了 0 次」是两个不同的事实。本列**只采集与持久化，不参与任何计价**（定价另行设计）。
-- `web_search_calls bigint` / `web_fetch_calls bigint`（**V83**，可空）：同一 `usage.server_tool_use` 对象中**按种类**的两个计数（`web_search_requests` / `web_fetch_requests`），逐字段判空——对象存在但只报告其中一种时，另一种是 **NULL 而不是 0**。与 `server_tool_calls` 的关系是「分种类之和 ≤ 总和」，差额见证尚未识别的工具种类（ADR-0028 D4）。本列此刻仍只采集；按次计价的状态/成本接入是 ADR-0028 后续步骤。
+- `server_tool_calls bigint`（**V82**，可空）：上游报告的服务端工具调用总次数——Anthropic `usage.server_tool_use` 中**所有数值字段之和**（V83 起已按 `web_search_requests` / `web_fetch_requests` 分别落列，本列继续作为总和/完整性见证；非数值字段忽略）。**未上报 = NULL，不是 0**：「上游没报告这个计数」与「报告了 0 次」是两个不同的事实。**ADR-0028 第 2b 轮起参与定价判定**：它与已命名种类之差（残差）见证本版本不认识的工具种类，残差 > 0 时该行至少 `PARTIAL`，但残差本身永远不计价。
+- `web_search_calls bigint` / `web_fetch_calls bigint`（**V83**，可空）：同一 `usage.server_tool_use` 对象中**按种类**的两个计数（`web_search_requests` / `web_fetch_requests`），逐字段判空——对象存在但只报告其中一种时，另一种是 **NULL 而不是 0**。与 `server_tool_calls` 的关系是「分种类之和 ≤ 总和」，差额见证尚未识别的工具种类（ADR-0028 D4）。**第 2b 轮起参与状态与成本**：任一计数 > 0 即参与判定，无对应按次价时该行至少 `PARTIAL`，绝不按 0 计（D5/D8）。
 - `latency_ms`、`upstream_status_code`、`cache_key bytea`
 - `is_complete boolean`、`usage_missing boolean`
   - `usage_missing` 为真时，六类 Token 列**保持 NULL**（不是 0）——「上游没告诉我们用了多少」与「用了 0」是两个不同的事实，写成 0 会让未知读成免费（§6.2 的既有纪律）。
@@ -239,9 +239,9 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
   - `claim_status varchar(16)`（**V78，#1426**：客户端对自己上下文的**裁定结论** `RESOLVED|AMBIGUOUS|UNATTRIBUTED`，白名单外丢弃。让 `POLICY_ROUTED` 行可分辨「证据打架」（AMBIGUOUS）与「完全无线索」（UNATTRIBUTED）——外评 Q4 要求两类未归属桶可分别计数；与 `claim_source`/`claim_confidence` 同族声明头，`NULL`=未发送该头或行早于 V78）
 - **价格基座列（V64，#710 / F21-A）**，全部可空：
   - `price_input` / `price_output` / `price_cache_read` / `price_cache_creation numeric(24,10)`——**该事件发生时实际生效的单价**（每百万 token，与 `price_snapshot.unit_price` 同量纲）
-  - `price_web_search_call` / `price_web_fetch_call numeric(24,10)`（**V83**，可空）——按次维度（`PER_CALL`）的冻结单价，与次数列配对。**NULL = 未定价，绝不写 0**。本列此刻只由后续回填步骤写入，尚未参与成本/状态判定（ADR-0028 第 4 步）
-  - `price_currency varchar(3)`、`price_effective_from timestamptz`（所采用价目行的生效时刻，**不是**事件时刻）、`price_source varchar(32)`（`MANUAL|OFFICIAL|ESTIMATED`）
-  - `price_status varchar(16)`：`NULL`=尚未评估 ｜ `COMPLETE`=四维齐全 ｜ `PARTIAL`=部分维度有价 ｜ `UNAVAILABLE`=已评估但事件发生时无可查价格
+  - `price_web_search_call` / `price_web_fetch_call numeric(24,10)`（**V83**，可空）——按次维度（`PER_CALL`）的冻结单价，与次数列配对。**NULL = 未定价，绝不写 0**。**第 2b 轮起由回填盖章并参与成本/状态判定**：参与规则与 token 维度相同（计数非 NULL 且非 0）；金额为 `calls × 单价`，**不除以 100 万**（ADR-0028 D8）
+  - `price_currency varchar(3)`、`price_effective_from timestamptz`（所采用价目行的生效时刻，**不是**事件时刻）、`price_source varchar(32)`（`MANUAL|OFFICIAL|ESTIMATED`）。**第 2b 轮起 `price_currency` 由显式校验得出**：参与计价且已定价的维度若出现两个及以上不同非空币种，该行标 `UNAVAILABLE`，所有价格列与币种保持 NULL（不做汇率换算，ADR-0028 D6）
+  - `price_status varchar(16)`：`NULL`=尚未评估 ｜ `COMPLETE`=参与维度全部有价 ｜ `PARTIAL`=部分维度有价 ｜ `UNAVAILABLE`=已评估但事件发生时无可查价格（或参与维度混币种）
   - **它是派生列，不是事实**：判据只看"该行**用到**的维度里哪些有冻结价"，因此可由 `price_*` + token 列唯一重算——**标签可纠正，价格与金额不可改写**（#777）。
     判据本身会演进（#765 就改过一次），而盖章通道只往前看，故旧章会留在行上；回填端点的重算趟 + 定时通道（`miqrokey.usage-price-reconcile.enabled`）负责把它拉回现行判据。
     **查这一列前先确认重算跑过**——陈旧标签不含判据版本，读起来与新鲜标签无法区分

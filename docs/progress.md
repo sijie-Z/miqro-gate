@@ -1,5 +1,13 @@
 # 开发进度
 
+## 会话交接点 2026-11-27（ADR-0028 第 2b 轮：回填、状态与成本）
+
+- **形态**：实现轮，分支 `feat/adr-0028-backfill-cost`（基于 `develop 44c46ae1`）。未 push、未开 PR。
+- **范围**：ADR-0028 D5/D6/D8 与 §4 第 4 步——`DIMENSIONS` 六维且分单位计价（token 除 1e6、按次不除）；`classify` 让按次计数与未知工具残差参与判定；`UPDATE_ROW` 写两列按次冻结价；混币种显式校验（`UNAVAILABLE`，不写任何价格列/币种，不换算）；`PricingGap` 新增 `unpricedWebSearchCalls`/`unpricedWebFetchCalls`/`unknownToolCalls`；`CostParts` 新增 `webSearch`/`webFetch`；`unpricedColumns` 同时扩 `anyUnpriced` 与 `anyPriced`；`aggregateUsage`/`recordsSql` 接入按次 `frozenOrAsOf` 与未除法成本；明细 `pricedCost` 计入按次用量。回填结果新增 `mixedCurrency` 计数（`unavailable` 的子集）。
+- **未动**：管理价格 API 的 JSON 字段名（`tokenType→priceDimension` 留第 3 轮）、前端业务组件（仅重生成 `frontend/src/types/generated.ts`）、migration、费率数字、配额/预算阻断。
+- **验证**：受影响模块全量（domain 165、provider-spi 8、provider-adapters 173、persistence 165/5 skipped、route-snapshot 10、control-plane 1224）全绿，`BUILD SUCCESS`；红证：把生产实现暂存到基线后跑新增用例，11 例失败（按次成本 NULL、状态 COMPLETE、混币种计 0 等），恢复后全绿。OpenAPI `check-openapi-breaking.py` → exit 0（纯加字段）；前端 `typecheck` / `lint` / `build` 通过（`npm run test` 因本机 Node v22.13.1 低于依赖要求未能运行）。
+- **评审**：`.scratch/reports/adr-0028-r2b-review.md`（内部对抗评审）。
+
 ## 会话交接点 2026-11-27（ADR-0028 第 2a 轮：通配取价）
 
 - **形态**：实现轮，分支 `feat/adr-0028-wildcard-lookup`（基于 `develop 541f768e`）。
