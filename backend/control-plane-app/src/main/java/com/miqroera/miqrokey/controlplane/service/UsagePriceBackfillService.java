@@ -10,8 +10,10 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -101,14 +103,12 @@ public class UsagePriceBackfillService {
      * </p>
      *
      * <p>
-     * <b>Per-call dimensions (ADR-0028 D2).</b> The two per-call joins are
+     * <b>Per-call dimensions (ADR-0028 D2/D8).</b> The two per-call joins are
      * product-level: they match the row's model or the wildcard {@code '*'} and
      * order an exact model match first, then the usual
      * {@code effective_from DESC, id DESC} tie-break. Per-call rows are always flat
-     * (V83 CHECK), so no band condition applies. This round only <em>fetches</em>
-     * these prices: they are not part of {@code DIMENSIONS}, {@code classify},
-     * {@code baseCost} or the update list yet — wiring them into the decision and
-     * the frozen columns is the next round's job.
+     * (V83 CHECK), so no band condition applies. Their prices, counts and
+     * currencies feed the same decision and frozen columns as the token dimensions.
      * </p>
      *
      * <p>
@@ -128,6 +128,7 @@ public class UsagePriceBackfillService {
                        COALESCE(ue.input_tokens, ue.prompt_tokens) AS input_tokens,
                        COALESCE(ue.output_tokens, ue.completion_tokens) AS output_tokens,
                        ue.cache_read_input_tokens, ue.cache_creation_input_tokens,
+                       ue.web_search_calls, ue.web_fetch_calls, ue.server_tool_calls,
                        SUM(COALESCE(ue.input_tokens, ue.prompt_tokens, 0)) OVER event_order  AS input_cumulative,
                        SUM(COALESCE(ue.output_tokens, ue.completion_tokens, 0)) OVER event_order
                            AS output_cumulative,
@@ -146,6 +147,7 @@ public class UsagePriceBackfillService {
             targets AS (
                 SELECT id, provider_product_id, model_id, occurred_at,
                        input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens,
+                       web_search_calls, web_fetch_calls, server_tool_calls,
                        input_cumulative, output_cumulative, cache_read_cumulative, cache_creation_cumulative
                   FROM events
                  WHERE price_status IS NULL
@@ -154,16 +156,22 @@ public class UsagePriceBackfillService {
             )
             SELECT t.id,
                    t.input_tokens, t.output_tokens, t.cache_read_input_tokens, t.cache_creation_input_tokens,
+                   t.web_search_calls, t.web_fetch_calls, t.server_tool_calls,
                    i.unit_price  AS price_input,
                    o.unit_price  AS price_output,
                    cr.unit_price AS price_cache_read,
                    cc.unit_price AS price_cache_creation,
                    ws.unit_price AS price_web_search_call,
                    wf.unit_price AS price_web_fetch_call,
-                   COALESCE(i.currency, o.currency, cr.currency, cc.currency)                  AS price_currency,
-                   COALESCE(i.source, o.source, cr.source, cc.source)                          AS price_source,
-                   COALESCE(i.effective_from, o.effective_from, cr.effective_from,
-                            cc.effective_from)                                                 AS price_effective_from
+                   i.currency  AS currency_input,
+                   o.currency  AS currency_output,
+                   cr.currency AS currency_cache_read,
+                   cc.currency AS currency_cache_creation,
+                   ws.currency AS currency_web_search_call,
+                   wf.currency AS currency_web_fetch_call,
+                   COALESCE(i.source, o.source, cr.source, cc.source, ws.source, wf.source)      AS price_source,
+                   COALESCE(i.effective_from, o.effective_from, cr.effective_from, cc.effective_from,
+                            ws.effective_from, wf.effective_from)                                AS price_effective_from
               FROM targets t
               LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
@@ -217,7 +225,7 @@ public class UsagePriceBackfillService {
                                            (ps.tier_from_tokens IS NULL),
                                            ps.tier_from_tokens DESC NULLS LAST,
                                            ps.id DESC LIMIT 1) cc ON TRUE
-              LEFT JOIN LATERAL (SELECT ps.unit_price
+              LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
                                   WHERE ps.provider_product_id = t.provider_product_id
                                     AND ps.model_id IN (t.model_id, '*')
@@ -226,7 +234,7 @@ public class UsagePriceBackfillService {
                                   ORDER BY (ps.model_id = t.model_id) DESC,
                                            ps.effective_from DESC,
                                            ps.id DESC LIMIT 1) ws ON TRUE
-              LEFT JOIN LATERAL (SELECT ps.unit_price
+              LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
                                   WHERE ps.provider_product_id = t.provider_product_id
                                     AND ps.model_id IN (t.model_id, '*')
@@ -238,27 +246,43 @@ public class UsagePriceBackfillService {
             """;
 
     /**
-     * The four priced dimensions, as (price column key, token column key) pairs.
+     * The six priced dimensions, each with its unit (ADR-0028 D5/D8) and the
+     * per-dimension currency column {@link #stampRow} reads.
      *
      * <p>
-     * One list, used by both the status decision and the base-cost sum, because the
-     * rule it encodes is easy to get subtly wrong in two places at once: <b>a
-     * dimension takes part only if the event actually carries tokens for it.</b> An
-     * event with no cache_creation tokens is COMPLETE even though we hold no
-     * cache_creation price — that dimension never entered the calculation. Judging
-     * by price availability alone (which this used to do) marked almost every row
-     * PARTIAL on a catalogue that simply has no cache_creation price, including
-     * rows that never touched that dimension.
+     * One list, used by the status decision and the base-cost sum, because the rule
+     * it encodes is easy to get subtly wrong in two places at once: <b>a dimension
+     * takes part only if the event actually carries usage for it.</b> An event with
+     * no cache_creation tokens is COMPLETE even though we hold no cache_creation
+     * price — that dimension never entered the calculation. The per-call dimensions
+     * follow the same rule with their own counters ({@code NULL} = not reported).
+     * </p>
+     *
+     * <p>
+     * {@code perMillion} is what keeps the two units apart: token dimensions are
+     * {@code count × price / 1e6}; per-call dimensions are {@code calls × price}
+     * as-is. {@link #baseCost} sums each unit group separately — the old
+     * sum-then-divide-once shape would silently divide a per-call price by a
+     * million.
      * </p>
      */
-    private static final List<Map.Entry<String, String>> DIMENSIONS = List.of(Map.entry("input", "inputTokens"),
-            Map.entry("output", "outputTokens"), Map.entry("cacheRead", "cacheReadTokens"),
-            Map.entry("cacheCreation", "cacheCreationTokens"));
+    private static final List<Dimension> DIMENSIONS = List.of(
+            new Dimension("input", "inputTokens", true, "currencyInput"),
+            new Dimension("output", "outputTokens", true, "currencyOutput"),
+            new Dimension("cacheRead", "cacheReadTokens", true, "currencyCacheRead"),
+            new Dimension("cacheCreation", "cacheCreationTokens", true, "currencyCacheCreation"),
+            new Dimension("webSearchCall", "webSearchCalls", false, "currencyWebSearchCall"),
+            new Dimension("webFetchCall", "webFetchCalls", false, "currencyWebFetchCall"));
+
+    private record Dimension(String priceKey, String countKey, boolean perMillion, String currencyKey) {
+    }
 
     private static final String UPDATE_ROW = """
             UPDATE usage_event
                SET price_input = :input, price_output = :output, price_cache_read = :cacheRead,
-                   price_cache_creation = :cacheCreation, price_currency = :currency,
+                   price_cache_creation = :cacheCreation,
+                   price_web_search_call = :webSearchCall, price_web_fetch_call = :webFetchCall,
+                   price_currency = :currency,
                    price_effective_from = :effectiveFrom, price_source = :source, price_status = :status,
                    base_cost_amount = :baseCost
              WHERE id = :id AND tenant_id = :tenantId AND price_status IS NULL
@@ -276,7 +300,7 @@ public class UsagePriceBackfillService {
      *
      * <p>
      * The predicate mirrors {@link #baseCost} on purpose, and has to: a row is
-     * derivable exactly when some dimension both carries tokens and holds a frozen
+     * derivable exactly when some dimension both carries usage and holds a frozen
      * price. An over-inclusive selection would be <em>unsound</em> rather than
      * merely wasteful — {@code LIMIT} plus {@code ORDER BY} would let underivable
      * rows fill a batch, and the pass would stop with derivable rows still stranded
@@ -289,7 +313,9 @@ public class UsagePriceBackfillService {
                    COALESCE(ue.input_tokens, ue.prompt_tokens)      AS input_tokens,
                    COALESCE(ue.output_tokens, ue.completion_tokens) AS output_tokens,
                    ue.cache_read_input_tokens, ue.cache_creation_input_tokens,
+                   ue.web_search_calls, ue.web_fetch_calls, ue.server_tool_calls,
                    ue.price_input, ue.price_output, ue.price_cache_read, ue.price_cache_creation,
+                   ue.price_web_search_call, ue.price_web_fetch_call,
                    ue.price_currency, ue.price_source, ue.price_effective_from
               FROM usage_event ue
              WHERE ue.tenant_id = :tenantId
@@ -299,7 +325,9 @@ public class UsagePriceBackfillService {
                AND ((COALESCE(ue.input_tokens, ue.prompt_tokens, 0) <> 0 AND ue.price_input IS NOT NULL)
                     OR (COALESCE(ue.output_tokens, ue.completion_tokens, 0) <> 0 AND ue.price_output IS NOT NULL)
                     OR (COALESCE(ue.cache_read_input_tokens, 0) <> 0 AND ue.price_cache_read IS NOT NULL)
-                    OR (COALESCE(ue.cache_creation_input_tokens, 0) <> 0 AND ue.price_cache_creation IS NOT NULL))
+                    OR (COALESCE(ue.cache_creation_input_tokens, 0) <> 0 AND ue.price_cache_creation IS NOT NULL)
+                    OR (COALESCE(ue.web_search_calls, 0) <> 0 AND ue.price_web_search_call IS NOT NULL)
+                    OR (COALESCE(ue.web_fetch_calls, 0) <> 0 AND ue.price_web_fetch_call IS NOT NULL))
              ORDER BY ue.occurred_at, ue.id
              LIMIT :limit
             """;
@@ -345,7 +373,9 @@ public class UsagePriceBackfillService {
                    COALESCE(ue.input_tokens, ue.prompt_tokens)      AS input_tokens,
                    COALESCE(ue.output_tokens, ue.completion_tokens) AS output_tokens,
                    ue.cache_read_input_tokens, ue.cache_creation_input_tokens,
+                   ue.web_search_calls, ue.web_fetch_calls, ue.server_tool_calls,
                    ue.price_input, ue.price_output, ue.price_cache_read, ue.price_cache_creation,
+                   ue.price_web_search_call, ue.price_web_fetch_call,
                    ue.price_currency, ue.price_source, ue.price_effective_from,
                    ue.price_status, ue.occurred_at
               FROM usage_event ue
@@ -396,16 +426,21 @@ public class UsagePriceBackfillService {
         long complete = 0;
         long partial = 0;
         long unavailable = 0;
+        long mixedCurrency = 0;
         long scanned = 0;
 
         while (true) {
             List<Map<String, Object>> batch = jdbc.query(SELECT_BATCH, window(tenantId, from, to),
-                    UsagePriceBackfillService::priceRow);
+                    UsagePriceBackfillService::stampRow);
             if (batch.isEmpty()) {
                 break;
             }
             for (Map<String, Object> row : batch) {
-                String status = classify(row);
+                // D6: one row can freeze exactly one currency. Mixed currencies are
+                // neither converted nor silently resolved to the first one — the row is
+                // UNAVAILABLE and no price basis is written for it.
+                boolean mixed = hasMixedCurrency(row);
+                String status = mixed ? "UNAVAILABLE" : classify(row);
                 if ("COMPLETE".equals(status)) {
                     complete++;
                 } else if ("PARTIAL".equals(status)) {
@@ -413,7 +448,10 @@ public class UsagePriceBackfillService {
                 } else {
                     unavailable++;
                 }
-                stamp(tenantId, row, status);
+                if (mixed) {
+                    mixedCurrency++;
+                }
+                stamp(tenantId, row, status, !mixed);
                 scanned++;
             }
         }
@@ -421,17 +459,17 @@ public class UsagePriceBackfillService {
         long baseCostFilled = fillBaseCost(tenantId, from, to);
 
         UsagePriceBackfillResult result = new UsagePriceBackfillResult(scanned, complete, partial, unavailable,
-                baseCostFilled, reclassified);
+                mixedCurrency, baseCostFilled, reclassified);
         LOG.info(
-                "Usage price backfill {}..{}: scanned={} complete={} partial={} unavailable={} baseCostFilled={} "
-                        + "reclassified={}",
+                "Usage price backfill {}..{}: scanned={} complete={} partial={} unavailable={} mixedCurrency={} "
+                        + "baseCostFilled={} reclassified={}",
                 from, to, result.scanned(), result.complete(), result.partial(), result.unavailable(),
-                result.baseCostFilled(), result.reclassified());
+                result.mixedCurrency(), result.baseCostFilled(), result.reclassified());
         auditService.record(tenantId, adminId, "USAGE_PRICE_BACKFILL", "USAGE_EVENT", null,
                 "{\"from\":\"" + from + "\",\"to\":\"" + to + "\",\"scanned\":" + result.scanned() + ",\"complete\":"
                         + result.complete() + ",\"partial\":" + result.partial() + ",\"unavailable\":"
-                        + result.unavailable() + ",\"baseCostFilled\":" + result.baseCostFilled() + ",\"reclassified\":"
-                        + result.reclassified() + "}",
+                        + result.unavailable() + ",\"mixedCurrency\":" + result.mixedCurrency() + ",\"baseCostFilled\":"
+                        + result.baseCostFilled() + ",\"reclassified\":" + result.reclassified() + "}",
                 requestId);
         return result;
     }
@@ -510,7 +548,7 @@ public class UsagePriceBackfillService {
         long filled = 0;
         while (true) {
             List<Map<String, Object>> batch = jdbc.query(SELECT_BASE_COST_BATCH, window(tenantId, from, to),
-                    UsagePriceBackfillService::priceRow);
+                    UsagePriceBackfillService::frozenRow);
             if (batch.isEmpty()) {
                 break;
             }
@@ -537,60 +575,101 @@ public class UsagePriceBackfillService {
     }
 
     /**
-     * The row shape both passes read, under names {@link #DIMENSIONS} already uses.
+     * The frozen-price row shape the completion and reclassify passes read.
      *
      * <p>
      * A plain map, not {@code Map.of}: an unpriced dimension is legitimately null,
      * and {@code Map.of} rejects null values outright.
      * </p>
      */
-    private static Map<String, Object> priceRow(ResultSet rs, int rowNum) throws SQLException {
+    private static Map<String, Object> baseRow(ResultSet rs, int rowNum) throws SQLException {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", rs.getObject("id", UUID.class));
         row.put("input", rs.getObject("price_input"));
         row.put("output", rs.getObject("price_output"));
         row.put("cacheRead", rs.getObject("price_cache_read"));
         row.put("cacheCreation", rs.getObject("price_cache_creation"));
-        row.put("currency", rs.getString("price_currency"));
-        row.put("source", rs.getString("price_source"));
-        row.put("effectiveFrom", rs.getTimestamp("price_effective_from"));
+        row.put("webSearchCall", rs.getObject("price_web_search_call"));
+        row.put("webFetchCall", rs.getObject("price_web_fetch_call"));
         row.put("inputTokens", rs.getObject("input_tokens", Long.class));
         row.put("outputTokens", rs.getObject("output_tokens", Long.class));
         row.put("cacheReadTokens", rs.getObject("cache_read_input_tokens", Long.class));
         row.put("cacheCreationTokens", rs.getObject("cache_creation_input_tokens", Long.class));
+        row.put("webSearchCalls", rs.getObject("web_search_calls", Long.class));
+        row.put("webFetchCalls", rs.getObject("web_fetch_calls", Long.class));
+        row.put("serverToolCalls", rs.getObject("server_tool_calls", Long.class));
         return row;
     }
 
     /**
-     * {@link #priceRow} plus the two fields only the scan needs (#777): the verdict
-     * already on the row, and the position the keyset cursor advances to.
+     * {@link #baseRow} plus the row's frozen currency/source/effective summary,
+     * read by the passes that only derive from already-frozen facts.
+     */
+    private static Map<String, Object> frozenRow(ResultSet rs, int rowNum) throws SQLException {
+        Map<String, Object> row = baseRow(rs, rowNum);
+        row.put("currency", rs.getString("price_currency"));
+        row.put("source", rs.getString("price_source"));
+        row.put("effectiveFrom", rs.getTimestamp("price_effective_from"));
+        return row;
+    }
+
+    /**
+     * {@link #baseRow} plus the six per-dimension currencies (D6) and the source /
+     * effective summary the stamp writes. The stamping pass cannot use one
+     * {@code COALESCE}d currency column: it has to compare what the actually
+     * selected price rows say, because "two currencies, one column" has no honest
+     * answer.
+     */
+    private static Map<String, Object> stampRow(ResultSet rs, int rowNum) throws SQLException {
+        Map<String, Object> row = baseRow(rs, rowNum);
+        row.put("currencyInput", rs.getString("currency_input"));
+        row.put("currencyOutput", rs.getString("currency_output"));
+        row.put("currencyCacheRead", rs.getString("currency_cache_read"));
+        row.put("currencyCacheCreation", rs.getString("currency_cache_creation"));
+        row.put("currencyWebSearchCall", rs.getString("currency_web_search_call"));
+        row.put("currencyWebFetchCall", rs.getString("currency_web_fetch_call"));
+        row.put("source", rs.getString("price_source"));
+        row.put("effectiveFrom", rs.getTimestamp("price_effective_from"));
+        return row;
+    }
+
+    /**
+     * {@link #frozenRow} plus the two fields only the scan needs (#777): the
+     * verdict already on the row, and the position the keyset cursor advances to.
      */
     private static Map<String, Object> stampedRow(ResultSet rs, int rowNum) throws SQLException {
-        Map<String, Object> row = priceRow(rs, rowNum);
+        Map<String, Object> row = frozenRow(rs, rowNum);
         row.put("storedStatus", rs.getString("price_status"));
         row.put("occurredAt", rs.getTimestamp("occurred_at").toInstant());
         return row;
     }
 
     /**
-     * All four dimensions priced → COMPLETE; some → PARTIAL; none → UNAVAILABLE.
+     * All participating dimensions priced → COMPLETE; some → PARTIAL; none →
+     * UNAVAILABLE (ADR-0028 D5).
      *
      * <p>
      * Note what this does <em>not</em> do: it never substitutes a zero price. A
      * dimension with no price row stays NULL no matter which status the row gets.
+     * The residual between the reported tool total and the named kinds takes part
+     * as a dimension that can never be priced, so a row with unknown tool usage is
+     * at most PARTIAL.
      * </p>
      */
     private static String classify(Map<String, Object> row) {
         int participating = 0;
         int priced = 0;
-        for (Map.Entry<String, String> dimension : DIMENSIONS) {
-            if (!carriesTokens(row, dimension.getValue())) {
+        for (Dimension dimension : DIMENSIONS) {
+            if (!participates(row, dimension.countKey())) {
                 continue;
             }
             participating++;
-            if (row.get(dimension.getKey()) != null) {
+            if (row.get(dimension.priceKey()) != null) {
                 priced++;
             }
+        }
+        if (unknownToolCalls(row) > 0) {
+            participating++;
         }
         // Nothing to price, or everything that took part was priced.
         if (participating == 0 || priced == participating) {
@@ -599,9 +678,75 @@ public class UsagePriceBackfillService {
         return priced == 0 ? "UNAVAILABLE" : "PARTIAL";
     }
 
-    private static boolean carriesTokens(Map<String, Object> row, String tokenKey) {
-        Object tokens = row.get(tokenKey);
-        return tokens instanceof Long value && value != 0L;
+    /**
+     * Whether a dimension took part: its counter was reported and is not zero.
+     * {@code NULL} is "the provider did not report it", not "zero" (V82 semantics).
+     */
+    private static boolean participates(Map<String, Object> row, String countKey) {
+        Object count = row.get(countKey);
+        return count instanceof Long value && value != 0L;
+    }
+
+    /**
+     * Unrecognised tool kinds: {@code server_tool_calls - named kinds}, clamped at
+     * 0. A NULL total means no completeness witness, so the residual stays out of
+     * the decision entirely (ADR-0028 D5). A provider whose named counters exceed
+     * the total should not produce a negative gap; clamp and make it visible.
+     */
+    private static long unknownToolCalls(Map<String, Object> row) {
+        if (!(row.get("serverToolCalls") instanceof Long total)) {
+            return 0L;
+        }
+        long named = countOrZero(row.get("webSearchCalls")) + countOrZero(row.get("webFetchCalls"));
+        long residual = total - named;
+        if (residual < 0) {
+            LOG.warn("usage_event {} reports {} named tool calls but a total of {}; clamping the residual to 0",
+                    row.get("id"), named, total);
+            return 0L;
+        }
+        return residual;
+    }
+
+    private static long countOrZero(Object count) {
+        return count instanceof Long value ? value : 0L;
+    }
+
+    /**
+     * D6: does this row's selected price basis span more than one non-null
+     * currency? Only dimensions that took part count — an unused dimension's price
+     * row cannot make the row unpriceable. Returns false when the basis is empty or
+     * single.
+     */
+    private static boolean hasMixedCurrency(Map<String, Object> row) {
+        Set<String> currencies = new LinkedHashSet<>();
+        for (Dimension dimension : DIMENSIONS) {
+            if (!participates(row, dimension.countKey()) || row.get(dimension.priceKey()) == null) {
+                continue;
+            }
+            Object currency = row.get(dimension.currencyKey());
+            if (currency instanceof String value && !value.isBlank()) {
+                currencies.add(value);
+            }
+        }
+        return currencies.size() > 1;
+    }
+
+    /**
+     * The single currency of the price basis, taken from the first priced
+     * participating dimension in {@link #DIMENSIONS} order. Only meaningful when
+     * {@link #hasMixedCurrency} is false; returns null when nothing was priced.
+     */
+    private static String rowCurrency(Map<String, Object> row) {
+        for (Dimension dimension : DIMENSIONS) {
+            if (!participates(row, dimension.countKey()) || row.get(dimension.priceKey()) == null) {
+                continue;
+            }
+            Object currency = row.get(dimension.currencyKey());
+            if (currency instanceof String value && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
     }
 
     /**
@@ -611,35 +756,61 @@ public class UsagePriceBackfillService {
      * <p>
      * The NULL is load-bearing and is not zero. {@code UNAVAILABLE} means no price
      * was in force when this happened, which is a different fact from "the price
-     * was 0" — and a stored 0 would later read as "free". The division goes through
-     * the aggregator's {@code dividePerMillion} so the stored amount and the amount
-     * a summary computes cannot drift apart.
+     * was 0" — and a stored 0 would later read as "free".
+     * </p>
+     *
+     * <p>
+     * The two units are summed separately (ADR-0028 D8): token products are divided
+     * by 1e6 <b>once</b>, through the aggregator's {@code dividePerMillion} so the
+     * stored amount and a summary cannot drift apart; per-call products are money
+     * as they stand and are added <b>without</b> that division. Summing six
+     * dimensions first and dividing once would make a six-yuan per-call amount six
+     * millionths.
      * </p>
      */
     private static BigDecimal baseCost(Map<String, Object> row) {
-        BigDecimal undivided = BigDecimal.ZERO;
+        BigDecimal perMillion = BigDecimal.ZERO;
+        BigDecimal perCall = BigDecimal.ZERO;
         boolean anyPriced = false;
-        for (Map.Entry<String, String> dimension : DIMENSIONS) {
-            Object price = row.get(dimension.getKey());
-            if (price == null || !carriesTokens(row, dimension.getValue())) {
+        for (Dimension dimension : DIMENSIONS) {
+            Object price = row.get(dimension.priceKey());
+            if (price == null || !participates(row, dimension.countKey())) {
                 continue;
             }
             anyPriced = true;
-            undivided = undivided
-                    .add(BigDecimal.valueOf((Long) row.get(dimension.getValue())).multiply((BigDecimal) price));
+            BigDecimal amount = BigDecimal.valueOf((Long) row.get(dimension.countKey())).multiply((BigDecimal) price);
+            if (dimension.perMillion()) {
+                perMillion = perMillion.add(amount);
+            } else {
+                perCall = perCall.add(amount);
+            }
         }
-        return anyPriced ? UsageStatsAggregator.dividePerMillion(undivided) : null;
+        return anyPriced ? UsageStatsAggregator.dividePerMillion(perMillion).add(perCall) : null;
     }
 
-    private void stamp(UUID tenantId, Map<String, Object> row, String status) {
-        Object effectiveFrom = row.get("effectiveFrom");
+    /**
+     * Freezes one row.
+     *
+     * @param freezePrices
+     *            false for a mixed-currency row (D6): the row gets
+     *            {@code UNAVAILABLE} with every price column, the currency, the
+     *            source/effective summary and the amount left NULL. A price basis
+     *            that cannot be expressed in one currency is no basis at all.
+     */
+    private void stamp(UUID tenantId, Map<String, Object> row, String status, boolean freezePrices) {
+        Object effectiveFrom = freezePrices ? row.get("effectiveFrom") : null;
         jdbc.update(UPDATE_ROW,
-                new MapSqlParameterSource("input", row.get("input")).addValue("output", row.get("output"))
-                        .addValue("cacheRead", row.get("cacheRead")).addValue("cacheCreation", row.get("cacheCreation"))
-                        .addValue("currency", row.get("currency")).addValue("source", row.get("source"))
+                new MapSqlParameterSource().addValue("input", freezePrices ? row.get("input") : null)
+                        .addValue("output", freezePrices ? row.get("output") : null)
+                        .addValue("cacheRead", freezePrices ? row.get("cacheRead") : null)
+                        .addValue("cacheCreation", freezePrices ? row.get("cacheCreation") : null)
+                        .addValue("webSearchCall", freezePrices ? row.get("webSearchCall") : null)
+                        .addValue("webFetchCall", freezePrices ? row.get("webFetchCall") : null)
+                        .addValue("currency", freezePrices ? rowCurrency(row) : null)
+                        .addValue("source", freezePrices ? row.get("source") : null)
                         .addValue("effectiveFrom", effectiveFrom == null ? null : (Timestamp) effectiveFrom)
-                        .addValue("status", status).addValue("baseCost", baseCost(row)).addValue("id", row.get("id"))
-                        .addValue("tenantId", tenantId));
+                        .addValue("status", status).addValue("baseCost", freezePrices ? baseCost(row) : null)
+                        .addValue("id", row.get("id")).addValue("tenantId", tenantId));
     }
 
     private static void validateWindow(Instant from, Instant to) {

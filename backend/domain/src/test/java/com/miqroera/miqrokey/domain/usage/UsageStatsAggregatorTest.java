@@ -37,7 +37,8 @@ class UsageStatsAggregatorTest {
             UsageStatsAggregator.UsageAggRow.Outcome outcome) {
         return new UsageStatsAggregator.UsageAggRow("g", "G", PRODUCT, MODEL, level, requests,
                 new TokenBucket(1_000L, 500L, null, null, null, null, 1_500L, null), INPUT_COST, OUTPUT_COST,
-                BigDecimal.ZERO, BigDecimal.ZERO, UsageStatsAggregator.PricingGap.NONE, outcome);
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                UsageStatsAggregator.PricingGap.NONE, outcome);
     }
 
     @Nested
@@ -86,11 +87,11 @@ class UsageStatsAggregatorTest {
                     5_000, 1);
             UsageStatsAggregator.UsageSummary summary = UsageStatsAggregator.aggregate("model",
                     List.of(new UsageStatsAggregator.UsageAggRow("a", "A", PRODUCT, MODEL, CacheLevel.UPSTREAM, 2, null,
-                            INPUT_COST, OUTPUT_COST, BigDecimal.ZERO, BigDecimal.ZERO,
+                            INPUT_COST, OUTPUT_COST, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                             UsageStatsAggregator.PricingGap.NONE, a),
                             new UsageStatsAggregator.UsageAggRow("b", "B", PRODUCT, MODEL, CacheLevel.UPSTREAM, 1, null,
-                                    INPUT_COST, OUTPUT_COST, BigDecimal.ZERO, BigDecimal.ZERO,
-                                    UsageStatsAggregator.PricingGap.NONE, b)),
+                                    INPUT_COST, OUTPUT_COST, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                                    BigDecimal.ZERO, UsageStatsAggregator.PricingGap.NONE, b)),
                     List.of());
 
             UsageStatsAggregator.Outcomes totals = summary.totals().outcomes();
@@ -139,8 +140,8 @@ class UsageStatsAggregatorTest {
             BigDecimal inputCost = new BigDecimal("2000");
             UsageStatsAggregator.UsageAggRow aggRow = new UsageStatsAggregator.UsageAggRow("g", "G", PRODUCT, MODEL,
                     CacheLevel.UPSTREAM, 1, new TokenBucket(1_000L, 500L, null, null, null, null, 1_500L, null),
-                    inputCost, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-                    new UsageStatsAggregator.PricingGap(0, 500, 0, 0, 1, 0, 0),
+                    inputCost, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                    new UsageStatsAggregator.PricingGap(0, 500, 0, 0, 0, 0, 0, 1, 0, 0),
                     UsageStatsAggregator.UsageAggRow.Outcome.NONE);
             BigDecimal grouped = UsageStatsAggregator.aggregate("model", List.of(aggRow), List.of()).totals().cost()
                     .upstreamPaid();
@@ -207,6 +208,27 @@ class UsageStatsAggregatorTest {
 
             assertThat(priced.priced()).isTrue();
             assertThat(priced.cost()).isEqualByComparingTo("0");
+        }
+
+        @Test
+        @DisplayName("per-call usage is priced without the /1e6, and an unpriced kind flags the row")
+        void perCallUsageIsPricedUndivided() {
+            RowPriceBasis basis = new RowPriceBasis(new BigDecimal("1.00"), null, null, null, new BigDecimal("2.00"),
+                    null);
+            UsageStatsAggregator.PricedCost priced = UsageStatsAggregator.pricedCost(basis, 1_000L, 0L, 0L, 0L, 3L, 0L,
+                    false);
+
+            // 1000 input tokens at 1.00/M = 0.001; 3 web searches at 2.00 = 6.00, not
+            // 0.000006.
+            assertThat(priced.cost()).isEqualByComparingTo("6.001");
+            assertThat(priced.priced()).isTrue();
+
+            UsageStatsAggregator.PricedCost unpricedFetch = UsageStatsAggregator.pricedCost(basis, 1_000L, 0L, 0L, 0L,
+                    3L, 2L, false);
+            assertThat(unpricedFetch.priced()).as("web fetch calls have no price").isFalse();
+            // The known part is still reported, not discarded — the same rule as a
+            // partially priced token row.
+            assertThat(unpricedFetch.cost()).isEqualByComparingTo("6.001");
         }
     }
 }

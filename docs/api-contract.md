@@ -261,9 +261,10 @@
 ```
 
 - 用量明细只包含自己的 Key 产生的记录；他人的 Key 不出现也不可区分（统一 404）。
-- `upstreamPaid` 按 `price_snapshot`（每百万 token 单价，来源 `MANUAL|OFFICIAL|ESTIMATED`）计算；无价格快照的模型按 `0` 计。
+- `upstreamPaid` 按冻结价格基座计算（token 维度为每百万 token 单价，按次维度为每次单价；ADR-0028）；无价格快照的模型按 `0` 计，但缺口由 `pricingStatus`/`unpriced` 披露。
 - 缓存命中产生的成本节省记入 `savedByGatewayCache`，不计入 `projectAllocated`。
-- **成本构成（#1097）**：`upstreamPaidParts` / `gatewayObservedParts` 把相应合计按 token 维度拆开——`input` / `output` / `cacheRead` / `cacheCreation`，**四者之和精确等于对应的合计**（分项与合计累加的是同一批已除过 100 万的逐行金额，不是各算一遍）。**为什么是两组**：两个合计覆盖的行集不同——合并请求（`COALESCED`）进 `gatewayObserved` 而不进 `upstreamPaid`，缓存命中的节省则两边都不进（只记 `savedByGatewayCache`）；拿一组分项去配另一个合计会对不上账。未定价用量对分项与合计同样计 `0`，缺口由 `pricingStatus` / `unpriced` 表达（同 #943）。管理与自助两个 summary 端点同口径。
+- **成本构成（#1097 / ADR-0028 D8）**：`upstreamPaidParts` / `gatewayObservedParts` 把相应合计拆开——四个 token 维度 `input` / `output` / `cacheRead` / `cacheCreation`，加两个按次维度 `webSearch` / `webFetch`（服务端工具调用），**六者之和精确等于对应的合计**（分项与合计累加的是同一批逐行金额，不是各算一遍；token 分项已除过 100 万，按次分项**不除**——每次单价本身就是货币值）。**为什么是两组**：两个合计覆盖的行集不同——合并请求（`COALESCED`）进 `gatewayObserved` 而不进 `upstreamPaid`，缓存命中的节省则两边都不进（只记 `savedByGatewayCache`）；拿一组分项去配另一个合计会对不上账。未定价用量对分项与合计同样计 `0`，缺口由 `pricingStatus` / `unpriced` 表达（同 #943）。管理与自助两个 summary 端点同口径。
+- **未定价缺口（`unpriced`，ADR-0028 D5）**：除既有 token 维度与事件计数外，新增 `unpricedWebSearchCalls` / `unpricedWebFetchCalls`（有次数但无按次价）与 `unknownToolCalls`（`server_tool_calls` 减已命名种类后的残差，即本版本不认识的工具种类）。三者在 `usage/summary`、ROI、配额视图与 OpenAPI 中同名出现；残差为正时分组状态至少 `PARTIAL`，绝不按某个已知价折算。
 - `outcomes`（#758）：生命周期终态来自 `request_usage_records`（按 gateway request id 一对一对齐）；`succeeded = 转发+合并 − failed − cancelled`——**客户端取消不计入成功率两侧**（`CLIENT_CANCELLED` 既不算成功也不算失败），无生命周期行的合并请求计成功侧；`avgDurationMs` / `avgTtfbMs` 仅在实际观测到取值的行上平均，无观测为 `null`。缓存命中（`cache_hit_event`）不参与成功率。
 - `outcomes` 的**延迟分位**（`durationP50Ms` / `durationP99Ms` / `ttfbP50Ms` / `ttfbP99Ms`）：对该分组的生命周期行做 `percentile_cont`。**均值会被长尾拉偏**——一次慢调用几乎不动均值，却能让 P99 翻倍，而运维真正盯的是尾延迟。
   - **样本下限 50**：低于此值的分组返回 `null`（界面显示 `—`）。三个样本算出的「P99」就是最大值，不是尾部，拿它做决策没有依据。这条与全仓「未知不得打印成数字」同一口径。
@@ -328,7 +329,7 @@
 - `usageMissing=true` 表示上游未返回 usage（如异常中断）；该行仍入账但用量为 0，便于排查。
 - `clientIp`（#605）：调用方网络地址——传输层对端；仅当对端命中 `MIQROKEY_TRUSTED_PROXY_CIDRS` 可信代理时才消费 `X-Forwarded-For`（**从右往左**取第一个非可信地址，杜绝最左伪造），非 IP 字面量（主机名/带端口）一律不记录、不解析；无法确定时为 `null`。历史行与直连未配置代理时的对端地址照记。
 - `providerProductName` / `ttfbMs` / `wireProtocol` / `requestStatus`（#758）：供应商产品显示名与生命周期富集列，来自 `request_usage_records` 按 gateway request id 的左连接；合并请求无生命周期行时三者均为 `null`（首字对无首字节的失败请求同样为 `null`）。
-- `cost` / `priced`（#758）：单行成本估计，用与汇总相同的价目快照与算法（`tokens × 单价 / 1e6` 逐 token 类型求和）；`priced=false` 表示**非零的输入/输出 token 缺少价目快照**（前端显示「未定价」，此时 `cost` 不可信）；缓存读/写缺价与聚合口径一致按 0 计，不触发该标记（真实供应商常不单列缓存写费率）。
+- `cost` / `priced`（#758 / ADR-0028 D8）：单行成本估计，用与汇总相同的价目快照与算法（token 维度 `tokens × 单价 / 1e6`，按次维度 `calls × 每次单价` 不除）；`priced=false` 表示该行**实际用到**的任一 token 维度或按次维度（`web_search_calls` / `web_fetch_calls` 非零）缺少价目快照（前端显示「未定价」，此时 `cost` 是已定价部分的下界）；缓存读/写缺价与聚合口径一致按 0 计，不触发该标记（真实供应商常不单列缓存写费率）。
 - `providerRequestId` 在 tenant 内唯一（幂等写，重复 flush 不双计）。
 
 ### 4.6 模型申请（审批流）`POST/GET /api/v1/me/model-approvals`
@@ -727,8 +728,11 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 - **动机**：成本原先按**查询时刻**的最新价目现算，所以改一次价目，历史报表金额跟着变。本端点把「这笔 token 当时依据什么价格计算」冻结到行上。
 - 取值：`price_snapshot` 中 `effective_from <= 该行 occurred_at` 的最新一行（同 `effective_from` 由 `id DESC` 做确定性 tie-break）。**不是按回填时刻**——否则会造出「看起来是历史快照、实际是延迟快照」的假象。
 - **阶梯档位（#1498）**：价目行可带 `tier_from_tokens` / `tier_to_tokens`（下界含、上界不含，上界 NULL = 无上界；两列都 NULL = 平坦价，即 V79 之前的全部存量行）。选行时先按 `effective_from <= occurred_at`，再保留**档位覆盖该行累计量**的行——累计量 = 同 `(tenant_id, provider_product_id, model_id)` 内、`occurred_at` 不晚于本行（同刻按 `id` 破平）的全部用量行的该 token 维累计（含本行自身），**不限于本次待评估的 500 行**：已盖章行的 token 同样是供应商计费口径的一部分。匹配不到任何档位、且没有平坦价时，该维度价格保持 NULL，该行按既有判据落到 `UNAVAILABLE`——**绝不借用相邻档位的价格**（那正是 V79 要消灭的「静默算错钱」）。平坦价永远匹配，存量行为零变化。累计量是**网关侧可观测**的 token 数，不是供应商账单口径（供应商可能按日历月/合同周期累计），因此阶梯价下的成本应视为**估算**。
-- 返回 `{scanned, complete, partial, unavailable, baseCostFilled, reclassified}`：`COMPLETE`=四维齐全、`PARTIAL`=部分维度有价、`UNAVAILABLE`=已评估但事件发生时无可查价格。
+- 返回 `{scanned, complete, partial, unavailable, mixedCurrency, baseCostFilled, reclassified}`：`COMPLETE`=参与维度全部有价、`PARTIAL`=部分维度有价、`UNAVAILABLE`=已评估但事件发生时无可查价格。参与维度 = 该行**实际用到**的 token 维度与按次维度（`web_search_calls` / `web_fetch_calls` 非 NULL 且非 0）；按次维度没有价时**不会**按 0 计——该行至少 `PARTIAL`（ADR-0028 D5）。`mixedCurrency` 是 `unavailable` 的子集，见下条。
+- **未知工具种类（ADR-0028 D5）**：`server_tool_calls` 与已命名种类之差 `residual = max(server_tool_calls − web_search_calls − web_fetch_calls, 0)`。`server_tool_calls IS NULL`（未上报）时残差不参与；`residual > 0` 表示出现了本版本不认识的工具种类，**它没有价、也永远不会有价**，因此该行不能 `COMPLETE`，至多 `PARTIAL`。分种类之和大于总和时按 0 截断并记警告日志。
+- **单币种（ADR-0028 D6）**：一行只有一个 `price_currency` 列。回填显式比较**参与计价且已定价**的维度各自的价目币种；出现两个及以上不同的非空币种时，该行标 `UNAVAILABLE`，**所有冻结价格列、`price_currency`、`price_source`、`price_effective_from` 与 `base_cost_amount` 均保持 NULL**，并计入返回的 `mixedCurrency`。**不做任何汇率换算**。未参与计价的维度（例如该行没有 cache token 时的 cache 价目）不参与比较。
 - **`UNAVAILABLE` 的行价格列保持 NULL，不写 0**——「价格未知」与「免费」是不同的审计事实；静默写 0 会低估历史支出。
+- **按次价不除以 1,000,000（ADR-0028 D8）**：token 维度是 `tokens × 每百万 token 单价 / 1e6`；按次维度是 `calls × 每次单价`，金额本身就是货币值。`base_cost_amount` 先将 token 部分除以 1e6、再与按次部分相加。
 - **盖章幂等**：盖章只处理 `price_status IS NULL`（尚未评估）的行。**价格列与金额永不改写**——对已评估的行，重跑不会重新定价。窗口 ≤ 93 天，大范围可分次覆盖。
 - **同时补写 `base_cost_amount`（#771）**：`baseCostFilled` = 本次为「已盖章但缺冻结金额」的行补上的条数（V66 之前完成回填的库，其历史行金额全为 NULL，而盖章通道不会重选它们）。
   补写**只从该行已冻结的 `price_*` 列派生**——不查价目、不改 `price_status`、不动金额，因此只能**补全**、不能**修订**。
@@ -1069,7 +1073,7 @@ MCP Server 注册、手动上下线与健康检查（对齐腾讯「MCP 上下�
 - 请求体 `{ "scopeType": USER\|PROJECT, "scopeId", "metric": TOKENS\|REQUESTS\|COST, "period": DAILY\|WEEKLY\|MONTHLY\|YEARLY, "limitValue"（正整数；COST 口径为整数 CNY）, "warnPercent"?（1–99，默认 80）, "status"?（默认 ACTIVE）, "action"?（ALERT\|REJECT，默认 ALERT）}`；scope 不存在 → `404 SCOPE_NOT_FOUND`（防枚举）。COST 指标与 YEARLY 周期为 #683 增（对标腾讯配额管理）；`action` 为 #684 增（ADR-0020）。
 - **水位口径（读时计算，非预聚合）**：TOKENS = 当期窗口 usage 事件全部 token（input+output+cacheRead+cacheCreation，与个人用量 TotalTokens 同口径）；REQUESTS = 当期到达上游的请求数（缓存命中不达上游、不计入，与腾讯「不计入缓存命中」档语义一致）；COST = 当期窗口按价格快照估算的上游实付（与成本报表同口径，缺价记 0）。窗口为 UTC 切片：DAILY=当日 / WEEKLY=周一起 / MONTHLY=当月（与月度预算同约定）/ YEARLY=自然年（1 月 1 日起）。水位计算走内部无上限窗口路径，不受公开查询 93 天窗口约束。
 - `level`：`NORMAL` → `WARNING`（≥ warnPercent）→ `NEAR_LIMIT`（≥ 90%，固定提示档，对标腾讯「即将超限」）→ `EXCEEDED`（≥ 100%），按严重度判定。
-- **COST 水位的定价口径（#943）**：`used` 是**已定价部分之和**——窗口内若有用量在发生时没有生效价目，它对 `used` 的贡献是 0。为免「未定价的窗口」与「确实没花钱」读成同一个数，**COST 规则**的响应额外带 `pricingStatus`（`COMPLETE`/`PARTIAL`/`UNAVAILABLE`）与 `unpriced`（同 `usage/summary` 的 `PricingGap`：`unpricedEvents`/`unavailableEvents`/`unpricedHitEvents` 及各维度 token 数）——字段名与口径都取自用量 API（#766），两页对同一个窗口的说法因此一致；`pricingStatus != COMPLETE` 时 `used` 是**下界**，管理端配额页与「我的配额」都在数字旁标「未定价」（hover 说明缺口）。TOKENS/REQUESTS 规则的这两个字段为 `null`：token 与请求数与定价无关。**执法语义不变**——`level`/`EXCEEDED` 仍只按 `used` 判定，「未定价窗口该不该拒绝 `REJECT` 规则」属 #943 待决问题②，本版未动。
+- **COST 水位的定价口径（#943 / ADR-0028 D5）**：`used` 是**已定价部分之和**——窗口内若有用量在发生时没有生效价目，它对 `used` 的贡献是 0。为免「未定价的窗口」与「确实没花钱」读成同一个数，**COST 规则**的响应额外带 `pricingStatus`（`COMPLETE`/`PARTIAL`/`UNAVAILABLE`）与 `unpriced`（同 `usage/summary` 的 `PricingGap`：`unpricedEvents`/`unavailableEvents`/`unpricedHitEvents`、各维度 token 数，以及 ADR-0028 的 `unpricedWebSearchCalls`/`unpricedWebFetchCalls`/`unknownToolCalls`）——字段名与口径都取自用量 API（#766），两页对同一个窗口的说法因此一致；`pricingStatus != COMPLETE` 时 `used` 是**下界**，管理端配额页与「我的配额」都在数字旁标「未定价」（hover 说明缺口）。TOKENS/REQUESTS 规则的这两个字段为 `null`：token 与请求数与定价无关。**执法语义不变**——`level`/`EXCEEDED` 仍只按 `used` 判定，「未定价窗口该不该拒绝 `REJECT` 规则」属 #943 待决问题②，本版未动。
 - **超限动作（#684，ADR-0020）**：`ALERT`（默认）只体现水位、永不阻断；`REJECT` 由控制面评估器（`QuotaEnforcementService`，默认 60s 固定延迟）把超限作用域写入 `quota_enforcement` → 随路由快照下发 → 网关在准入处（Key 解析后、读 body 前）查内存集合，命中即 `429` + 标准错误信封（`type=quota_exceeded`，文案含恢复路径）+ **`Retry-After`**（秒：该作用域最早可自愈的窗口结束时刻；多规则拦同一作用域取最早），`/v1/models` 同受此门。**软着陆语义**：Key 不失效、不自动禁用；**跨入新窗口**或**提高限额（提到判定记录在案的读数之上）/停用/删除规则**后判定自然消失、流量自动恢复。**#1316**：判定粘到窗口结束，**删除用量行不是恢复路径**——用量被保留策略清掉后判定不会因此解除，「只保存一遍规则」也不算提高限额（判定记录读数仍 ≥ 改后限额就继续拦），理由见 ADR-0020 §4。**升级残留**：V76 之前写下的判定行没有记录读数，这些行在第一次「仍超限」的评估轮会被补上读数（此后按上句口径）；补上之前它们仍按升级前的「规则自判定定下后是否被保存过」判定，保存一次即解除——只影响升级前就存在、且此后一直没被观察到仍超限的判定，窗口滚过去即归零。
 - **近似语义（必须知道）**：判定按周期刷新，不含评估间隔内新产生的用量——额度可能被超出一个评估周期内的量。**页面水位与网关判定会持续不一致，且这是粘性语义的一部分**（不是抖动）：页面按 `usage_event` 现算，网关按判定集放行，所以用量行被保留策略删掉之后，页面会显示低于限额而网关**继续返回 429 直到窗口滚过去**（#1316）；反过来，管理员提额超过记录读数、或停用/删除规则后，下一轮评估即恢复，页面水位先动、网关后动（一轮之内）。不承诺"恰好卡在 100%"，不做限流（速率语义另议）。
 - DISABLED 规则保留计划并展示水位，页面按停用渲染。

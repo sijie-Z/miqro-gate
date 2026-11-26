@@ -2907,6 +2907,12 @@ export interface components {
             /** Format: int64 */
             cacheCreationTokens?: number | null;
             /** Format: int64 */
+            unpricedWebSearchCalls?: number | null;
+            /** Format: int64 */
+            unpricedWebFetchCalls?: number | null;
+            /** Format: int64 */
+            unknownToolCalls?: number | null;
+            /** Format: int64 */
             unpricedEvents?: number | null;
             /** Format: int64 */
             unavailableEvents?: number | null;
@@ -3394,6 +3400,8 @@ export interface components {
             partial?: number | null;
             /** Format: int64 */
             unavailable?: number | null;
+            /** Format: int64 */
+            mixedCurrency?: number | null;
             /** Format: int64 */
             baseCostFilled?: number | null;
             /** Format: int64 */
@@ -4379,6 +4387,8 @@ export interface components {
             output?: number | null;
             cacheRead?: number | null;
             cacheCreation?: number | null;
+            webSearch?: number | null;
+            webFetch?: number | null;
         };
         GroupSummary: {
             groupKey?: string | null;

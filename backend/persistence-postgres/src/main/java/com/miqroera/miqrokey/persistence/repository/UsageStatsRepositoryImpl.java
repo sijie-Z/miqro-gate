@@ -356,12 +356,18 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
     }
 
     /**
-     * Extra SELECT columns describing what could <b>not</b> be priced (#710).
+     * Extra SELECT columns describing what could <b>not</b> be priced (#710,
+     * ADR-0028 D5).
      *
      * <p>
-     * A dimension counts as unpriced only when the row actually carries tokens for
+     * A dimension counts as unpriced only when the row actually carries usage for
      * it: an event with no cache tokens is fully priced even when no cache price
-     * exists, because that dimension never entered the calculation.
+     * exists, because that dimension never entered the calculation. The per-call
+     * dimensions follow the same rule with their own counters ({@code NULL} = not
+     * reported, {@code 0} = reported zero); the residual between
+     * {@code server_tool_calls} and the named counters is the witness for tool
+     * kinds this build does not recognise — it participates as unpriced whenever it
+     * is positive, and is never valued.
      * </p>
      *
      * <p>
@@ -370,10 +376,19 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
      * means "free" or "we cannot price this" — the ambiguity AWS avoids by typing
      * its zero-cost line items ({@code LineItemType = Discounted Usage}).
      * </p>
+     *
+     * <p>
+     * <b>Both</b> {@code anyUnpriced} and {@code anyPriced} must include the
+     * per-call terms (ADR-0028 D5): expanding only the former would push a row
+     * whose web-search calls were priced but whose web-fetch calls were not into
+     * {@code unavailable_events}, turning a group's status from {@code PARTIAL}
+     * into {@code UNAVAILABLE}.
+     * </p>
      */
     private static String unpricedColumns(String inputTokens, String inputPrice, String outputTokens,
             String outputPrice, String cacheReadTokens, String cacheReadPrice, String cacheCreationTokens,
-            String cacheCreationPrice) {
+            String cacheCreationPrice, String serverToolCalls, String webSearchCalls, String webSearchPrice,
+            String webFetchCalls, String webFetchPrice) {
         // A row with no usage counters is normally "nothing to price" — but when
         // ue.usage_missing is set, all four NULLs mean "the provider never told us",
         // not "the provider used zero tokens". Count it as an unpriced event so the
@@ -387,22 +402,42 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                 + cacheReadPrice + " IS NULL))";
         String unpricedCacheCreation = "(" + missingUsage + " OR (COALESCE(" + cacheCreationTokens + ", 0) > 0 AND "
                 + cacheCreationPrice + " IS NULL))";
+        // Per-call counters participate only when the row reports calls. usage_missing
+        // says the provider withheld usage; it must not invent tool calls.
+        String unpricedWebSearch = "(COALESCE(" + webSearchCalls + ", 0) > 0 AND " + webSearchPrice + " IS NULL)";
+        String unpricedWebFetch = "(COALESCE(" + webFetchCalls + ", 0) > 0 AND " + webFetchPrice + " IS NULL)";
+        // "server_tool_calls - named kinds", clamped at 0: a provider whose named
+        // counters exceeded the total must not produce a negative gap. A NULL total is
+        // "not reported" — no completeness witness, so the residual does not take part.
+        String unknownToolResidual = "GREATEST(COALESCE(" + serverToolCalls + ", 0) - COALESCE(" + webSearchCalls
+                + ", 0) - COALESCE(" + webFetchCalls + ", 0), 0)";
+        String hasUnknownTools = "(" + serverToolCalls + " IS NOT NULL AND " + unknownToolResidual + " > 0)";
         String anyUnpriced = "(" + unpricedInput + " OR " + unpricedOutput + " OR " + unpricedCacheRead + " OR "
-                + unpricedCacheCreation + ")";
+                + unpricedCacheCreation + " OR " + unpricedWebSearch + " OR " + unpricedWebFetch + " OR "
+                + hasUnknownTools + ")";
         String anyPriced = "((COALESCE(" + inputTokens + ", 0) > 0 AND " + inputPrice + " IS NOT NULL)"
                 + " OR (COALESCE(" + outputTokens + ", 0) > 0 AND " + outputPrice + " IS NOT NULL)" + " OR (COALESCE("
                 + cacheReadTokens + ", 0) > 0 AND " + cacheReadPrice + " IS NOT NULL)" + " OR (COALESCE("
-                + cacheCreationTokens + ", 0) > 0 AND " + cacheCreationPrice + " IS NOT NULL))";
+                + cacheCreationTokens + ", 0) > 0 AND " + cacheCreationPrice + " IS NOT NULL)" + " OR (COALESCE("
+                + webSearchCalls + ", 0) > 0 AND " + webSearchPrice + " IS NOT NULL)" + " OR (COALESCE(" + webFetchCalls
+                + ", 0) > 0 AND " + webFetchPrice + " IS NOT NULL))";
         return """
                        , COALESCE(SUM(CASE WHEN %s THEN COALESCE(%s, 0) ELSE 0 END), 0) AS unpriced_input_tokens
                        , COALESCE(SUM(CASE WHEN %s THEN COALESCE(%s, 0) ELSE 0 END), 0) AS unpriced_output_tokens
                        , COALESCE(SUM(CASE WHEN %s THEN COALESCE(%s, 0) ELSE 0 END), 0) AS unpriced_cache_read_tokens
                        , COALESCE(SUM(CASE WHEN %s THEN COALESCE(%s, 0) ELSE 0 END), 0)
                            AS unpriced_cache_creation_tokens
+                       , COALESCE(SUM(CASE WHEN %s THEN COALESCE(%s, 0) ELSE 0 END), 0)
+                           AS unpriced_web_search_calls
+                       , COALESCE(SUM(CASE WHEN %s THEN COALESCE(%s, 0) ELSE 0 END), 0)
+                           AS unpriced_web_fetch_calls
+                       , COALESCE(SUM(CASE WHEN %s THEN %s ELSE 0 END), 0) AS unknown_tool_calls
                        , COUNT(*) FILTER (WHERE %s) AS unpriced_events
                        , COUNT(*) FILTER (WHERE %s AND NOT %s) AS unavailable_events
                 """.formatted(unpricedInput, inputTokens, unpricedOutput, outputTokens, unpricedCacheRead,
-                cacheReadTokens, unpricedCacheCreation, cacheCreationTokens, anyUnpriced, anyUnpriced, anyPriced);
+                cacheReadTokens, unpricedCacheCreation, cacheCreationTokens, unpricedWebSearch, webSearchCalls,
+                unpricedWebFetch, webFetchCalls, hasUnknownTools, unknownToolResidual, anyUnpriced, anyUnpriced,
+                anyPriced);
     }
 
     /**
@@ -467,6 +502,16 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                 "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
         String cacheCreationPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_cache_creation",
                 PriceDimension.CACHE_CREATION, "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
+        // Per-call dimensions (ADR-0028 D8). The same frozen-or-as-of rule as the
+        // token rows; the price is per invocation, and the cost expression below
+        // deliberately does NOT divide by 1e6.
+        String webSearchPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_web_search_call",
+                PriceDimension.WEB_SEARCH_CALL, "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
+        String webFetchPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_web_fetch_call", PriceDimension.WEB_FETCH_CALL,
+                "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
+        String webSearchCalls = "ue.web_search_calls";
+        String webFetchCalls = "ue.web_fetch_calls";
+        String serverToolCalls = "ue.server_tool_calls";
         // Only the adjusted reading needs the ledger; the observed one must not read
         // usage_adjustments at all (#1002).
         String adjustmentJoin = basis == TokenBasis.ADJUSTED ? UsageAdjustmentSql.ADJUSTMENT_TOTALS : "";
@@ -491,7 +536,12 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                        COALESCE(SUM(COALESCE(COALESCE(ue.output_tokens, ue.completion_tokens), 0) * %s), 0)
                            AS output_cost,
                        COALESCE(SUM(COALESCE(ue.cache_read_input_tokens, 0) * %s), 0) AS cache_read_cost,
-                       COALESCE(SUM(COALESCE(ue.cache_creation_input_tokens, 0) * %s), 0) AS cache_creation_cost
+                       COALESCE(SUM(COALESCE(ue.cache_creation_input_tokens, 0) * %s), 0) AS cache_creation_cost,
+                       -- Per-call costs are calls x PER_CALL unit price: already money.
+                       -- They must NOT be divided by 1e6 the way the token products are
+                       -- (ADR-0028 D8); the aggregator adds these undivided.
+                       COALESCE(SUM(COALESCE(ue.web_search_calls, 0) * %s), 0) AS web_search_call_cost,
+                       COALESCE(SUM(COALESCE(ue.web_fetch_calls, 0) * %s), 0) AS web_fetch_call_cost
                 %s,
                        -- Lifecycle outcomes (#758): terminal status and timing come from the
                        -- per-request trail; rows without one (coalesced) contribute zeros.
@@ -527,9 +577,11 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                 """.formatted(spec.select(), adjustmentDelta("input_delta", basis),
                 adjustmentDelta("output_delta", basis), adjustmentDelta("cache_read_delta", basis),
                 adjustmentDelta("cache_creation_delta", basis), zeroIfUnpriced(inputPrice), zeroIfUnpriced(outputPrice),
-                zeroIfUnpriced(cacheReadPrice), zeroIfUnpriced(cacheCreationPrice),
+                zeroIfUnpriced(cacheReadPrice), zeroIfUnpriced(cacheCreationPrice), zeroIfUnpriced(webSearchPrice),
+                zeroIfUnpriced(webFetchPrice),
                 unpricedColumns(inputTokens, inputPrice, outputTokens, outputPrice, cacheReadTokens, cacheReadPrice,
-                        cacheCreationTokens, cacheCreationPrice),
+                        cacheCreationTokens, cacheCreationPrice, serverToolCalls, webSearchCalls, webSearchPrice,
+                        webFetchCalls, webFetchPrice),
                 FAILED_STATUS_SQL, UsageStatsAggregator.MIN_PERCENTILE_SAMPLES,
                 UsageStatsAggregator.MIN_PERCENTILE_SAMPLES, UsageStatsAggregator.MIN_PERCENTILE_SAMPLES,
                 UsageStatsAggregator.MIN_PERCENTILE_SAMPLES, spec.join(), wb.joins(), adjustmentJoin, LIFECYCLE_JOIN,
@@ -547,8 +599,9 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                     rs.getLong("cache_creation_tokens"), rs.getLong("cache_read_tokens"), null, null, null, null);
             var gap = new UsageStatsAggregator.PricingGap(rs.getLong("unpriced_input_tokens"),
                     rs.getLong("unpriced_output_tokens"), rs.getLong("unpriced_cache_read_tokens"),
-                    rs.getLong("unpriced_cache_creation_tokens"), rs.getLong("unpriced_events"),
-                    rs.getLong("unavailable_events"), 0L);
+                    rs.getLong("unpriced_cache_creation_tokens"), rs.getLong("unpriced_web_search_calls"),
+                    rs.getLong("unpriced_web_fetch_calls"), rs.getLong("unknown_tool_calls"),
+                    rs.getLong("unpriced_events"), rs.getLong("unavailable_events"), 0L);
             UsageStatsAggregator.UsageAggRow.Outcome outcome = new UsageStatsAggregator.UsageAggRow.Outcome(
                     rs.getLong("failed_requests"), rs.getLong("cancelled_requests"), rs.getLong("duration_sum_ms"),
                     rs.getLong("duration_count"), rs.getLong("ttfb_sum_ms"), rs.getLong("ttfb_count"),
@@ -556,7 +609,8 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                     nullableLong(rs, "ttfb_p50_ms"), nullableLong(rs, "ttfb_p99_ms"));
             rows.add(new UsageStatsAggregator.UsageAggRow(groupKey, label, productId, modelId, level, requests, tokens,
                     rs.getBigDecimal("input_cost"), rs.getBigDecimal("output_cost"),
-                    rs.getBigDecimal("cache_read_cost"), rs.getBigDecimal("cache_creation_cost"), gap, outcome));
+                    rs.getBigDecimal("cache_read_cost"), rs.getBigDecimal("cache_creation_cost"),
+                    rs.getBigDecimal("web_search_call_cost"), rs.getBigDecimal("web_fetch_call_cost"), gap, outcome));
         });
         return rows;
     }
@@ -763,7 +817,8 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
             rs.getObject("net_cache_creation_tokens", Long.class), rs.getBoolean("adjusted"),
             rs.getString("provider_product_name"), lifecycleOf(rs),
             new RowPriceBasis(rs.getBigDecimal("basis_price_input"), rs.getBigDecimal("basis_price_output"),
-                    rs.getBigDecimal("basis_price_cache_read"), rs.getBigDecimal("basis_price_cache_creation")));
+                    rs.getBigDecimal("basis_price_cache_read"), rs.getBigDecimal("basis_price_cache_creation"),
+                    rs.getBigDecimal("basis_price_web_search_call"), rs.getBigDecimal("basis_price_web_fetch_call")));
 
     /** Lifecycle columns (#758); all null when the call has no lifecycle row. */
     private static LifecycleInfo lifecycleOf(java.sql.ResultSet rs) throws java.sql.SQLException {
@@ -859,6 +914,11 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                 "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
         String basisCacheCreation = PriceSnapshotSql.frozenOrAsOf("ue.price_cache_creation",
                 PriceDimension.CACHE_CREATION, "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
+        // Per-call basis (ADR-0028 D8): same frozen-or-as-of rule, per invocation.
+        String basisWebSearch = PriceSnapshotSql.frozenOrAsOf("ue.price_web_search_call",
+                PriceDimension.WEB_SEARCH_CALL, "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
+        String basisWebFetch = PriceSnapshotSql.frozenOrAsOf("ue.price_web_fetch_call", PriceDimension.WEB_FETCH_CALL,
+                "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
         return """
                 SELECT ue.*,
                        %s AS net_input_tokens,
@@ -870,6 +930,8 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                        %s AS basis_price_output,
                        %s AS basis_price_cache_read,
                        %s AS basis_price_cache_creation,
+                       %s AS basis_price_web_search_call,
+                       %s AS basis_price_web_fetch_call,
                        -- Enrichment (#758): the provider product's display name for the
                        -- 供应商 column, plus the lifecycle trail for 首字/协议/终态.
                        COALESCE(pp.display_name, pp.product_code) AS provider_product_name,
@@ -883,7 +945,7 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                 ORDER BY ue.occurred_at DESC, ue.id DESC
                 %s
                 """.formatted(netInput, netOutput, netCacheRead, netCacheCreation, UsageAdjustmentSql.ADJUSTED_FLAG,
-                basisInput, basisOutput, basisCacheRead, basisCacheCreation, wb.joins(),
+                basisInput, basisOutput, basisCacheRead, basisCacheCreation, basisWebSearch, basisWebFetch, wb.joins(),
                 UsageAdjustmentSql.ADJUSTMENT_TOTALS, LIFECYCLE_JOIN, wb.where() + extraWhere, tail);
     }
 

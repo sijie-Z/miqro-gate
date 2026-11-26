@@ -169,9 +169,94 @@ class AdminUsageApiIntegrationTest {
         Assertions.assertThat(cost.path("upstreamPaidParts").path("input").decimalValue()).isEqualByComparingTo("1");
     }
 
+    @Test
+    @DisplayName("ADR-0028 D5: one per-call kind priced and the other not is PARTIAL, not UNAVAILABLE")
+    void onePerCallKindPricedDoesNotCollapseTheGroup() throws Exception {
+        fx.insertCatalogAndGrant();
+        fx.insertPerCallPrice("WEB_SEARCH_CALL", "2.00");
+        UUID key = fx.createOwnKey();
+        // Search priced, fetch unpriced, no token usage. If `anyPriced` had been left
+        // without the per-call terms, this row would count as an unavailable event and
+        // the group would read UNAVAILABLE instead of PARTIAL.
+        fx.insertUsageWithToolCounts(key, "chatcmpl-mixed-call-kinds", 0L, 0L, 1L, 1L, 2L);
+
+        String body = mockMvc.perform(get("/api/v1/admin/usage/summary").cookie(adminSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode totals = objectMapper.readTree(body).path("totals");
+
+        Assertions.assertThat(totals.path("pricingStatus").asText()).isEqualTo("PARTIAL");
+        Assertions.assertThat(totals.path("unpriced").path("unpricedWebFetchCalls").asLong()).isEqualTo(1);
+        Assertions.assertThat(totals.path("unpriced").path("unpricedWebSearchCalls").asLong()).isZero();
+        Assertions.assertThat(totals.path("cost").path("upstreamPaid").decimalValue()).isEqualByComparingTo("2");
+    }
+
     private static BigDecimal sumParts(JsonNode parts) {
         return parts.path("input").decimalValue().add(parts.path("output").decimalValue())
-                .add(parts.path("cacheRead").decimalValue()).add(parts.path("cacheCreation").decimalValue());
+                .add(parts.path("cacheRead").decimalValue()).add(parts.path("cacheCreation").decimalValue())
+                .add(parts.path("webSearch").decimalValue()).add(parts.path("webFetch").decimalValue());
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D8: per-call cost joins the figure undivided, and the split still reconciles")
+    void perCallCostReconcilesWithoutDivision() throws Exception {
+        fx.insertCatalogAndGrant();
+        fx.insertPrices(); // INPUT 1.00 / OUTPUT 2.00 per 1M tokens, USD
+        fx.insertPerCallPrice("WEB_SEARCH_CALL", "2.00");
+        UUID key = fx.createOwnKey();
+        // 1M input tokens (1.00) + 3 web searches at 2.00 = 7.00. A /1e6 on the
+        // per-call part would report 0.000006 instead of 6.
+        fx.insertUsageWithToolCounts(key, "chatcmpl-per-call", 1_000_000L, 0L, 3L, null, 3L);
+
+        String body = mockMvc.perform(get("/api/v1/admin/usage/summary").cookie(adminSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode totals = objectMapper.readTree(body).path("totals");
+        JsonNode cost = totals.path("cost");
+
+        Assertions.assertThat(cost.path("upstreamPaidParts").path("webSearch").decimalValue())
+                .isEqualByComparingTo("6");
+        Assertions.assertThat(cost.path("upstreamPaid").decimalValue()).isEqualByComparingTo("7");
+        Assertions.assertThat(sumParts(cost.path("upstreamPaidParts")))
+                .as("the per-call part must add up with the token parts")
+                .isEqualByComparingTo(cost.path("upstreamPaid").decimalValue());
+        Assertions.assertThat(sumParts(cost.path("gatewayObservedParts")))
+                .isEqualByComparingTo(cost.path("gatewayObserved").decimalValue());
+        Assertions.assertThat(totals.path("pricingStatus").asText()).isEqualTo("COMPLETE");
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D5: unpriced per-call usage makes the group PARTIAL and names the gap")
+    void unpricedPerCallUsageIsNotComplete() throws Exception {
+        fx.insertCatalogAndGrant();
+        fx.insertPrices();
+        UUID key = fx.createOwnKey();
+        fx.insertUsageWithToolCounts(key, "chatcmpl-unpriced-tools", 1_000_000L, 0L, 2L, null, 2L);
+
+        String body = mockMvc.perform(get("/api/v1/admin/usage/summary").cookie(adminSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode totals = objectMapper.readTree(body).path("totals");
+
+        Assertions.assertThat(totals.path("pricingStatus").asText())
+                .as("2 reported web searches with no price are not free").isEqualTo("PARTIAL");
+        Assertions.assertThat(totals.path("unpriced").path("unpricedWebSearchCalls").asLong()).isEqualTo(2);
+        Assertions.assertThat(totals.path("cost").path("upstreamPaid").decimalValue()).isEqualByComparingTo("1");
+    }
+
+    @Test
+    @DisplayName("ADR-0028 D5: unknown tool kinds surface as a residual and block COMPLETE")
+    void unknownToolKindsSurfaceInTheGap() throws Exception {
+        fx.insertCatalogAndGrant();
+        fx.insertPrices();
+        UUID key = fx.createOwnKey();
+        // The total says 4, the only named kind says 1: 3 calls of an unknown kind.
+        fx.insertUsageWithToolCounts(key, "chatcmpl-unknown-tools", 1_000_000L, 0L, 1L, null, 4L);
+
+        String body = mockMvc.perform(get("/api/v1/admin/usage/summary").cookie(adminSession))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        JsonNode totals = objectMapper.readTree(body).path("totals");
+
+        Assertions.assertThat(totals.path("pricingStatus").asText()).isEqualTo("PARTIAL");
+        Assertions.assertThat(totals.path("unpriced").path("unknownToolCalls").asLong()).isEqualTo(3);
+        Assertions.assertThat(totals.path("unpriced").path("unpricedWebSearchCalls").asLong()).isEqualTo(1);
     }
 
     @Test
@@ -722,6 +807,49 @@ class AdminUsageApiIntegrationTest {
                             """,
                     new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
                             .addValue("model", MODEL).addValue("effective", Timestamp.from(effective)));
+        }
+
+        /**
+         * A product-level per-call price (ADR-0028): wildcard model, PER_CALL, flat.
+         */
+        void insertPerCallPrice(String dimension, String unitPrice) {
+            Instant effective = Instant.parse("2026-01-01T00:00:00Z");
+            jdbc.update(
+                    """
+                            INSERT INTO price_snapshot
+                                (id, provider_product_id, model_id, price_dimension, price_unit, currency, unit_price,
+                                 effective_from, source, created_at)
+                            VALUES (:id, :productId, '*', :dimension, 'PER_CALL', 'USD', :unitPrice, :effective, 'MANUAL', now())
+                            """,
+                    new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
+                            .addValue("dimension", dimension).addValue("unitPrice", new BigDecimal(unitPrice))
+                            .addValue("effective", Timestamp.from(effective)));
+        }
+
+        /**
+         * One usage row with the per-kind tool counters (ADR-0028 D4); any counter may
+         * be null, which is the "not reported" fact.
+         */
+        void insertUsageWithToolCounts(UUID keyId, String providerRequestId, long input, long output,
+                Long webSearchCalls, Long webFetchCalls, Long serverToolCalls) {
+            jdbc.update("""
+                    INSERT INTO usage_event
+                        (id, tenant_id, provider_request_id, virtual_key_id, project_id, provider_product_id,
+                         credential_id, model_id, cache_level, input_tokens, output_tokens, total_tokens, latency_ms,
+                         upstream_status_code, is_complete, usage_missing, gateway_request_id, occurred_at,
+                         web_search_calls, web_fetch_calls, server_tool_calls)
+                    VALUES (:id, :tenantId, :providerRequestId, :keyId, :projectId, :productId, :credentialId, :model,
+                            'UPSTREAM', :input, :output, :total, 42, 200, TRUE, FALSE, 'greq', :occurredAt,
+                            :webSearchCalls, :webFetchCalls, :serverToolCalls)
+                    """,
+                    new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", tenantId)
+                            .addValue("providerRequestId", providerRequestId).addValue("keyId", keyId)
+                            .addValue("projectId", projectId).addValue("productId", productId)
+                            .addValue("credentialId", credentialId).addValue("model", MODEL).addValue("input", input)
+                            .addValue("output", output).addValue("total", input + output)
+                            .addValue("webSearchCalls", webSearchCalls).addValue("webFetchCalls", webFetchCalls)
+                            .addValue("serverToolCalls", serverToolCalls)
+                            .addValue("occurredAt", Timestamp.from(Instant.now())));
         }
 
         void insertUsage(UUID keyId, String providerRequestId, long input, long output) {
