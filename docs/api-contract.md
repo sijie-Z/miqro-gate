@@ -779,21 +779,28 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 - **Webhook payload**（HMAC 签名同既有告警，`X-MiQroKey-Signature: sha256=…`）：信封（eventId/ruleId/type/value/occurredAt）+ 明细字段：`approvalId`、`modelId`、`status`（PENDING/APPROVED/REJECTED）、`username`/`requesterName`（申请人）、`keyName`/`keyDisplay`（申请 Key 展示）、`reason`（提交理由，提交事件）、`reviewNote`（评审意见，结果事件）、`autoApproved`（白名单自动批准时 true）。纯元数据，无正文/密钥。明细随事件存 `alert_events.payload_json`，重试投递时原样带上。
 - 无端点的规则仅记录事件；规则停用即不通知；白名单自动批准在同一次提交里触发 SUBMITTED + APPROVED 两个事件。
 
-### 5.9 模型单价（G7.2）
+### 5.9 模型单价（G7.2 / ADR-0028）
 
-按（供应商产品、模型、Token 类型）三元组维护每百万 Token 单价，驱动成本计算。单价是不可变快照：修改即追加新快照，历史成本不重算（与官方控制台「修改不追溯」语义一致）。价格是全局目录数据，不租户隔离；端点仍 SYSTEM_ADMIN-only。
+按（供应商产品、模型、计价维度）三元组维护单价，驱动成本计算。维度共六个：`INPUT`/`OUTPUT`/`CACHE_READ`/`CACHE_CREATION` 是 token 维度（每 1,000,000 token），`WEB_SEARCH_CALL`/`WEB_FETCH_CALL` 是按次维度（每次调用）。单价是不可变快照：修改即追加新快照，历史成本不重算（与官方控制台「修改不追溯」语义一致）。价格是全局目录数据，不租户隔离；端点仍 SYSTEM_ADMIN-only。
 
 | 方法与路径 | 用途 |
 |---|---|
 | `GET /api/v1/admin/prices` | 每个三元组的最新生效单价列表 |
-| `POST /api/v1/admin/prices` | 追加单价快照：`{ "providerProductId", "modelId", "tokenType", "currency", "unitPrice", "source", "tierFromTokens"?, "tierToTokens"? }`，返回 `201` |
-| `POST /api/v1/admin/prices/sync` | 从公开价格源同步（#585）：拉取 OpenRouter 模型索引（USD/token），按 `MIQROKEY_PRICE_SYNC_USD_CNY_RATE` 换算为 CNY/1M 写入快照 |
+| `POST /api/v1/admin/prices` | 追加单价快照：`{ "providerProductId", "modelId", "priceDimension", "currency", "unitPrice", "source", "tierFromTokens"?, "tierToTokens"? }`，返回 `201` |
+| `POST /api/v1/admin/prices/sync` | 从公开价格源同步（#585）：拉取 OpenRouter 模型索引（USD/token），按 `MIQROKEY_PRICE_SYNC_USD_CNY_RATE` 换算为 CNY/1M 写入快照；只写四个 token 维度 |
 
-快照字段：`id`、`providerProductId`、`modelId`、`tokenType`（`INPUT`/`OUTPUT`/`CACHE_READ`/`CACHE_CREATION`）、`currency`、`unitPrice`（BigDecimal，每 1M Tokens）、`effectiveFrom`、`source`（`MANUAL`/`OFFICIAL`）、`createdBy`、`createdAt`、`tierFromTokens` / `tierToTokens`（可空；#1498）。
+快照字段：`id`、`providerProductId`、`modelId`（按次行为 `*`，表示「该产品所有模型」）、`priceDimension`（六值之一）、`priceUnit`（`PER_MILLION_TOKENS` / `PER_CALL`，**服务端按维度推导，客户端不填**）、`currency`、`unitPrice`（BigDecimal；单位见 `priceUnit`）、`effectiveFrom`、`source`（`MANUAL`/`OFFICIAL`/`ESTIMATED`）、`createdBy`、`createdAt`、`tierFromTokens` / `tierToTokens`（可空；#1498）。
 
-**阶梯档位（#1498，V79）**：`tierFromTokens` / `tierToTokens` 描述该行覆盖的体量档位——下界含、上界不含（与全仓 `[from, to)` 窗口语义一致），`tierToTokens` 为 null = 该档无上界；两列都为 null = 平坦价（V79 之前全部存量行的形态），行为与今天完全一致。校验（服务层，`400 PARAM_INVALID`）：`tierFromTokens >= 0`；只给上界、不给下界**拒绝**（"0..N" 与 "N..∞" 是不同的定价规则，猜错等价于按错档位收费）；`tierToTokens <= tierFromTokens` 拒绝（`[from, from)` 为空档）。**录入档位只代表价目存在；实际选档发生在价格基座回填（§5.6c）**，按该事件的累计量匹配。同步端点（`source=OFFICIAL`）不写档位，恒为平坦价。
+**录入校验（服务层，全部返回 `400 PARAM_INVALID`，不落到数据库 CHECK）**：
 
-**同步语义（#585）**：只处理 PAYG 计费且 product_code 命中编译期映射表的产品（deepseek-payg-api→deepseek、moonshot-payg-api→moonshotai、zhipu-payg-api→z-ai、minimax-payg-api→minimax、aliyun-payg-api→qwen、baidu-payg-api→baidu、volcengine-payg-api→volcengine）；模型只在该产品 `model_catalog` ACTIVE 行内匹配（后缀精确匹配，另有少量别名表如 deepseek-flash→deepseek-v4.1-flash）；价格源的 `:batch`/`:free` 变体不参与；与最新快照一致的写入被跳过（未变化计数）。写入快照 `source=OFFICIAL`、`currency=CNY`，**会覆盖同键人工价的最新值**（快照 append-only，历史仍在）。成功才写（含 `PRICE_SYNC` 审计；失败 `502 PRICE_SYNC_FAILED` + `PRICE_SYNC_FAILED` 审计，零写入）。响应报告：`{ source, trigger, usdCnyRate, written, unchanged, conflicts:[{productCode, modelId, tokenType, manualPrice, officialPrice}], unmatched:[{productCode, modelId}], skippedProducts, syncedAt }`（`trigger` = `manual`）。分时价（如 DeepSeek 峰谷）暂取标准/高峰价，闲时折扣为已知缺口。
+- 按次维度（`WEB_SEARCH_CALL` / `WEB_FETCH_CALL`）⇒ `priceUnit=PER_CALL`、`modelId` 必须是 `*`、`source` 必须是 `MANUAL`、`tierFromTokens`/`tierToTokens` 必须为空（按次价是产品级平坦人工价，ADR-0028 D1/D7）。
+- token 四维 ⇒ `priceUnit=PER_MILLION_TOKENS`、`modelId` 必须是具体模型，不允许 `*`。
+- **单币种（ADR-0028 D6）**：新行币种必须与「同一产品当前生效、会与它共同参与计价」的价目行一致——非通配行比较「同产品同 `modelId` 的全部生效维度 + 该产品的生效通配（`model_id='*'`）行」；通配行比较「该产品全部生效行」。出现不同币种即拒绝，错误信息指明冲突币种。整产品换币需批量/迁移操作，不在单行 API 内完成。
+- `priceUnit` 不是请求字段：客户端提交它也不会改变结果，单位永远由 `priceDimension` 决定。
+
+**阶梯档位（#1498，V79）**：`tierFromTokens` / `tierToTokens` 描述该行覆盖的体量档位——下界含、上界不含（与全仓 `[from, to)` 窗口语义一致），`tierToTokens` 为 null = 该档无上界；两列都为 null = 平坦价（V79 之前全部存量行的形态），行为与今天完全一致。校验（服务层，`400 PARAM_INVALID`）：`tierFromTokens >= 0`；只给上界、不给下界**拒绝**（"0..N" 与 "N..∞" 是不同的定价规则，猜错等价于按错档位收费）；`tierToTokens <= tierFromTokens` 拒绝（`[from, from)` 为空档）。**录入档位只代表价目存在；实际选档发生在价格基座回填（§5.6c）**，按该事件的累计量匹配。同步端点（`source=OFFICIAL`）不写档位，恒为平坦价；按次维度不接受档位。
+
+**同步语义（#585 / ADR-0028 D6/D7）**：只处理 PAYG 计费且 product_code 命中编译期映射表的产品（deepseek-payg-api→deepseek、moonshot-payg-api→moonshotai、zhipu-payg-api→z-ai、minimax-payg-api→minimax、aliyun-payg-api→qwen、baidu-payg-api→baidu、volcengine-payg-api→volcengine）；模型只在该产品 `model_catalog` ACTIVE 行内匹配（后缀精确匹配，另有少量别名表如 deepseek-flash→deepseek-v4.1-flash）；价格源的 `:batch`/`:free` 变体不参与；与最新快照一致的写入被跳过（未变化计数）。写入快照 `source=OFFICIAL`、`currency=CNY`、`priceUnit=PER_MILLION_TOKENS`，**会覆盖同键人工 token 价的最新值**（快照 append-only，历史仍在）。**同步永不写入、覆盖或删除按次维度 / `PER_CALL` 行**；若某产品当前生效价目中有任何一行不是 `CNY`，同步跳过该产品且不写任何行（不制造混币种），并在 `skippedNonCnyProducts` 中报告。成功才写（含 `PRICE_SYNC` 审计；失败 `502 PRICE_SYNC_FAILED` + `PRICE_SYNC_FAILED` 审计，零写入）。响应报告：`{ source, trigger, usdCnyRate, written, unchanged, conflicts:[{productCode, modelId, priceDimension, manualPrice, officialPrice}], unmatched:[{productCode, modelId}], skippedProducts, skippedNonCnyProducts, syncedAt }`（`trigger` = `manual`）。分时价（如 DeepSeek 峰谷）暂取标准/高峰价，闲时折扣为已知缺口。
 
 **自动同步（#708，F08）**：`MIQROKEY_PRICE_SYNC_AUTO_ENABLED=true` 时 `PriceSyncScheduler` 按 `MIQROKEY_PRICE_SYNC_AUTO_CYCLE_MS`（默认 24h，fixedDelay）跑同一条管道（`trigger=scheduled`，审计以种子租户 + 空 actor 记录，写入快照 `createdBy=null`）。与手动端点唯一的语义差异：**同键最新快照为 `MANUAL` 且价格不同时保留人工价**，该报价不写入、计入 `conflicts` 并在审计摘要里报数——无人值守任务不覆盖人工录入；人工触发仍以显式点击为准（覆盖）。拉取失败零写入，且不静默：`PRICE_SYNC_FAILED` 审计事件 + 调度器 `ERROR` 日志 + `miqrokey_control_price_sync_auto_total{result=failure}` 计数，本轮异常被吞掉以保证下一轮照常触发。
 
@@ -802,7 +809,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | code | HTTP | 场景 |
 |---|---|---|
 | `PRODUCT_NOT_FOUND` | 404 | 供应商产品不存在 |
-| `PARAM_INVALID` | 400 | tokenType 非法或参数校验失败 |
+| `PARAM_INVALID` | 400 | `priceDimension` 非法、维度/模型/来源/档位组合非法、混币种或参数校验失败 |
 | `PRICE_SYNC_FAILED` | 502 | 价格源不可达/非 200/解析失败/超限（已脱敏，零写入） |
 
 ### 5.10 外部系统计费通道与 API 消费者（G8.1，ADR-0010）

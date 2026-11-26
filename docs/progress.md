@@ -1,5 +1,13 @@
 # 开发进度
 
+## 会话交接点 2026-11-27（ADR-0028 第 3 轮：管理 API、前端与同步边界）
+
+- **形态**：实现轮，分支 `feat/adr-0028-admin-ui-sync`（基于 `develop f33ac3d2`）。本地提交，未 push、未开 PR。
+- **范围**：ADR-0028 D1/D3/D6/D7 与 §4 第 5、6 步——API 字段 `tokenType → priceDimension`（无兼容层）；`PriceSnapshotView` 新增 `priceUnit`，服务端按维度推导（token 四维 `PER_MILLION_TOKENS`、按次两维 `PER_CALL`），请求不接受客户端单位；服务层把全部非法组合挡成 `400 PARAM_INVALID`（按次 ⇒ `modelId='*'`、`source=MANUAL`、无档位、平坦价；token ⇒ 具体模型）；D6 单币种校验覆盖「通配 vs 具体」双向比较集；同步保持显式四维、永不写/覆盖/删除 `PER_CALL` 行，遇产品当前生效价目含非 CNY 行则整产品跳过并写入 `skippedNonCnyProducts`；广场首版**不展示按次价**（`priceOf` 仍只查四个 token 维度，不查 `'*'`），混币种时 `currency=null`、前端显示「无法确定」；前端价格页六维、单位（每次 / 每百万 Token）、`'*'` 显示为「所有模型」、按次锁定模型/来源/档位。
+- **未动**：migration、网关采集、回填核心逻辑、费率数字、配额/预算阻断；未 push、未开 PR。
+- **验证**：红证 11 例失败（按次创建 409、token 通配 409、混币种 201、同步写非 CNY、广场挑币种、冲突键旧名）→ 实现后聚焦后端 68 例（含 OpenAPI 生成 5 例）全绿，全模块 `verify` `BUILD SUCCESS`（domain 165、provider-spi 8、provider-adapters 173、persistence 41/5 skipped、route-snapshot 10、control-plane 544）；前端 `typecheck` / `lint` / `test`（803 例）/ `build` 全绿；OpenAPI 重新生成（`OpenApiSpecIntegrationTest` → `backend/target/openapi-spec.json` → `docs/openapi/openapi-3.1.json`，与生成物逐字节一致，`tokenType` 0 命中），`check-openapi-breaking.py` / `check-openapi-schema-names.py` exit 0。
+- **评审**：`.scratch/reports/adr-0028-r3-review.md`（内部对抗评审）。
+
 ## 会话交接点 2026-11-27（ADR-0028 第 2b 轮：回填、状态与成本）
 
 - **形态**：实现轮，分支 `feat/adr-0028-backfill-cost`（基于 `develop 44c46ae1`）。未 push、未开 PR。
