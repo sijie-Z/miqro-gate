@@ -218,6 +218,7 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
 - `cache_level`（`UPSTREAM|COALESCED|L1_HIT|L2_HIT`，默认 `UPSTREAM`）
 - 六类 Token 列（`input/output/cache_creation_input/cache_read/prompt/completion/total/reasoning`），**可为 NULL**：缓存命中无 usage
 - `server_tool_calls bigint`（**V82**，可空）：上游报告的服务端工具调用总次数——Anthropic `usage.server_tool_use` 中**所有数值字段之和**（当前是 `web_search_requests`，未来可能增加 `web_fetch_requests`；非数值字段忽略）。**未上报 = NULL，不是 0**：「上游没报告这个计数」与「报告了 0 次」是两个不同的事实。本列**只采集与持久化，不参与任何计价**（定价另行设计）。
+- `web_search_calls bigint` / `web_fetch_calls bigint`（**V83**，可空）：同一 `usage.server_tool_use` 对象中**按种类**的两个计数（`web_search_requests` / `web_fetch_requests`），逐字段判空——对象存在但只报告其中一种时，另一种是 **NULL 而不是 0**。与 `server_tool_calls` 的关系是「分种类之和 ≤ 总和」，差额见证尚未识别的工具种类（ADR-0028 D4）。本列此刻仍只采集；按次计价的状态/成本接入是 ADR-0028 后续步骤。
 - `latency_ms`、`upstream_status_code`、`cache_key bytea`
 - `is_complete boolean`、`usage_missing boolean`
   - `usage_missing` 为真时，六类 Token 列**保持 NULL**（不是 0）——「上游没告诉我们用了多少」与「用了 0」是两个不同的事实，写成 0 会让未知读成免费（§6.2 的既有纪律）。
@@ -238,6 +239,7 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
   - `claim_status varchar(16)`（**V78，#1426**：客户端对自己上下文的**裁定结论** `RESOLVED|AMBIGUOUS|UNATTRIBUTED`，白名单外丢弃。让 `POLICY_ROUTED` 行可分辨「证据打架」（AMBIGUOUS）与「完全无线索」（UNATTRIBUTED）——外评 Q4 要求两类未归属桶可分别计数；与 `claim_source`/`claim_confidence` 同族声明头，`NULL`=未发送该头或行早于 V78）
 - **价格基座列（V64，#710 / F21-A）**，全部可空：
   - `price_input` / `price_output` / `price_cache_read` / `price_cache_creation numeric(24,10)`——**该事件发生时实际生效的单价**（每百万 token，与 `price_snapshot.unit_price` 同量纲）
+  - `price_web_search_call` / `price_web_fetch_call numeric(24,10)`（**V83**，可空）——按次维度（`PER_CALL`）的冻结单价，与次数列配对。**NULL = 未定价，绝不写 0**。本列此刻只由后续回填步骤写入，尚未参与成本/状态判定（ADR-0028 第 4 步）
   - `price_currency varchar(3)`、`price_effective_from timestamptz`（所采用价目行的生效时刻，**不是**事件时刻）、`price_source varchar(32)`（`MANUAL|OFFICIAL|ESTIMATED`）
   - `price_status varchar(16)`：`NULL`=尚未评估 ｜ `COMPLETE`=四维齐全 ｜ `PARTIAL`=部分维度有价 ｜ `UNAVAILABLE`=已评估但事件发生时无可查价格
   - **它是派生列，不是事实**：判据只看"该行**用到**的维度里哪些有冻结价"，因此可由 `price_*` + token 列唯一重算——**标签可纠正，价格与金额不可改写**（#777）。
@@ -339,6 +341,7 @@ CAA 逐请求上下文证据审计（append-only）：`id`、`tenant_id`、`requ
 - `streaming`、`client_cancelled`、`partial_response`、`retry_count`
 - 六类 Token（`input/output/cache_creation_input/cache_read/prompt/completion/total/reasoning`，可为 NULL）
 - `server_tool_calls bigint`（**V82**，可空）：与 `usage_event.server_tool_calls` 同口径——上游 `usage.server_tool_use` 各数值字段之和；**未上报 = NULL（不是 0）**，只观察、不参与计价
+- `web_search_calls bigint` / `web_fetch_calls bigint`（**V83**，可空）：与 `usage_event` 同名同口径的按种类计数；逐字段判空（未报告的种类是 NULL，不是 0）。分区表 `ADD COLUMN` 自动传播到现有分区
 - `usage_missing`（SUCCEEDED 但上游未返回 usage 时显式标记）
 - `finalized_at`
 
@@ -460,9 +463,20 @@ V39（#322）新增 `expires_at timestamptz`（NULL = 永不过期）：到期�
 `findByName` 的 `expires_at > now()` 条件）与网关快照判定（`ConsumerRecord.expiredAt(clock)`）双面静默拒绝；
 alert_rules 类型 CHECK 同步扩展 `CONSUMER_KEY_EXPIRING`（V36 同款模式）。
 
-### `price_snapshot` (V5，当前实现；V79 增阶梯档位)
+### `price_snapshot` (V5，当前实现；V79 增阶梯档位；V83 增计价单位与维度改名)
 
-每百万 token 单价快照，**不租户隔离**（价格属于全局产品目录）：`provider_product_id`、`model_id`、`token_type`（`INPUT|OUTPUT|CACHE_READ|CACHE_CREATION`）、`currency`（默认 CNY）、`unit_price numeric(24,10)`、`effective_from`、`source`（`MANUAL|OFFICIAL|ESTIMATED`）、`created_by`。查询索引 `(provider_product_id, model_id, token_type, effective_from DESC, tier_from_tokens)`。控制面用量汇总按此计算成本；无快照的模型成本记 0。
+价格快照，**不租户隔离**（价格属于全局产品目录）：`provider_product_id`、`model_id`、`price_dimension`（**V83** 由 `token_type` 改名；取值 `INPUT|OUTPUT|CACHE_READ|CACHE_CREATION|WEB_SEARCH_CALL|WEB_FETCH_CALL`）、`price_unit`（**V83**，`PER_MILLION_TOKENS|PER_CALL`，默认 `PER_MILLION_TOKENS`）、`currency`（默认 CNY）、`unit_price numeric(24,10)`、`effective_from`、`source`（`MANUAL|OFFICIAL|ESTIMATED`）、`created_by`。查询索引 `(provider_product_id, model_id, price_dimension, effective_from DESC, tier_from_tokens)`——列重命名时 PostgreSQL 自动更新索引定义。控制面用量汇总按此计算成本；无快照的模型成本记 0。
+
+**V83（ADR-0028）单位与约束**：`price_unit` 是 `unit_price` 的量纲——`PER_MILLION_TOKENS` = 每 1,000,000 token 的价格，`PER_CALL` = 每次调用的价格。CHECK 清单：
+
+- `ck_price_snapshot_price_unit`：单位只允许上述两值；
+- `ck_price_snapshot_dimension`：维度六值；
+- `ck_price_snapshot_unit_matches_dimension`：token 四维只能 `PER_MILLION_TOKENS`，两个 `*_CALL` 维度只能 `PER_CALL`；
+- `ck_price_snapshot_per_call_flat`：`PER_CALL` 行不得带档位（档位按 token 累计量选档，对次数无定义）；
+- `ck_price_snapshot_wildcard_implies_per_call` / `ck_price_snapshot_per_call_implies_wildcard`：本期按次价只能是产品级通配行（`model_id='*'` ⇔ `PER_CALL`）；
+- `ck_price_snapshot_per_call_manual`：`PER_CALL` 行的 `source` 只能是 `MANUAL`（同步与估算都没有按次报价事实）。
+
+迁移前审计：存量 `model_id='*'` 行会被检测并**中止迁移**（不静默改变其含义）。存量行读出 `price_unit = PER_MILLION_TOKENS`，四个 token 维度语义零变化。按次费率由管理员手工录入，代码与文档不硬编码任何金额。
 
 **V79（#1299/#1498）阶梯档位**：`tier_from_tokens bigint`（下界，含）/ `tier_to_tokens bigint`（上界，不含；NULL = 无上界），均可空，两列都 NULL = **平坦价**（存量形态，行为零变化）。CHECK `ck_price_snapshot_tier_range`：下界存在时 `>= 0`，上界存在时 `> 下界`。**档位只由控制面写入路径录入**（`POST /api/v1/admin/prices`，服务层校验「只给上界」拒绝）；官方同步端点不写档位。取价由回填服务按**事件时刻的累计量**选档（`UsagePriceBackfillService`），档位不重叠需写入路径保证（区间 `EXCLUDE` 需 btree_gist，尚未启用）。
 
