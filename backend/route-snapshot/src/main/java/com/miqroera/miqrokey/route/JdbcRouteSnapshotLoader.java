@@ -153,12 +153,20 @@ public final class JdbcRouteSnapshotLoader {
         // ROTATING keys stay routable until their grace window expires
         // (revoked_at), so a rotated key keeps working while the replacement
         // propagates through the snapshot.
+        //
+        // The owning user's status is part of a key's usability: disabling an
+        // account revokes its portal sessions, and the Virtual Key is what actually
+        // spends money, so a deactivated or locked owner's keys must stop routing
+        // too. An INNER JOIN (not a WHERE on a nullable column) makes a key without
+        // a user row unroutable rather than implicitly alive.
         jdbc.query("""
-                SELECT id, tenant_id, user_id, public_key_id, secret_digest, cache_policy, purpose, grant_id,
-                       expires_at
-                FROM virtual_keys
-                WHERE status = 'ACTIVE'
-                   OR (status = 'ROTATING' AND revoked_at > now())
+                SELECT vk.id, vk.tenant_id, vk.user_id, vk.public_key_id, vk.secret_digest, vk.cache_policy,
+                       vk.purpose, vk.grant_id, vk.expires_at
+                FROM virtual_keys vk
+                JOIN users u ON u.id = vk.user_id AND u.tenant_id = vk.tenant_id
+                WHERE u.status = 'ACTIVE'
+                  AND (vk.status = 'ACTIVE'
+                       OR (vk.status = 'ROTATING' AND vk.revoked_at > now()))
                 """, rs -> {
             // expires_at is read but NOT filtered on: expiry is evaluated at request
             // time so a key stops working at its exact expiry instant, not at the

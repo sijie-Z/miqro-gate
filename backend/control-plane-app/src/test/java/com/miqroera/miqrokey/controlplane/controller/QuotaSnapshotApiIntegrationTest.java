@@ -84,6 +84,18 @@ class QuotaSnapshotApiIntegrationTest {
         fx.reset();
         mockBalanceServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         mockBalanceServer.createContext("/user/balance", this::handleBalance);
+        // Creating a credential now verifies it against the provider first
+        // (product-requirements §5.3), and DeepSeek's adapter checks /models. A
+        // provider that answers only the balance endpoint would look like a rejected
+        // key, so the mock answers both — which is what a real DeepSeek endpoint does.
+        mockBalanceServer.createContext("/models", exchange -> {
+            byte[] body = "{\"data\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (var os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
         mockBalanceServer.start();
         mockBaseUrl = "http://127.0.0.1:" + mockBalanceServer.getAddress().getPort();
 

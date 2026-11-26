@@ -487,9 +487,9 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 |---|---|
 | `GET /api/v1/admin/credentials` | 租户内全部凭证（掩码视图） |
 | `GET /api/v1/admin/credentials/{id}` | 凭证元数据 + 完整版本历史（新版本在前） |
-| `POST /api/v1/admin/credentials` | 创建：`{ "name", "subscriptionId", "secret", "seatId"? }`，返回 `201` 掩码视图 |
+| `POST /api/v1/admin/credentials` | 创建：`{ "name", "subscriptionId", "secret", "seatId"? }`，返回 `201` 掩码视图。**写入前先向上游验证**：供应商明确拒绝 → `409 CREDENTIAL_VERIFICATION_FAILED`，不写任何行 |
 | `POST /api/v1/admin/credentials/{id}/validate` | 测试候选 Secret；不写入数据库 |
-| `POST /api/v1/admin/credentials/{id}/rotate` | 原子轮换：新 Secret 成为 ACTIVE，旧版本进入 DRAINING |
+| `POST /api/v1/admin/credentials/{id}/rotate` | 原子轮换：新 Secret 成为 ACTIVE，旧版本进入 DRAINING。**切换前先向上游验证**：供应商明确拒绝 → `409 CREDENTIAL_VERIFICATION_FAILED`，不执行轮换（product-requirements §5.3） |
 | `POST /api/v1/admin/credentials/{id}/disable` | 立即禁用；凭证从路由快照消失 |
 
 创建/轮换响应（掩码视图；`secret` 明文永不出现）：
@@ -545,6 +545,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | `CREDENTIAL_NOT_FOUND` | 404 | 凭证不存在或不属于本租户（统一 404，防枚举） |
 | `CREDENTIAL_INVALID` | 400 | Secret 格式非法（过短/过长/含控制字符） |
 | `CREDENTIAL_NOT_ROTATABLE` | 409 | 仅 ACTIVE 可轮换 |
+| `CREDENTIAL_VERIFICATION_FAILED` | 409 | 创建/轮换前向上游验证时，供应商明确拒绝了这把凭证；未写入任何数据。不可达（超时/网络）**不**属此类：那种情况照常写入并在凭证行记录 `lastValidationError` |
 | `CREDENTIAL_NOT_DISABLEABLE` | 409 | 已 DISABLED/INVALID 的凭证不可再禁用 |
 | `CREDENTIAL_REFERENCED_BY_AGENT` | 409 | 凭证被 ACTIVE Agent 引用：不可轮换、不可停用（#714）；文案为 `凭证已被 Agent「<name>」引用，不能轮换\|停用；请先停用该 Agent。` |
 

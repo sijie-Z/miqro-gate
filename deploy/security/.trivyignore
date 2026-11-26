@@ -6,6 +6,12 @@
 # fixed 3.5.8-r0): Postgres serves TCP TLS, never QUIC, so the vulnerable
 # code path is not reachable.
 CVE-2026-14456
+# Same class, disclosed 2026-11-26 in the same pinned image (libcrypto3/libssl3
+# 3.5.4-r0, fixed 3.5.9-r2): "Denial of Service via memory leak in QUIC stream
+# handling". Postgres speaks TCP TLS only — it never opens a QUIC connection, so
+# the QUIC stream code is unreachable here too. Re-evaluate with the rest of this
+# file when the image digest is next bumped.
+CVE-2026-124709
 #
 # gosu (/usr/local/bin/gosu): Go su-wrapper used only by the entrypoint.
 # The full golang CVE set below is local-DoS class in bundled tooling, not

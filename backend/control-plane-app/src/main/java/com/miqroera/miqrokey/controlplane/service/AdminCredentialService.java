@@ -93,13 +93,21 @@ public class AdminCredentialService {
     /** Agent bindings pin a credential against mutation (#714). */
     private final AgentRepository agentRepository;
 
+    /**
+     * The write half of {@code create}/{@code rotate} runs here rather than under
+     * {@code @Transactional}, because the connectivity probe that must precede it
+     * is blocking HTTP and #728 forbids holding a pooled connection across it.
+     */
+    private final org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+
     public AdminCredentialService(UpstreamCredentialRepository credentialRepository,
             UpstreamCredentialVersionRepository versionRepository,
             UpstreamSubscriptionRepository subscriptionRepository, KeyEncryptionProvider keyEncryptionProvider,
             CredentialSecretValidator secretValidator, AuditService auditService, AuthProperties authProperties,
             RouteRefreshPublisher routeRefreshPublisher, AdapterRegistry adapterRegistry,
             ProviderClientFactory clientFactory, ProviderProductRepository productRepository,
-            NamedParameterJdbcTemplate jdbc, AgentRepository agentRepository) {
+            NamedParameterJdbcTemplate jdbc, AgentRepository agentRepository,
+            org.springframework.transaction.PlatformTransactionManager transactionManager) {
         this.agentRepository = agentRepository;
         this.credentialRepository = credentialRepository;
         this.versionRepository = versionRepository;
@@ -113,13 +121,27 @@ public class AdminCredentialService {
         this.clientFactory = clientFactory;
         this.productRepository = productRepository;
         this.jdbc = jdbc;
+        this.transactionTemplate = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
     }
 
     /**
-     * Creates a credential with a single ACTIVE version. The plaintext is validated
-     * before anything is written; an invalid secret leaves the database untouched.
+     * Creates a credential with a single ACTIVE version.
+     *
+     * <p>
+     * The candidate secret is verified against the real provider <em>before</em>
+     * anything is written (product-requirements §5.3). A credential the provider
+     * explicitly rejects is never persisted; an unreachable provider is not treated
+     * as a rejection — turning a provider outage into a failed configuration change
+     * would leave an operator unable to repair anything during an incident — so
+     * that case is written with the failure recorded on the row instead.
+     * </p>
+     *
+     * <p>
+     * Deliberately not {@code @Transactional} on the method: the probe is blocking
+     * HTTP and #728 forbids holding a pooled connection across it. Only the writes
+     * run inside {@link #transactionTemplate}.
+     * </p>
      */
-    @Transactional
     public CredentialView create(User admin, AdminCredentialCreateRequest request, String requestId) {
         UUID tenantId = admin.tenantId();
         UpstreamSubscription subscription = subscriptionRepository.findById(request.subscriptionId())
@@ -131,6 +153,13 @@ public class AdminCredentialService {
             throw new ApiException(HttpStatus.NOT_FOUND, "SEAT_NOT_FOUND", "Seat not found on this subscription");
         }
 
+        ProviderProduct product = productRepository.findById(subscription.providerProductId()).orElse(null);
+        ActivationProbe probe = probeCandidate(product, request.secret());
+        if (probe.rejected()) {
+            throw new ApiException(HttpStatus.CONFLICT, "CREDENTIAL_VERIFICATION_FAILED",
+                    "上游拒绝了这把凭证，未写入任何数据：" + probe.message());
+        }
+
         Instant now = Instant.now();
         UUID credentialId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
@@ -138,27 +167,31 @@ public class AdminCredentialService {
         EncryptedSecret encrypted = keyEncryptionProvider.encrypt(request.secret().getBytes(StandardCharsets.UTF_8),
                 tenantId, credentialId);
 
-        // The two FKs between upstream_credentials and
-        // upstream_credential_versions are circular (active_version_id <->
-        // credential_id), so creation is three steps: insert the credential
-        // without an active version, insert the version, then point the
-        // credential at it via the optimistic-locked update (version 0 -> 1).
-        UpstreamCredential credential = new UpstreamCredential(credentialId, tenantId, subscription.id(), seatId,
-                request.name(), fingerprint, CredentialStatus.ACTIVE, null, now, null, 0L, now, now);
-        credentialRepository.insert(credential);
-        versionRepository.insert(new UpstreamCredentialVersion(versionId, tenantId, credentialId,
-                encrypted.ciphertext(), encrypted.nonce(), encrypted.keyVersion(), fingerprint,
-                CredentialVersionStatus.ACTIVE, now, null, now));
-        UpstreamCredential pointed = new UpstreamCredential(credentialId, tenantId, subscription.id(), seatId,
-                request.name(), fingerprint, CredentialStatus.ACTIVE, versionId, now, null, 1L, now, now);
-        credentialRepository.update(pointed);
+        UpstreamCredential pointed = transactionTemplate.execute(status -> {
+            // The two FKs between upstream_credentials and
+            // upstream_credential_versions are circular (active_version_id <->
+            // credential_id), so creation is three steps: insert the credential
+            // without an active version, insert the version, then point the
+            // credential at it via the optimistic-locked update (version 0 -> 1).
+            UpstreamCredential credential = new UpstreamCredential(credentialId, tenantId, subscription.id(), seatId,
+                    request.name(), fingerprint, CredentialStatus.ACTIVE, null, now, null, 0L, now, now);
+            credentialRepository.insert(credential);
+            versionRepository.insert(new UpstreamCredentialVersion(versionId, tenantId, credentialId,
+                    encrypted.ciphertext(), encrypted.nonce(), encrypted.keyVersion(), fingerprint,
+                    CredentialVersionStatus.ACTIVE, now, null, now));
+            UpstreamCredential pointedRow = new UpstreamCredential(credentialId, tenantId, subscription.id(), seatId,
+                    request.name(), fingerprint, CredentialStatus.ACTIVE, versionId, probe.validatedAt(),
+                    probe.failureText(), 1L, now, now);
+            credentialRepository.update(pointedRow);
 
-        auditService.record(tenantId, admin.id(), "CREDENTIAL_CREATE", "UPSTREAM_CREDENTIAL", credentialId,
-                seatId == null
-                        ? auditSummary("name", sanitize(request.name()), "subscriptionId", subscription.id())
-                        : auditSummary("name", sanitize(request.name()), "subscriptionId", subscription.id(), "seatId",
-                                seatId),
-                requestId);
+            auditService.record(tenantId, admin.id(), "CREDENTIAL_CREATE", "UPSTREAM_CREDENTIAL", credentialId,
+                    seatId == null
+                            ? auditSummary("name", sanitize(request.name()), "subscriptionId", subscription.id())
+                            : auditSummary("name", sanitize(request.name()), "subscriptionId", subscription.id(),
+                                    "seatId", seatId),
+                    requestId);
+            return pointedRow;
+        });
         routeRefreshPublisher.publishChanged();
         return toView(pointed);
     }
@@ -200,6 +233,67 @@ public class AdminCredentialService {
      * registered adapter and a base URL; anything missing yields
      * {@code NOT_CHECKED}.
      */
+    /**
+     * Outcome of the pre-activation connectivity probe.
+     *
+     * <p>
+     * {@code REJECTED} is the only verdict that stops an activation: the provider
+     * answered and said no, which is the mistyped/expired-key case
+     * product-requirements §5.3 exists to catch. {@code UNREACHABLE} and
+     * {@code NOT_CHECKED} activate with the outcome recorded on the row — a
+     * provider outage must not make it impossible to change a credential during the
+     * outage it is meant to repair.
+     * </p>
+     */
+    private record ActivationProbe(String providerStatus, String message, Instant checkedAt) {
+
+        boolean rejected() {
+            return "REJECTED".equals(providerStatus);
+        }
+
+        /** Timestamp to persist as {@code last_validated_at}, or null if unverified. */
+        Instant validatedAt() {
+            return checkedAt;
+        }
+
+        /** Text to persist as {@code last_validation_error}, or null on success. */
+        String failureText() {
+            return "VALID".equals(providerStatus) || "NOT_CHECKED".equals(providerStatus)
+                    ? null
+                    : providerStatus + ": " + (message == null ? "unknown" : message);
+        }
+    }
+
+    /**
+     * Probes a candidate secret against the product's real provider. Blocking HTTP
+     * — callers must not hold a transaction. Never throws: every failure becomes a
+     * verdict, so the caller decides whether it blocks the activation.
+     */
+    private ActivationProbe probeCandidate(ProviderProduct product, String secret) {
+        if (product == null) {
+            return new ActivationProbe("NOT_CHECKED", null, null);
+        }
+        var adapter = adapterRegistry.findById(product.productCode()).orElse(null);
+        URI baseUrl = firstBaseUrl(product.baseUrlTemplates());
+        if (adapter == null || baseUrl == null) {
+            return new ActivationProbe("NOT_CHECKED", null, null);
+        }
+        try {
+            // Credentials encrypt their secret; the probe is the one place that sends
+            // the plaintext, and only to the product's own compiled-in base URL.
+            var client = clientFactory.create(baseUrl, "Authorization", "Bearer " + secret);
+            var check = adapter.validateCredential(client).block(Duration.ofSeconds(10));
+            if (check == null) {
+                return new ActivationProbe("UNREACHABLE", "上游探测超时", null);
+            }
+            return check.valid()
+                    ? new ActivationProbe("VALID", null, check.checkedAt())
+                    : new ActivationProbe("REJECTED", check.message(), check.checkedAt());
+        } catch (Exception e) {
+            return new ActivationProbe("UNREACHABLE", "上游调用失败", null);
+        }
+    }
+
     private ValidateCredentialResponse probeProvider(UUID credentialId, UUID tenantId, String secret) {
         try {
             UpstreamCredential credential = credentialRepository.findById(credentialId).orElse(null);
@@ -251,44 +345,95 @@ public class AdminCredentialService {
     }
 
     /**
-     * Atomic rotation. The credential row is locked, versions whose grace already
-     * elapsed are retired, the current ACTIVE version is demoted to DRAINING
-     * (retiredAt = now + drain grace), and a new ACTIVE version is inserted. A
-     * failed pre-validation aborts before any write.
+     * Atomic rotation. The candidate secret is verified against the real provider
+     * <em>before</em> the switch (product-requirements §5.3): a secret the provider
+     * explicitly rejects never becomes ACTIVE, so a mistyped key cannot silently
+     * break every Virtual Key bound to this credential. An unreachable provider is
+     * not a rejection — it activates with the failure recorded on the row, so an
+     * operator can still change a credential during the outage they are repairing.
+     *
+     * <p>
+     * The probe is blocking HTTP and therefore runs outside the transaction (#728);
+     * only the locked read-modify-write runs inside {@link #transactionTemplate}.
+     * The row is re-read {@code FOR UPDATE} there, so the status and agent-binding
+     * checks are repeated against current state.
+     * </p>
+     *
+     * <p>
+     * The version lifecycle: versions whose grace already elapsed are retired, the
+     * current ACTIVE version is demoted to DRAINING (retiredAt = now + drain
+     * grace), and a new ACTIVE version is inserted.
+     * </p>
      */
-    @Transactional
     public CredentialView rotate(User admin, UUID credentialId, RotateCredentialRequest request, String requestId) {
         UUID tenantId = admin.tenantId();
-        UpstreamCredential credential = findOwnedForUpdate(credentialId, tenantId);
-        if (credential.status() != CredentialStatus.ACTIVE) {
-            throw new ApiException(HttpStatus.CONFLICT, "CREDENTIAL_NOT_ROTATABLE", "只有 ACTIVE 状态的凭证可以轮换。");
-        }
-        requireNotReferencedByAgent(tenantId, credentialId, "轮换");
+        // Cheapest gate first, and DB-free: a malformed secret is rejected before any
+        // read, so it can never be mistaken for a missing credential.
         requireValidSecret(request.secret());
+        // Unlocked pre-read purely to learn what to probe (product → adapter → base
+        // URL). A miss is not an error here: the locked read below is authoritative
+        // and throws CREDENTIAL_NOT_FOUND with the same code.
+        UpstreamCredential pre = credentialRepository.findById(credentialId).filter(c -> c.tenantId().equals(tenantId))
+                .orElse(null);
+        if (pre != null) {
+            if (pre.status() != CredentialStatus.ACTIVE) {
+                throw new ApiException(HttpStatus.CONFLICT, "CREDENTIAL_NOT_ROTATABLE", "只有 ACTIVE 状态的凭证可以轮换。");
+            }
+            requireNotReferencedByAgent(tenantId, credentialId, "轮换");
+            UpstreamSubscription subscription = subscriptionRepository.findById(pre.subscriptionId()).orElse(null);
+            ProviderProduct product = subscription == null
+                    ? null
+                    : productRepository.findById(subscription.providerProductId()).orElse(null);
+            ActivationProbe probe = probeCandidate(product, request.secret());
+            if (probe.rejected()) {
+                throw new ApiException(HttpStatus.CONFLICT, "CREDENTIAL_VERIFICATION_FAILED",
+                        "上游拒绝了这把凭证，未执行轮换：" + probe.message());
+            }
+            return rotateInTransaction(admin, credentialId, tenantId, request, requestId, probe);
+        }
+        return rotateInTransaction(admin, credentialId, tenantId, request, requestId,
+                new ActivationProbe("NOT_CHECKED", null, null));
+    }
 
+    private CredentialView rotateInTransaction(User admin, UUID credentialId, UUID tenantId,
+            RotateCredentialRequest request, String requestId, ActivationProbe probe) {
         Instant now = Instant.now();
-        Instant graceEnd = now.plus(authProperties.getCredentialDrainGrace());
-        retireExpiredVersions(credentialId, now);
-        // Demote before insert: uq_credential_versions_one_active allows at most
-        // one ACTIVE version per credential.
-        versionRepository.findActiveByCredentialId(credentialId)
-                .ifPresent(active -> versionRepository.update(demote(active, graceEnd)));
-
         UUID versionId = UUID.randomUUID();
-        byte[] fingerprint = CredentialFingerprint.sha256(request.secret());
-        EncryptedSecret encrypted = keyEncryptionProvider.encrypt(request.secret().getBytes(StandardCharsets.UTF_8),
-                tenantId, credentialId);
-        versionRepository.insert(new UpstreamCredentialVersion(versionId, tenantId, credentialId,
-                encrypted.ciphertext(), encrypted.nonce(), encrypted.keyVersion(), fingerprint,
-                CredentialVersionStatus.ACTIVE, now, null, now));
+        Instant graceEnd = now.plus(authProperties.getCredentialDrainGrace());
 
-        UpstreamCredential updated = new UpstreamCredential(credential.id(), credential.tenantId(),
-                credential.subscriptionId(), credential.seatId(), credential.credentialName(), fingerprint,
-                CredentialStatus.ACTIVE, versionId, now, null, credential.version() + 1, credential.createdAt(), now);
-        credentialRepository.update(updated);
+        UpstreamCredential updated = transactionTemplate.execute(status -> {
+            UpstreamCredential credential = findOwnedForUpdate(credentialId, tenantId);
+            if (credential.status() != CredentialStatus.ACTIVE) {
+                throw new ApiException(HttpStatus.CONFLICT, "CREDENTIAL_NOT_ROTATABLE", "只有 ACTIVE 状态的凭证可以轮换。");
+            }
+            requireNotReferencedByAgent(tenantId, credentialId, "轮换");
 
-        auditService.record(tenantId, admin.id(), "CREDENTIAL_ROTATE", "UPSTREAM_CREDENTIAL", credentialId,
-                auditSummary("version", versionId), requestId);
+            // Encrypt only after every gate has passed: a rejected rotation must not
+            // do the work of accepting one.
+            byte[] fingerprint = CredentialFingerprint.sha256(request.secret());
+            EncryptedSecret encrypted = keyEncryptionProvider.encrypt(request.secret().getBytes(StandardCharsets.UTF_8),
+                    tenantId, credentialId);
+
+            retireExpiredVersions(credentialId, now);
+            // Demote before insert: uq_credential_versions_one_active allows at most
+            // one ACTIVE version per credential.
+            versionRepository.findActiveByCredentialId(credentialId)
+                    .ifPresent(active -> versionRepository.update(demote(active, graceEnd)));
+
+            versionRepository.insert(new UpstreamCredentialVersion(versionId, tenantId, credentialId,
+                    encrypted.ciphertext(), encrypted.nonce(), encrypted.keyVersion(), fingerprint,
+                    CredentialVersionStatus.ACTIVE, now, null, now));
+
+            UpstreamCredential row = new UpstreamCredential(credential.id(), credential.tenantId(),
+                    credential.subscriptionId(), credential.seatId(), credential.credentialName(), fingerprint,
+                    CredentialStatus.ACTIVE, versionId, probe.validatedAt(), probe.failureText(),
+                    credential.version() + 1, credential.createdAt(), now);
+            credentialRepository.update(row);
+
+            auditService.record(tenantId, admin.id(), "CREDENTIAL_ROTATE", "UPSTREAM_CREDENTIAL", credentialId,
+                    auditSummary("version", versionId), requestId);
+            return row;
+        });
         routeRefreshPublisher.publishChanged();
         return toView(updated);
     }
