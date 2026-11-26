@@ -62,13 +62,15 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
         try {
             return Optional.ofNullable(jdbc.queryForObject("""
                     SELECT * FROM price_snapshot
-                    WHERE provider_product_id = :productId AND model_id = :modelId
+                    WHERE provider_product_id = :productId AND model_id IN (:modelId, '*')
                       AND price_dimension = :priceDimension
                       AND effective_from <= :at
-                    -- id breaks ties: with effective_from alone, two rows sharing a timestamp
-                    -- left the winner to the database, so the same historical replay could
-                    -- resolve to different prices (#710).
-                    ORDER BY effective_from DESC, id DESC LIMIT 1
+                    -- An exact model match outranks the product-level wildcard (ADR-0028
+                    -- D2), even when the wildcard row is newer. The id tie-break then
+                    -- decides among rows of equal specificity: with effective_from alone,
+                    -- two rows sharing a timestamp left the winner to the database, so the
+                    -- same historical replay could resolve to different prices (#710).
+                    ORDER BY (model_id = :modelId) DESC, effective_from DESC, id DESC LIMIT 1
                     """,
                     new MapSqlParameterSource().addValue("productId", providerProductId).addValue("modelId", modelId)
                             .addValue("priceDimension", priceDimension.name()).addValue("at", Timestamp.from(at)),
@@ -78,6 +80,17 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
         }
     }
 
+    /**
+     * Band-aware lookup for token dimensions (#1299).
+     *
+     * <p>
+     * Wildcard matching (ADR-0028 D2) is deliberately absent here: V83 only allows
+     * {@code model_id = '*'} on per-call dimensions, and per-call rows are always
+     * flat, so a wildcard row can never be selected by token-volume band selection.
+     * Token dimensions still require a concrete model; adding {@code IN (:modelId,
+     * '*')} would be a branch the current schema cannot reach.
+     * </p>
+     */
     @Override
     public Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceDimension priceDimension,
             Instant at, long cumulativeTokens) {
