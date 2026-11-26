@@ -10,7 +10,7 @@ import com.miqroera.miqrokey.domain.repository.UpstreamSubscriptionRepository;
 import com.miqroera.miqrokey.domain.usage.CostAllocation;
 import com.miqroera.miqrokey.domain.usage.CostAllocationTargetType;
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -90,9 +90,9 @@ class CostAllocationServiceTest {
             handler.processRow(row(PROJECT_B, PRODUCT_ID, MODEL, 500L, 0L));
             return null;
         }).when(jdbc).query(anyString(), any(MapSqlParameterSource.class), any(RowCallbackHandler.class));
-        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.INPUT), any()))
+        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceDimension.INPUT), any()))
                 .thenReturn(Optional.of(price(new BigDecimal("1.00"))));
-        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.OUTPUT), any()))
+        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceDimension.OUTPUT), any()))
                 .thenReturn(Optional.of(price(new BigDecimal("2.00"))));
 
         List<CostAllocation> rows = service.allocate(TENANT, SUBSCRIPTION_ID, from, to);
@@ -130,7 +130,7 @@ class CostAllocationServiceTest {
             inv.getArgument(2, RowCallbackHandler.class).processRow(row(PROJECT_A, PRODUCT_ID, MODEL, 100L, 0L));
             return null;
         }).when(jdbc).query(anyString(), any(MapSqlParameterSource.class), any(RowCallbackHandler.class));
-        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.INPUT), any()))
+        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceDimension.INPUT), any()))
                 .thenReturn(Optional.of(price(new BigDecimal("1.00"))));
         // No OUTPUT price stub: the row carries zero output tokens, and a dimension
         // with no tokens is not looked up at all — it is a known zero, not a gap.
@@ -164,11 +164,11 @@ class CostAllocationServiceTest {
             handler.processRow(rs);
             return null;
         }).when(jdbc).query(anyString(), any(MapSqlParameterSource.class), any(RowCallbackHandler.class));
-        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.INPUT), any()))
+        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceDimension.INPUT), any()))
                 .thenReturn(Optional.of(price(new BigDecimal("1.00"))));
-        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.OUTPUT), any()))
+        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceDimension.OUTPUT), any()))
                 .thenReturn(Optional.of(price(new BigDecimal("2.00"))));
-        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceTokenType.CACHE_READ), any()))
+        when(priceSnapshotRepository.findLatestAt(eq(PRODUCT_ID), eq(MODEL), eq(PriceDimension.CACHE_READ), any()))
                 .thenReturn(Optional.of(price(new BigDecimal("0.10"))));
 
         List<CostAllocation> rows = service.allocate(TENANT, SUBSCRIPTION_ID, from, to);
@@ -230,7 +230,7 @@ class CostAllocationServiceTest {
     }
 
     private static PriceSnapshot price(BigDecimal unitPrice) {
-        return new PriceSnapshot(UUID.randomUUID(), PRODUCT_ID, MODEL, PriceTokenType.INPUT, "USD", unitPrice,
+        return new PriceSnapshot(UUID.randomUUID(), PRODUCT_ID, MODEL, PriceDimension.INPUT, "USD", unitPrice,
                 Instant.parse("2026-01-01T00:00:00Z"), "TEST", null, Instant.now());
     }
 }

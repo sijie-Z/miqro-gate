@@ -400,7 +400,7 @@ class MePlazaApiIntegrationTest {
 
         void price(String modelId, String tokenType, String unitPrice, Instant effectiveFrom) {
             jdbc.update("""
-                    INSERT INTO price_snapshot (id, provider_product_id, model_id, token_type, currency, unit_price,
+                    INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price,
                                                 effective_from, source)
                     VALUES (:id, :productId, :modelId, :tokenType, 'USD', :unitPrice, :effectiveFrom, 'MANUAL')
                     """,

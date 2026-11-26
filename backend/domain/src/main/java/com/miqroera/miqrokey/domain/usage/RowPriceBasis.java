@@ -38,12 +38,17 @@ public record RowPriceBasis(BigDecimal input, BigDecimal output, BigDecimal cach
     public static final RowPriceBasis UNKNOWN = new RowPriceBasis(null, null, null, null);
 
     /** Unit price for one token type, or null when this row has no price for it. */
-    public BigDecimal unitPrice(PriceTokenType type) {
+    public BigDecimal unitPrice(PriceDimension type) {
         return switch (type) {
             case INPUT -> input;
             case OUTPUT -> output;
             case CACHE_READ -> cacheRead;
             case CACHE_CREATION -> cacheCreation;
+            // ADR-0028 step 1: per-call dimensions exist in the schema but are not
+            // priced yet. Returning null would flow into callers as "no price" and
+            // could be mistaken for a zero in cost arithmetic; fail loudly instead.
+            case WEB_SEARCH_CALL, WEB_FETCH_CALL ->
+                throw new IllegalStateException("per-call dimensions are not priced yet");
         };
     }
 }

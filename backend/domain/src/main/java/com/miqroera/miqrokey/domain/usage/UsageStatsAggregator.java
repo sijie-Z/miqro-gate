@@ -622,24 +622,24 @@ public final class UsageStatsAggregator {
         long out = orZero(output);
         long read = orZero(cacheRead);
         long creation = orZero(cacheCreation);
-        boolean priced = !usageMissing && (in == 0 || basis.unitPrice(PriceTokenType.INPUT) != null)
-                && (out == 0 || basis.unitPrice(PriceTokenType.OUTPUT) != null)
-                && (read == 0 || basis.unitPrice(PriceTokenType.CACHE_READ) != null)
-                && (creation == 0 || basis.unitPrice(PriceTokenType.CACHE_CREATION) != null);
+        boolean priced = !usageMissing && (in == 0 || basis.unitPrice(PriceDimension.INPUT) != null)
+                && (out == 0 || basis.unitPrice(PriceDimension.OUTPUT) != null)
+                && (read == 0 || basis.unitPrice(PriceDimension.CACHE_READ) != null)
+                && (creation == 0 || basis.unitPrice(PriceDimension.CACHE_CREATION) != null);
         // The priced dimensions are summed even when the row is incomplete: that sum is
         // the known part of the amount (docs/usage-accounting.md §6.1, PARTIAL), and it
         // is what the group sums book for this same row through
         // GroupAccumulator.addUsage. Returning zero here instead made a row's detail
         // cost
         // disagree with the report that contains it.
-        BigDecimal cost = pricedOrZero(basis, PriceTokenType.INPUT, in)
-                .add(pricedOrZero(basis, PriceTokenType.OUTPUT, out))
-                .add(pricedOrZero(basis, PriceTokenType.CACHE_READ, read))
-                .add(pricedOrZero(basis, PriceTokenType.CACHE_CREATION, creation));
+        BigDecimal cost = pricedOrZero(basis, PriceDimension.INPUT, in)
+                .add(pricedOrZero(basis, PriceDimension.OUTPUT, out))
+                .add(pricedOrZero(basis, PriceDimension.CACHE_READ, read))
+                .add(pricedOrZero(basis, PriceDimension.CACHE_CREATION, creation));
         return new PricedCost(cost, priced);
     }
 
-    private static BigDecimal pricedOrZero(RowPriceBasis basis, PriceTokenType type, long tokens) {
+    private static BigDecimal pricedOrZero(RowPriceBasis basis, PriceDimension type, long tokens) {
         if (tokens == 0) {
             return BigDecimal.ZERO;
         }

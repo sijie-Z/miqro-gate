@@ -5,7 +5,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.miqroera.miqrokey.domain.repository.UsageStatsRepository;
 import com.miqroera.miqrokey.domain.usage.AdjustedUsageRow;
 import com.miqroera.miqrokey.domain.usage.CacheLevel;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import com.miqroera.miqrokey.domain.usage.LifecycleInfo;
 import com.miqroera.miqrokey.domain.usage.RowPriceBasis;
 import com.miqroera.miqrokey.domain.usage.TokenBucket;
@@ -459,14 +459,14 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
         String outputTokens = "COALESCE(ue.output_tokens, ue.completion_tokens)";
         String cacheReadTokens = "ue.cache_read_input_tokens";
         String cacheCreationTokens = "ue.cache_creation_input_tokens";
-        String inputPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_input", PriceTokenType.INPUT,
+        String inputPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_input", PriceDimension.INPUT,
                 "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
-        String outputPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_output", PriceTokenType.OUTPUT,
+        String outputPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_output", PriceDimension.OUTPUT,
                 "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
-        String cacheReadPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_cache_read", PriceTokenType.CACHE_READ,
+        String cacheReadPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_cache_read", PriceDimension.CACHE_READ,
                 "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
         String cacheCreationPrice = PriceSnapshotSql.frozenOrAsOf("ue.price_cache_creation",
-                PriceTokenType.CACHE_CREATION, "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
+                PriceDimension.CACHE_CREATION, "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
         // Only the adjusted reading needs the ledger; the observed one must not read
         // usage_adjustments at all (#1002).
         String adjustmentJoin = basis == TokenBasis.ADJUSTED ? UsageAdjustmentSql.ADJUSTMENT_TOTALS : "";
@@ -583,13 +583,13 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
         // straddling a price change is valued entirely at the later price); it is
         // stated on
         // HitAggRow, and it is still far better than tracking the current table.
-        String priceInput = PriceSnapshotSql.asOfUnitPrice(PriceTokenType.INPUT, "x.product_id", "x.model_id",
+        String priceInput = PriceSnapshotSql.asOfUnitPrice(PriceDimension.INPUT, "x.product_id", "x.model_id",
                 "x.price_at");
-        String priceOutput = PriceSnapshotSql.asOfUnitPrice(PriceTokenType.OUTPUT, "x.product_id", "x.model_id",
+        String priceOutput = PriceSnapshotSql.asOfUnitPrice(PriceDimension.OUTPUT, "x.product_id", "x.model_id",
                 "x.price_at");
-        String priceCacheRead = PriceSnapshotSql.asOfUnitPrice(PriceTokenType.CACHE_READ, "x.product_id", "x.model_id",
+        String priceCacheRead = PriceSnapshotSql.asOfUnitPrice(PriceDimension.CACHE_READ, "x.product_id", "x.model_id",
                 "x.price_at");
-        String priceCacheCreation = PriceSnapshotSql.asOfUnitPrice(PriceTokenType.CACHE_CREATION, "x.product_id",
+        String priceCacheCreation = PriceSnapshotSql.asOfUnitPrice(PriceDimension.CACHE_CREATION, "x.product_id",
                 "x.model_id", "x.price_at");
         // #1200: the group-by fragment may be empty (CACHE_LEVEL — see hitsSpec).
         // It carries its own ", " separator (the template leaves no space around
@@ -850,14 +850,14 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
         // from ue.* — the raw ue.price_* columns are already in the projection and a
         // duplicate name would silently win. COALESCE short-circuits, so the as-of
         // subquery only runs for rows the backfill has not stamped yet.
-        String basisInput = PriceSnapshotSql.frozenOrAsOf("ue.price_input", PriceTokenType.INPUT,
+        String basisInput = PriceSnapshotSql.frozenOrAsOf("ue.price_input", PriceDimension.INPUT,
                 "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
-        String basisOutput = PriceSnapshotSql.frozenOrAsOf("ue.price_output", PriceTokenType.OUTPUT,
+        String basisOutput = PriceSnapshotSql.frozenOrAsOf("ue.price_output", PriceDimension.OUTPUT,
                 "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
-        String basisCacheRead = PriceSnapshotSql.frozenOrAsOf("ue.price_cache_read", PriceTokenType.CACHE_READ,
+        String basisCacheRead = PriceSnapshotSql.frozenOrAsOf("ue.price_cache_read", PriceDimension.CACHE_READ,
                 "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
         String basisCacheCreation = PriceSnapshotSql.frozenOrAsOf("ue.price_cache_creation",
-                PriceTokenType.CACHE_CREATION, "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
+                PriceDimension.CACHE_CREATION, "ue.provider_product_id", "ue.model_id", "ue.occurred_at");
         return """
                 SELECT ue.*,
                        %s AS net_input_tokens,

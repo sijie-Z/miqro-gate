@@ -159,7 +159,7 @@ class PriceBasisCostStabilityIntegrationTest {
         // value, because it still satisfies effective_from <= occurred_at.
         jdbc.update("""
                 UPDATE price_snapshot SET unit_price = 77.00
-                 WHERE provider_product_id = :productId AND model_id = :modelId AND token_type = 'INPUT'
+                 WHERE provider_product_id = :productId AND model_id = :modelId AND price_dimension = 'INPUT'
                 """, new MapSqlParameterSource("productId", product).addValue("modelId", MODEL));
 
         assertThat(cost()).as("the event carries its own price; editing the table must not reach it")
@@ -193,7 +193,7 @@ class PriceBasisCostStabilityIntegrationTest {
 
         jdbc.update("""
                 UPDATE price_snapshot SET unit_price = 77.00
-                 WHERE provider_product_id = :productId AND model_id = :modelId AND token_type = 'INPUT'
+                 WHERE provider_product_id = :productId AND model_id = :modelId AND price_dimension = 'INPUT'
                 """, new MapSqlParameterSource("productId", product).addValue("modelId", MODEL));
 
         assertThat(detailCost()).as("the detail row is priced from what the event carries")
@@ -262,7 +262,7 @@ class PriceBasisCostStabilityIntegrationTest {
     private void price(String tokenType, Instant effectiveFrom, String unitPrice) {
         jdbc.update("""
                 INSERT INTO price_snapshot
-                    (id, provider_product_id, model_id, token_type, currency, unit_price, effective_from, source)
+                    (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source)
                 VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice, :effectiveFrom, 'MANUAL')
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", product)

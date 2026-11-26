@@ -12,7 +12,7 @@ import com.miqroera.miqrokey.domain.repository.ProjectProviderGrantRepository;
 import com.miqroera.miqrokey.domain.repository.ProviderProductRepository;
 import com.miqroera.miqrokey.domain.repository.VirtualKeyRepository;
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -192,16 +192,17 @@ public class MePlazaService {
     private Map<PriceKey, PriceSnapshot> latestPrices() {
         Map<PriceKey, PriceSnapshot> prices = new HashMap<>();
         for (PriceSnapshot snapshot : priceRepository.findAllLatestAt(Instant.now())) {
-            prices.put(new PriceKey(snapshot.providerProductId(), snapshot.modelId(), snapshot.tokenType()), snapshot);
+            prices.put(new PriceKey(snapshot.providerProductId(), snapshot.modelId(), snapshot.priceDimension()),
+                    snapshot);
         }
         return prices;
     }
 
     private static MePlazaView.PlazaPrice priceOf(Map<PriceKey, PriceSnapshot> prices, UUID productId, String modelId) {
-        PriceSnapshot input = prices.get(new PriceKey(productId, modelId, PriceTokenType.INPUT));
-        PriceSnapshot output = prices.get(new PriceKey(productId, modelId, PriceTokenType.OUTPUT));
-        PriceSnapshot cacheRead = prices.get(new PriceKey(productId, modelId, PriceTokenType.CACHE_READ));
-        PriceSnapshot cacheCreation = prices.get(new PriceKey(productId, modelId, PriceTokenType.CACHE_CREATION));
+        PriceSnapshot input = prices.get(new PriceKey(productId, modelId, PriceDimension.INPUT));
+        PriceSnapshot output = prices.get(new PriceKey(productId, modelId, PriceDimension.OUTPUT));
+        PriceSnapshot cacheRead = prices.get(new PriceKey(productId, modelId, PriceDimension.CACHE_READ));
+        PriceSnapshot cacheCreation = prices.get(new PriceKey(productId, modelId, PriceDimension.CACHE_CREATION));
         if (input == null && output == null && cacheRead == null && cacheCreation == null) {
             // No snapshot at all: undefined price, not a zero one (#878).
             return null;
@@ -229,7 +230,7 @@ public class MePlazaService {
     private record ModelKey(UUID providerProductId, String modelId) {
     }
 
-    private record PriceKey(UUID providerProductId, String modelId, PriceTokenType tokenType) {
+    private record PriceKey(UUID providerProductId, String modelId, PriceDimension tokenType) {
     }
 
     private record CatalogRow(String modelId, String displayName, Integer contextWindow, Integer maxOutputTokens) {

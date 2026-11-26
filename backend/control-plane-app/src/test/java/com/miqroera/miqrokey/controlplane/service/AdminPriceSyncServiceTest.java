@@ -13,7 +13,7 @@ import com.miqroera.miqrokey.domain.repository.PriceSnapshotRepository;
 import com.miqroera.miqrokey.domain.repository.ProviderProductRepository;
 import com.miqroera.miqrokey.domain.service.AuditService;
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -171,7 +171,7 @@ class AdminPriceSyncServiceTest {
     }
 
     private static PriceSnapshot snapshot(String source, BigDecimal unitPrice) {
-        return new PriceSnapshot(UUID.randomUUID(), PRODUCT_ID, "deepseek-flash", PriceTokenType.INPUT, "CNY",
+        return new PriceSnapshot(UUID.randomUUID(), PRODUCT_ID, "deepseek-flash", PriceDimension.INPUT, "CNY",
                 unitPrice, Instant.now().minusSeconds(60), source, ACTOR_ID, Instant.now().minusSeconds(60));
     }
 

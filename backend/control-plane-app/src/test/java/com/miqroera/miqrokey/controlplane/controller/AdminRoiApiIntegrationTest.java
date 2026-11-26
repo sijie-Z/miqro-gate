@@ -298,7 +298,7 @@ class AdminRoiApiIntegrationTest {
             jdbc.update("""
                     -- effective_from predates the seeded usage and hits: a price must be in force *before* the
                     -- usage it prices, otherwise the event-time basis correctly reports it as unpriced.
-                    INSERT INTO price_snapshot (id, provider_product_id, model_id, token_type, currency, unit_price,
+                    INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price,
                                                 effective_from, source)
                     VALUES (:id, :productId, 'model-a', :tokenType, 'CNY', :unitPrice,
                             now() - interval '1 hour', 'MANUAL')
@@ -312,7 +312,7 @@ class AdminRoiApiIntegrationTest {
          */
         void insertPriceOneSecondAgo(String tokenType, String unitPrice) {
             jdbc.update("""
-                    INSERT INTO price_snapshot (id, provider_product_id, model_id, token_type, currency, unit_price,
+                    INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price,
                                                 effective_from, source)
                     VALUES (:id, :productId, 'model-a', :tokenType, 'CNY', :unitPrice,
                             now() - interval '1 second', 'MANUAL')

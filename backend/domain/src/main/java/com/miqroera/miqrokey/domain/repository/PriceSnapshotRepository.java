@@ -1,7 +1,7 @@
 package com.miqroera.miqrokey.domain.repository;
 
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -19,7 +19,7 @@ public interface PriceSnapshotRepository {
      * The latest price effective at or before {@code at} for a (product, model,
      * token type) triple, if one exists.
      */
-    Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceTokenType tokenType, Instant at);
+    Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceDimension tokenType, Instant at);
 
     /**
      * The latest price effective at or before {@code at} whose tier band covers
@@ -33,7 +33,7 @@ public interface PriceSnapshotRepository {
      * {@link PriceSnapshot} for why that makes a tiered price an estimate.
      * </p>
      */
-    Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceTokenType tokenType, Instant at,
+    Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceDimension tokenType, Instant at,
             long cumulativeTokens);
 
     /**

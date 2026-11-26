@@ -8,7 +8,7 @@ import com.miqroera.miqrokey.domain.repository.UpstreamSubscriptionRepository;
 import com.miqroera.miqrokey.domain.usage.CostAllocation;
 import com.miqroera.miqrokey.domain.usage.CostAllocationTargetType;
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -216,17 +216,17 @@ public class CostAllocationService {
 
     /** Metered cost of one project's usage at the latest price snapshots. */
     private BigDecimal usageCost(UsageRow row) {
-        return dimensionCost(row, PriceTokenType.INPUT, row.input())
-                .add(dimensionCost(row, PriceTokenType.OUTPUT, row.output()))
-                .add(dimensionCost(row, PriceTokenType.CACHE_READ, row.cacheRead()))
-                .add(dimensionCost(row, PriceTokenType.CACHE_CREATION, row.cacheCreation()));
+        return dimensionCost(row, PriceDimension.INPUT, row.input())
+                .add(dimensionCost(row, PriceDimension.OUTPUT, row.output()))
+                .add(dimensionCost(row, PriceDimension.CACHE_READ, row.cacheRead()))
+                .add(dimensionCost(row, PriceDimension.CACHE_CREATION, row.cacheCreation()));
     }
 
     /**
      * One dimension's cost. A dimension the row did not use costs zero whatever the
      * price list says — that is a known zero, not a gap.
      */
-    private BigDecimal dimensionCost(UsageRow row, PriceTokenType type, long tokens) {
+    private BigDecimal dimensionCost(UsageRow row, PriceDimension type, long tokens) {
         if (tokens == 0) {
             return BigDecimal.ZERO;
         }
@@ -237,7 +237,7 @@ public class CostAllocationService {
     /**
      * Latest price at now; zero when no snapshot exists (no-price models cost 0).
      */
-    private BigDecimal price(UUID productId, String modelId, PriceTokenType type) {
+    private BigDecimal price(UUID productId, String modelId, PriceDimension type) {
         if (productId == null || modelId == null) {
             return BigDecimal.ZERO;
         }

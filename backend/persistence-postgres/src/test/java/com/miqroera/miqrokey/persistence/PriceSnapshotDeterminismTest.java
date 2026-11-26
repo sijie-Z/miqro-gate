@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.miqroera.miqrokey.domain.repository.PriceSnapshotRepository;
 import com.miqroera.miqrokey.persistence.repository.PriceSnapshotSql;
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -80,7 +80,7 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
                 """, new MapSqlParameterSource("id", product).addValue("providerId", provider).addValue("code",
                 "det-" + product));
 
-        // Two rows, identical (product, model, token_type, effective_from) — only the
+        // Two rows, identical (product, model, price_dimension, effective_from) — only the
         // id differs.
         insertPrice(LOWER_ID, "1.00");
         insertPrice(HIGHER_ID, "2.00");
@@ -100,12 +100,12 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
     void findLatestAtIsDeterministicOnTies() {
         Instant queryAt = SAME_EFFECTIVE_FROM.plusSeconds(60);
 
-        BigDecimal first = repository.findLatestAt(product, MODEL, PriceTokenType.INPUT, queryAt)
+        BigDecimal first = repository.findLatestAt(product, MODEL, PriceDimension.INPUT, queryAt)
                 .map(PriceSnapshot::unitPrice).orElseThrow();
 
         // Repeat: with effective_from alone the winner was left to the database.
         for (int i = 0; i < 5; i++) {
-            BigDecimal again = repository.findLatestAt(product, MODEL, PriceTokenType.INPUT, queryAt)
+            BigDecimal again = repository.findLatestAt(product, MODEL, PriceDimension.INPUT, queryAt)
                     .map(PriceSnapshot::unitPrice).orElseThrow();
             assertThat(again).as("repeat %d must not flip", i).isEqualByComparingTo(first);
         }
@@ -118,7 +118,7 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
         List<PriceSnapshot> rows = repository.findAllLatestAt(SAME_EFFECTIVE_FROM.plusSeconds(60));
 
         List<PriceSnapshot> forThisTriple = rows.stream().filter(p -> product.equals(p.providerProductId())
-                && MODEL.equals(p.modelId()) && p.tokenType() == PriceTokenType.INPUT).toList();
+                && MODEL.equals(p.modelId()) && p.priceDimension() == PriceDimension.INPUT).toList();
 
         // The old MAX(effective_from) join returned both; the caller's map put() then
         // made the winner depend on row order.
@@ -134,7 +134,7 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
                 SAME_EFFECTIVE_FROM.plusSeconds(3600));
 
         BigDecimal price = repository
-                .findLatestAt(product, MODEL, PriceTokenType.INPUT, SAME_EFFECTIVE_FROM.plusSeconds(7200))
+                .findLatestAt(product, MODEL, PriceDimension.INPUT, SAME_EFFECTIVE_FROM.plusSeconds(7200))
                 .map(PriceSnapshot::unitPrice).orElseThrow();
 
         assertThat(price).isEqualByComparingTo(new BigDecimal("3.00"));
@@ -148,7 +148,7 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
 
         // Query between the tie and the later row: the tie rows are the latest visible.
         BigDecimal price = repository
-                .findLatestAt(product, MODEL, PriceTokenType.INPUT, SAME_EFFECTIVE_FROM.plusSeconds(60))
+                .findLatestAt(product, MODEL, PriceDimension.INPUT, SAME_EFFECTIVE_FROM.plusSeconds(60))
                 .map(PriceSnapshot::unitPrice).orElseThrow();
 
         assertThat(price).isEqualByComparingTo(new BigDecimal("2.00"));
@@ -162,13 +162,13 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
         // and the cost aggregates depend on it. This is what keeps the two honest — a
         // comment
         // asking future readers to be careful would not.
-        String sql = "SELECT " + PriceSnapshotSql.asOfUnitPrice(PriceTokenType.INPUT, ":productId", ":modelId", ":at")
+        String sql = "SELECT " + PriceSnapshotSql.asOfUnitPrice(PriceDimension.INPUT, ":productId", ":modelId", ":at")
                 + " AS unit_price";
         Instant at = SAME_EFFECTIVE_FROM.plusSeconds(60);
         BigDecimal viaSql = jdbc.queryForObject(sql, new MapSqlParameterSource("productId", product)
                 .addValue("modelId", MODEL).addValue("at", java.sql.Timestamp.from(at)), BigDecimal.class);
 
-        BigDecimal viaRepository = repository.findLatestAt(product, MODEL, PriceTokenType.INPUT, at)
+        BigDecimal viaRepository = repository.findLatestAt(product, MODEL, PriceDimension.INPUT, at)
                 .map(PriceSnapshot::unitPrice).orElseThrow();
 
         assertThat(viaSql).isEqualByComparingTo(viaRepository);
@@ -182,7 +182,7 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
     private void insertPrice(UUID id, String unitPrice, Instant effectiveFrom) {
         jdbc.update("""
                 INSERT INTO price_snapshot
-                    (id, provider_product_id, model_id, token_type, currency, unit_price, effective_from, source)
+                    (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source)
                 VALUES (:id, :productId, :modelId, 'INPUT', 'CNY', :unitPrice, :effectiveFrom, 'MANUAL')
                 """,
                 new MapSqlParameterSource("id", id).addValue("productId", product).addValue("modelId", MODEL)
