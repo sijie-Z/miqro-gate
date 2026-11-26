@@ -5,9 +5,11 @@ import com.miqroera.miqrokey.controlplane.AbstractControlPlaneIntegrationTest;
 import com.miqroera.miqrokey.controlplane.controller.AdminProviderApiIntegrationTest.BootstrapHelper;
 import com.miqroera.miqrokey.controlplane.dto.BootstrapRequest;
 import com.miqroera.miqrokey.controlplane.dto.PasswordChangeRequest;
+import com.miqroera.miqrokey.controlplane.service.UsagePriceBackfillService;
 import com.miqroera.miqrokey.domain.repository.PriceSnapshotRepository;
 import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import jakarta.servlet.http.Cookie;
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -161,6 +163,38 @@ class UsagePriceBackfillIntegrationTest {
         BigDecimal fromRepository = priceSnapshotRepository.findLatestAt(PRODUCT, MODEL, PriceDimension.INPUT, EVENT_AT)
                 .map(p -> p.unitPrice()).orElseThrow();
         assertThat(priceColumnsOf(MODEL).get("price_input")).isEqualTo(fromRepository);
+    }
+
+    @Test
+    @DisplayName("the batch statement fetches per-call wildcard prices but never stamps them")
+    void selectBatchFetchesPerCallWildcardPricesWithoutWriting() throws Exception {
+        seedEventWithToolCalls(MODEL, EVENT_AT, 2L, 3L);
+        priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_BEFORE_EVENT, "0.03");
+        priceWildcardPerCall("WEB_FETCH_CALL", PRICE_BEFORE_EVENT, "0.07");
+        // Effective only after the event: the as-of rule must not pick it up.
+        priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_AFTER_EVENT, "9.99");
+
+        // Execute the production statement itself: the two per-call prices are
+        // fetched for the next round's decision, and are not observable anywhere
+        // else yet, so there is no cheaper honest way to check the join.
+        Map<String, Object> selected = jdbc.queryForMap(selectBatchSql(),
+                new MapSqlParameterSource("tenantId", TENANT)
+                        .addValue("from", java.sql.Timestamp.from(EVENT_AT.minusSeconds(3600)))
+                        .addValue("to", java.sql.Timestamp.from(EVENT_AT.plusSeconds(3600))).addValue("limit", 500));
+
+        assertThat((BigDecimal) selected.get("price_web_search_call")).as("wildcard row as of the event")
+                .isEqualByComparingTo("0.03");
+        assertThat((BigDecimal) selected.get("price_web_fetch_call")).isEqualByComparingTo("0.07");
+
+        // Fetching is not writing: this round leaves the frozen per-call columns
+        // NULL (they are absent from DIMENSIONS, classify, baseCost and UPDATE_ROW).
+        backfill();
+        Map<String, Object> stamped = jdbc.queryForMap("""
+                SELECT price_web_search_call, price_web_fetch_call
+                  FROM usage_event WHERE tenant_id = :tenantId AND model_id = :modelId
+                """, new MapSqlParameterSource("tenantId", TENANT).addValue("modelId", MODEL));
+        assertThat(stamped.get("price_web_search_call")).isNull();
+        assertThat(stamped.get("price_web_fetch_call")).isNull();
     }
 
     @Test
@@ -579,6 +613,49 @@ class UsagePriceBackfillIntegrationTest {
                         .addValue("unitPrice", new BigDecimal(unitPrice))
                         .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom))
                         .addValue("tierFrom", tierFrom).addValue("tierTo", tierTo));
+    }
+
+    /**
+     * A product-level per-call row — wildcard model, {@code PER_CALL}, flat, manual
+     * — the only shape V83 allows for {@code WEB_SEARCH_CALL} /
+     * {@code WEB_FETCH_CALL}.
+     */
+    private void priceWildcardPerCall(String dimension, Instant effectiveFrom, String unitPrice) {
+        jdbc.update("""
+                INSERT INTO price_snapshot
+                    (id, provider_product_id, model_id, price_dimension, price_unit, currency, unit_price,
+                     effective_from, source)
+                VALUES (:id, :productId, '*', :dimension, 'PER_CALL', 'CNY', :unitPrice, :effectiveFrom, 'MANUAL')
+                """,
+                new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", PRODUCT)
+                        .addValue("dimension", dimension).addValue("unitPrice", new BigDecimal(unitPrice))
+                        .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom)));
+    }
+
+    private void seedEventWithToolCalls(String model, Instant occurredAt, long webSearchCalls, long webFetchCalls) {
+        jdbc.update("""
+                INSERT INTO usage_event (id, tenant_id, virtual_key_id, project_id, provider_product_id, model_id,
+                    gateway_request_id, input_tokens, output_tokens, web_search_calls, web_fetch_calls,
+                    is_complete, usage_missing, occurred_at)
+                VALUES (:id, :tenantId, :keyId, :projectId, :productId, :modelId,
+                    :requestId, 1000, 500, :webSearchCalls, :webFetchCalls, TRUE, FALSE, :occurredAt)
+                """,
+                new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", TENANT)
+                        .addValue("keyId", UUID.randomUUID()).addValue("projectId", UUID.randomUUID())
+                        .addValue("productId", PRODUCT).addValue("modelId", model).addValue("requestId", "gw-" + model)
+                        .addValue("webSearchCalls", webSearchCalls).addValue("webFetchCalls", webFetchCalls)
+                        .addValue("occurredAt", java.sql.Timestamp.from(occurredAt)));
+    }
+
+    /**
+     * The production batch statement. It is private because only {@link #backfill}
+     * may run it; a test that needs to observe the fetched-but-not-written per-call
+     * columns has to read it back rather than change production visibility.
+     */
+    private static String selectBatchSql() throws ReflectiveOperationException {
+        Field field = UsagePriceBackfillService.class.getDeclaredField("SELECT_BATCH");
+        field.setAccessible(true);
+        return (String) field.get(null);
     }
 
     private void seedEventWithInputTokens(String model, Instant occurredAt, long inputTokens) {

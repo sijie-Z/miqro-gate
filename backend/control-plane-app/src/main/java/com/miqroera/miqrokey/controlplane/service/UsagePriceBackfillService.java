@@ -101,6 +101,17 @@ public class UsagePriceBackfillService {
      * </p>
      *
      * <p>
+     * <b>Per-call dimensions (ADR-0028 D2).</b> The two per-call joins are
+     * product-level: they match the row's model or the wildcard {@code '*'} and
+     * order an exact model match first, then the usual
+     * {@code effective_from DESC, id DESC} tie-break. Per-call rows are always flat
+     * (V83 CHECK), so no band condition applies. This round only <em>fetches</em>
+     * these prices: they are not part of {@code DIMENSIONS}, {@code classify},
+     * {@code baseCost} or the update list yet — wiring them into the decision and
+     * the frozen columns is the next round's job.
+     * </p>
+     *
+     * <p>
      * <b>Cost.</b> The running sums are computed over the whole window on every
      * batch, so a window is scanned once per 500 stamped rows rather than once per
      * pass. That is the price of O(n log n) instead of a per-row correlated
@@ -147,6 +158,8 @@ public class UsagePriceBackfillService {
                    o.unit_price  AS price_output,
                    cr.unit_price AS price_cache_read,
                    cc.unit_price AS price_cache_creation,
+                   ws.unit_price AS price_web_search_call,
+                   wf.unit_price AS price_web_fetch_call,
                    COALESCE(i.currency, o.currency, cr.currency, cc.currency)                  AS price_currency,
                    COALESCE(i.source, o.source, cr.source, cc.source)                          AS price_source,
                    COALESCE(i.effective_from, o.effective_from, cr.effective_from,
@@ -204,6 +217,24 @@ public class UsagePriceBackfillService {
                                            (ps.tier_from_tokens IS NULL),
                                            ps.tier_from_tokens DESC NULLS LAST,
                                            ps.id DESC LIMIT 1) cc ON TRUE
+              LEFT JOIN LATERAL (SELECT ps.unit_price
+                                   FROM price_snapshot ps
+                                  WHERE ps.provider_product_id = t.provider_product_id
+                                    AND ps.model_id IN (t.model_id, '*')
+                                    AND ps.price_dimension = 'WEB_SEARCH_CALL'
+                                    AND ps.effective_from <= t.occurred_at
+                                  ORDER BY (ps.model_id = t.model_id) DESC,
+                                           ps.effective_from DESC,
+                                           ps.id DESC LIMIT 1) ws ON TRUE
+              LEFT JOIN LATERAL (SELECT ps.unit_price
+                                   FROM price_snapshot ps
+                                  WHERE ps.provider_product_id = t.provider_product_id
+                                    AND ps.model_id IN (t.model_id, '*')
+                                    AND ps.price_dimension = 'WEB_FETCH_CALL'
+                                    AND ps.effective_from <= t.occurred_at
+                                  ORDER BY (ps.model_id = t.model_id) DESC,
+                                           ps.effective_from DESC,
+                                           ps.id DESC LIMIT 1) wf ON TRUE
             """;
 
     /**

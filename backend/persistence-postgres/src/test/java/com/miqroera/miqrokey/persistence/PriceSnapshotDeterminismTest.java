@@ -176,6 +176,63 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
         assertThat(viaSql).isEqualByComparingTo(new BigDecimal("2.00"));
     }
 
+    /**
+     * Per-call rows need their own ids: the INPUT fixture already owns
+     * {@code …a1/a2}.
+     */
+    private static final UUID PER_CALL_LOWER_ID = UUID.fromString("00000000-0000-0000-0000-0000000000b1");
+    private static final UUID PER_CALL_HIGHER_ID = UUID.fromString("00000000-0000-0000-0000-0000000000b2");
+
+    @Test
+    @DisplayName("a product-level wildcard per-call row serves a concrete model lookup")
+    void perCallWildcardServesAConcreteModel() {
+        Instant at = SAME_EFFECTIVE_FROM.plusSeconds(60);
+        insertPerCallWildcard(PER_CALL_LOWER_ID, "0.03", SAME_EFFECTIVE_FROM);
+        insertPerCallWildcard(PER_CALL_HIGHER_ID, "0.05", SAME_EFFECTIVE_FROM);
+
+        // The caller asks for the model the event actually used; the price is the
+        // product-level wildcard row (ADR-0028 D2).
+        PriceSnapshot viaRepository = repository.findLatestAt(product, MODEL, PriceDimension.WEB_SEARCH_CALL, at)
+                .orElseThrow();
+        assertThat(viaRepository.modelId()).isEqualTo("*");
+        assertThat(viaRepository.priceUnit()).isEqualTo(PriceSnapshot.PER_CALL);
+        // The id tie-break still applies among wildcard rows sharing effective_from.
+        assertThat(viaRepository.unitPrice()).isEqualByComparingTo(new BigDecimal("0.05"));
+
+        String sql = "SELECT "
+                + PriceSnapshotSql.asOfUnitPrice(PriceDimension.WEB_SEARCH_CALL, ":productId", ":modelId", ":at")
+                + " AS unit_price";
+        BigDecimal viaSql = jdbc.queryForObject(sql, new MapSqlParameterSource("productId", product)
+                .addValue("modelId", MODEL).addValue("at", java.sql.Timestamp.from(at)), BigDecimal.class);
+        assertThat(viaSql).as("helper and repository must pick the same wildcard row").isEqualByComparingTo("0.05");
+
+        // Asking for the wildcard directly resolves to the same row.
+        BigDecimal viaWildcard = repository.findLatestAt(product, "*", PriceDimension.WEB_SEARCH_CALL, at)
+                .map(PriceSnapshot::unitPrice).orElseThrow();
+        assertThat(viaWildcard).isEqualByComparingTo(new BigDecimal("0.05"));
+    }
+
+    @Test
+    @DisplayName("a wildcard per-call row never leaks into a token dimension lookup")
+    void wildcardPerCallDoesNotChangeTokenLookups() {
+        Instant at = SAME_EFFECTIVE_FROM.plusSeconds(60);
+        // A per-call wildcard row effective at the same instant, with a wildly
+        // different number: if the wildcard leaked into token matching, this is what
+        // the token lookup would return.
+        insertPerCallWildcard(UUID.fromString("00000000-0000-0000-0000-0000000000b3"), "9.99", SAME_EFFECTIVE_FROM);
+
+        BigDecimal viaRepository = repository.findLatestAt(product, MODEL, PriceDimension.INPUT, at)
+                .map(PriceSnapshot::unitPrice).orElseThrow();
+        assertThat(viaRepository).as("token lookup keeps resolving the exact INPUT row")
+                .isEqualByComparingTo(new BigDecimal("2.00"));
+
+        String sql = "SELECT " + PriceSnapshotSql.asOfUnitPrice(PriceDimension.INPUT, ":productId", ":modelId", ":at")
+                + " AS unit_price";
+        BigDecimal viaSql = jdbc.queryForObject(sql, new MapSqlParameterSource("productId", product)
+                .addValue("modelId", MODEL).addValue("at", java.sql.Timestamp.from(at)), BigDecimal.class);
+        assertThat(viaSql).isEqualByComparingTo(new BigDecimal("2.00"));
+    }
+
     private void insertPrice(UUID id, String unitPrice) {
         insertPrice(id, unitPrice, SAME_EFFECTIVE_FROM);
     }
@@ -187,6 +244,24 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
                 VALUES (:id, :productId, :modelId, 'INPUT', 'CNY', :unitPrice, :effectiveFrom, 'MANUAL')
                 """,
                 new MapSqlParameterSource("id", id).addValue("productId", product).addValue("modelId", MODEL)
+                        .addValue("unitPrice", new BigDecimal(unitPrice))
+                        .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom)));
+    }
+
+    /**
+     * A product-level per-call row: wildcard model, {@code PER_CALL}, flat, manual
+     * — the only shape V83 allows for {@code WEB_SEARCH_CALL} /
+     * {@code WEB_FETCH_CALL}.
+     */
+    private void insertPerCallWildcard(UUID id, String unitPrice, Instant effectiveFrom) {
+        jdbc.update("""
+                INSERT INTO price_snapshot
+                    (id, provider_product_id, model_id, price_dimension, price_unit, currency, unit_price,
+                     effective_from, source)
+                VALUES (:id, :productId, '*', 'WEB_SEARCH_CALL', 'PER_CALL', 'CNY', :unitPrice, :effectiveFrom,
+                        'MANUAL')
+                """,
+                new MapSqlParameterSource("id", id).addValue("productId", product)
                         .addValue("unitPrice", new BigDecimal(unitPrice))
                         .addValue("effectiveFrom", java.sql.Timestamp.from(effectiveFrom)));
     }
