@@ -221,7 +221,7 @@ class SseUsageObserverTest {
         observer.wrap(Flux.just(buffer)).blockLast();
 
         assertThat(observer.getObservations()).containsExactly(
-                new SseUsageObserver.UsageObservation(10L, 5L, null, null, null, null, null, null, 2L));
+                new SseUsageObserver.UsageObservation(10L, 5L, null, null, null, null, null, null, 2L, 2L, null));
     }
 
     @Test
@@ -270,6 +270,69 @@ class SseUsageObserverTest {
                     obs.completionTokens(), obs.totalTokens(), obs.reasoningTokens(), obs.serverToolCalls()));
         }
         assertThat(merged.serverToolCalls()).as("cumulative total, not 1 + 3").isEqualTo(3L);
+    }
+
+    @Test
+    @DisplayName("keeps an unreported per-kind counter null instead of zero")
+    void keepsUnreportedPerKindCounterNull() throws Exception {
+        // ADR-0028 D4: the object exists but reports only web_search_requests.
+        // web_fetch_calls must be NULL (not reported), never 0 (reported zero).
+        byte[] json = "{\"usage\":{\"server_tool_use\":{\"web_search_requests\":1}}}"
+                .getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
+
+        assertThat(bucket.webSearchCalls()).isEqualTo(1L);
+        assertThat(bucket.webFetchCalls()).as("a missing kind is not a reported zero").isNull();
+        assertThat(bucket.serverToolCalls()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("keeps both per-kind counters separately while the total is their sum")
+    void keepsBothPerKindCounters() throws Exception {
+        byte[] json = ("{\"usage\":{\"server_tool_use\":{"
+                + "\"web_search_requests\":1,\"web_fetch_requests\":3}}}").getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
+
+        assertThat(bucket.webSearchCalls()).isEqualTo(1L);
+        assertThat(bucket.webFetchCalls()).isEqualTo(3L);
+        assertThat(bucket.serverToolCalls()).isEqualTo(4L);
+    }
+
+    @Test
+    @DisplayName("a missing server_tool_use leaves both per-kind counters null")
+    void missingServerToolUseLeavesPerKindCountersNull() throws Exception {
+        byte[] json = "{\"usage\":{\"input_tokens\":10}}".getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
+
+        assertThat(bucket.webSearchCalls()).isNull();
+        assertThat(bucket.webFetchCalls()).isNull();
+    }
+
+    @Test
+    @DisplayName("multi-frame per-kind counters take the last cumulative frame, not a sum")
+    void perKindCountersTakeLastFrame() {
+        String sse = "data: {\"usage\":{\"server_tool_use\":{\"web_search_requests\":1,"
+                + "\"web_fetch_requests\":2}}}\r\n\r\n"
+                + "data: {\"usage\":{\"server_tool_use\":{\"web_search_requests\":3,"
+                + "\"web_fetch_requests\":5}}}\r\n\r\n";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        TokenBucket merged = TokenBucket.EMPTY;
+        for (SseUsageObserver.UsageObservation obs : observer.getObservations()) {
+            merged = merged.overlay(new TokenBucket(obs.inputTokens(), obs.outputTokens(),
+                    obs.cacheCreationInputTokens(), obs.cacheReadInputTokens(), obs.promptTokens(),
+                    obs.completionTokens(), obs.totalTokens(), obs.reasoningTokens(), obs.serverToolCalls(),
+                    obs.webSearchCalls(), obs.webFetchCalls()));
+        }
+
+        assertThat(merged.webSearchCalls()).as("cumulative 3, not 1 + 3").isEqualTo(3L);
+        assertThat(merged.webFetchCalls()).as("cumulative 5, not 2 + 5").isEqualTo(5L);
+        assertThat(merged.serverToolCalls()).isEqualTo(8L);
     }
 
     @Test

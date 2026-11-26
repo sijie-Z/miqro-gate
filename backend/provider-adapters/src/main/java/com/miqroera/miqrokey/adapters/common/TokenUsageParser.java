@@ -73,7 +73,8 @@ public final class TokenUsageParser {
         Long cacheCreation = longValue(usage, "cache_creation_input_tokens");
         Long prompt = longValue(usage, "prompt_tokens");
         Long completion = longValue(usage, "completion_tokens");
-        Long serverToolCalls = serverToolCalls(usage);
+        ServerToolUse serverToolUse = serverToolUse(usage);
+        Long serverToolCalls = serverToolUse.totalCalls();
         // OpenAI-family cache reads (#767), Anthropic-standard names first:
         // Responses' input_tokens_details, Chat/GLM's prompt_tokens_details, then
         // DeepSeek's flat prompt_cache_hit_tokens.
@@ -121,7 +122,8 @@ public final class TokenUsageParser {
         }
         return Optional.of(new UsageObservation(modelId != null && !modelId.isBlank() ? modelId : "unknown",
                 prompt != null ? prompt : input, completion != null ? completion : output, cacheRead, cacheCreation,
-                null, null, null, UsageSource.PROVIDER_RESPONSE, 1.0, serverToolCalls));
+                null, null, null, UsageSource.PROVIDER_RESPONSE, 1.0, serverToolCalls,
+                serverToolUse.webSearchCalls(), serverToolUse.webFetchCalls()));
     }
 
     /** Parses a provider response body (OpenAI or Anthropic entry shape). */
@@ -148,14 +150,20 @@ public final class TokenUsageParser {
     }
 
     /**
-     * Sums the numeric counters under {@code usage.server_tool_use}. The object is
-     * absent for providers (and responses) that do not use provider-side tools;
-     * that stays {@code null}, distinct from a reported zero.
+     * Reads the server-tool counters under {@code usage.server_tool_use}: each
+     * named counter individually plus their numeric sum (ADR-0028 D4).
+     *
+     * <p>
+     * The object is absent for providers (and responses) that do not use
+     * provider-side tools; that stays {@code null}, distinct from a reported zero.
+     * An object that reports only {@code web_search_requests} leaves
+     * {@code webFetchCalls} null rather than inventing a zero.
+     * </p>
      */
-    private static Long serverToolCalls(JsonNode usage) {
+    private static ServerToolUse serverToolUse(JsonNode usage) {
         JsonNode serverToolUse = usage.get("server_tool_use");
         if (serverToolUse == null || !serverToolUse.isObject()) {
-            return null;
+            return ServerToolUse.NONE;
         }
         long total = 0;
         boolean reported = false;
@@ -166,6 +174,13 @@ public final class TokenUsageParser {
                 reported = true;
             }
         }
-        return reported ? total : null;
+        return new ServerToolUse(reported ? total : null, longValue(serverToolUse, "web_search_requests"),
+                longValue(serverToolUse, "web_fetch_requests"));
+    }
+
+    /** The three server-tool facts read from one usage object (all nullable). */
+    private record ServerToolUse(Long totalCalls, Long webSearchCalls, Long webFetchCalls) {
+
+        private static final ServerToolUse NONE = new ServerToolUse(null, null, null);
     }
 }

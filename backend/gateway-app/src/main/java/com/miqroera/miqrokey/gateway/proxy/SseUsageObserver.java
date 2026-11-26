@@ -416,9 +416,11 @@ public final class SseUsageObserver {
                 }
             }
 
+            ServerToolUse serverToolUse = serverToolUse(usage);
             return new TokenBucket(inputTokens, longValue(usage, "output_tokens"), cacheCreation, cacheRead,
                     promptTokens, longValue(usage, "completion_tokens"), longValue(usage, "total_tokens"),
-                    reasoningTokens, serverToolCalls(usage));
+                    reasoningTokens, serverToolUse.totalCalls(), serverToolUse.webSearchCalls(),
+                    serverToolUse.webFetchCalls());
         } catch (Exception ignored) {
             // Observation must never affect or expose the proxied response.
             log.debug("Usage metadata could not be parsed");
@@ -432,22 +434,29 @@ public final class SseUsageObserver {
     }
 
     /**
-     * Total provider-side tool invocations reported under
-     * {@code usage.server_tool_use}.
+     * Provider-side tool counters reported under {@code usage.server_tool_use}.
      *
      * <p>
      * Anthropic reports server tools there as named counters (today
-     * {@code web_search_requests}, possibly {@code web_fetch_requests} later). All
-     * numeric counters are summed into one "total calls" fact; non-numeric entries
-     * are ignored. A missing {@code server_tool_use} object — or one with no
-     * numeric counters — stays {@code null}: the provider did not report a count,
-     * which is not the same fact as reporting zero.
+     * {@code web_search_requests} and {@code web_fetch_requests}). Each named
+     * counter is kept <b>individually</b>, and the numeric counters are also
+     * summed into one "total calls" fact (ADR-0028 D4: the total is the
+     * completeness witness for tool kinds we do not recognise). Non-numeric
+     * entries are ignored by the sum; a named counter that is missing or
+     * non-numeric stays {@code null}, which is "not reported", not zero.
+     * </p>
+     *
+     * <p>
+     * A missing {@code server_tool_use} object — or one with no numeric counters —
+     * yields three nulls: the provider did not report a count, which is not the
+     * same fact as reporting zero. An object that contains only
+     * {@code web_search_requests} deliberately leaves {@code webFetchCalls} null.
      * </p>
      */
-    private static Long serverToolCalls(JsonNode usage) {
+    private static ServerToolUse serverToolUse(JsonNode usage) {
         JsonNode serverToolUse = usage.get("server_tool_use");
         if (serverToolUse == null || !serverToolUse.isObject()) {
-            return null;
+            return ServerToolUse.NONE;
         }
         long total = 0;
         boolean reported = false;
@@ -458,7 +467,14 @@ public final class SseUsageObserver {
                 reported = true;
             }
         }
-        return reported ? total : null;
+        return new ServerToolUse(reported ? total : null, longValue(serverToolUse, "web_search_requests"),
+                longValue(serverToolUse, "web_fetch_requests"));
+    }
+
+    /** The three server-tool facts read from one usage object (all nullable). */
+    private record ServerToolUse(Long totalCalls, Long webSearchCalls, Long webFetchCalls) {
+
+        private static final ServerToolUse NONE = new ServerToolUse(null, null, null);
     }
 
     /** A numeric field inside a nested usage object ({@code *_tokens_details}). */
@@ -474,7 +490,7 @@ public final class SseUsageObserver {
         return observations.stream()
                 .map(b -> new UsageObservation(b.inputTokens(), b.outputTokens(), b.cacheCreationInputTokens(),
                         b.cacheReadInputTokens(), b.promptTokens(), b.completionTokens(), b.totalTokens(),
-                        b.reasoningTokens(), b.serverToolCalls()))
+                        b.reasoningTokens(), b.serverToolCalls(), b.webSearchCalls(), b.webFetchCalls()))
                 .toList();
     }
 
@@ -493,21 +509,30 @@ public final class SseUsageObserver {
      * {@code total_tokens}, {@code reasoning_tokens} (via
      * {@code completion_tokens_details})</li>
      * <li>Anthropic server tools: {@code serverToolCalls}, the sum of the numeric
-     * counters under {@code usage.server_tool_use} ({@code null} when the provider
-     * did not report that object)</li>
+     * counters under {@code usage.server_tool_use}; {@code webSearchCalls} /
+     * {@code webFetchCalls}, the same object's named counters kept individually
+     * (each {@code null} when the provider did not report that counter)</li>
      * </ul>
      * </p>
      */
     public record UsageObservation(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens,
             Long cacheReadInputTokens, Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens,
-            Long serverToolCalls) {
+            Long serverToolCalls, Long webSearchCalls, Long webFetchCalls) {
+
+        /** Observation without the per-kind server-tool counters ({@code null} = unknown). */
+        public UsageObservation(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens,
+                Long cacheReadInputTokens, Long promptTokens, Long completionTokens, Long totalTokens,
+                Long reasoningTokens, Long serverToolCalls) {
+            this(inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, promptTokens,
+                    completionTokens, totalTokens, reasoningTokens, serverToolCalls, null, null);
+        }
 
         /** Observation without provider-side tool counters ({@code null} = unknown). */
         public UsageObservation(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens,
                 Long cacheReadInputTokens, Long promptTokens, Long completionTokens, Long totalTokens,
                 Long reasoningTokens) {
             this(inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, promptTokens,
-                    completionTokens, totalTokens, reasoningTokens, null);
+                    completionTokens, totalTokens, reasoningTokens, null, null, null);
         }
     }
 }

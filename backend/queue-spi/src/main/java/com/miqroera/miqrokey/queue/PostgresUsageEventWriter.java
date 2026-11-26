@@ -101,6 +101,8 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     .addValue("totalTokens", e.tokens() != null ? e.tokens().totalTokens() : null)
                     .addValue("reasoningTokens", e.tokens() != null ? e.tokens().reasoningTokens() : null)
                     .addValue("serverToolCalls", e.tokens() != null ? e.tokens().serverToolCalls() : null)
+                    .addValue("webSearchCalls", e.tokens() != null ? e.tokens().webSearchCalls() : null)
+                    .addValue("webFetchCalls", e.tokens() != null ? e.tokens().webFetchCalls() : null)
                     .addValue("latencyMs", e.latencyMs()).addValue("upstreamStatusCode", e.upstreamStatusCode())
                     .addValue("cacheKey", e.cacheKey()).addValue("isComplete", e.isComplete())
                     .addValue("usageMissing", e.usageMissing()).addValue("gatewayRequestId", e.gatewayRequestId())
@@ -132,6 +134,7 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     provider_product_id, credential_id, model_id, cache_level,
                     input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens,
                     prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, server_tool_calls,
+                    web_search_calls, web_fetch_calls,
                     latency_ms, upstream_status_code, cache_key, is_complete, usage_missing,
                     gateway_request_id, client_ip, occurred_at,
                     session_id, activity_id, claimed_project_id, resolution_status, resolution_candidates,
@@ -140,6 +143,7 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     :modelId, :cacheLevel,
                     :inputTokens, :outputTokens, :cacheCreation, :cacheRead,
                     :promptTokens, :completionTokens, :totalTokens, :reasoningTokens, :serverToolCalls,
+                    :webSearchCalls, :webFetchCalls,
                     :latencyMs, :upstreamStatusCode, :cacheKey, :isComplete, :usageMissing,
                     :gatewayRequestId, :clientIp, :occurredAt,
                     :sessionId, :activityId, :claimedProjectId, :resolutionStatus, :resolutionCandidates,
@@ -272,7 +276,8 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     .addValue("upstreamRequestId", null).addValue("retryCount", 0).addValue("inputTokens", null)
                     .addValue("outputTokens", null).addValue("cacheCreation", null).addValue("cacheRead", null)
                     .addValue("promptTokens", null).addValue("completionTokens", null).addValue("totalTokens", null)
-                    .addValue("reasoningTokens", null).addValue("serverToolCalls", null).addValue("usageMissing", false)
+                    .addValue("reasoningTokens", null).addValue("serverToolCalls", null)
+                    .addValue("webSearchCalls", null).addValue("webFetchCalls", null).addValue("usageMissing", false)
                     .addValue("finalizedAt", null));
         }
         jdbc.batchUpdate("""
@@ -283,13 +288,15 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     http_status, client_cancelled, partial_response, retry_count,
                     input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens,
                     prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, server_tool_calls,
+                    web_search_calls, web_fetch_calls,
                     usage_missing, finalized_at)
                 VALUES (:startedAt, :id, :gatewayRequestId, :tenantId, :userId, :projectId, :virtualKeyId,
                     :providerId, :productId, :credentialId, :modelId, :wireProtocol, :streaming, :status,
                     :upstreamRequestId, :firstByteAt, :completedAt, :durationMs, :ttfbMs, :httpStatus,
                     :clientCancelled, :partialResponse, :retryCount,
                     :inputTokens, :outputTokens, :cacheCreation, :cacheRead, :promptTokens, :completionTokens,
-                    :totalTokens, :reasoningTokens, :serverToolCalls, :usageMissing, :finalizedAt)
+                    :totalTokens, :reasoningTokens, :serverToolCalls, :webSearchCalls, :webFetchCalls,
+                    :usageMissing, :finalizedAt)
                 ON CONFLICT (started_at, gateway_request_id) DO NOTHING
                 """, params.toArray(new MapSqlParameterSource[0]));
     }
@@ -322,6 +329,8 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     .addValue("totalTokens", tokens != null ? tokens.totalTokens() : null)
                     .addValue("reasoningTokens", tokens != null ? tokens.reasoningTokens() : null)
                     .addValue("serverToolCalls", tokens != null ? tokens.serverToolCalls() : null)
+                    .addValue("webSearchCalls", tokens != null ? tokens.webSearchCalls() : null)
+                    .addValue("webFetchCalls", tokens != null ? tokens.webFetchCalls() : null)
                     .addValue("usageMissing", e.usageMissing())
                     .addValue("finalizedAt", timestampOrNull(e.completedAt())));
         }
@@ -333,13 +342,15 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     http_status, client_cancelled, partial_response, retry_count,
                     input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens,
                     prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, server_tool_calls,
+                    web_search_calls, web_fetch_calls,
                     usage_missing, finalized_at)
                 VALUES (:startedAt, :id, :gatewayRequestId, :tenantId, :userId, :projectId, :virtualKeyId,
                     :providerId, :productId, :credentialId, :modelId, :wireProtocol, :streaming, :status,
                     :upstreamRequestId, :firstByteAt, :completedAt, :durationMs, :ttfbMs, :httpStatus,
                     :clientCancelled, :partialResponse, :retryCount,
                     :inputTokens, :outputTokens, :cacheCreation, :cacheRead, :promptTokens, :completionTokens,
-                    :totalTokens, :reasoningTokens, :serverToolCalls, :usageMissing, :finalizedAt)
+                    :totalTokens, :reasoningTokens, :serverToolCalls, :webSearchCalls, :webFetchCalls,
+                    :usageMissing, :finalizedAt)
                 ON CONFLICT (started_at, gateway_request_id) DO UPDATE SET
                     upstream_request_id = EXCLUDED.upstream_request_id,
                     first_byte_at = EXCLUDED.first_byte_at,
@@ -360,6 +371,8 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     total_tokens = EXCLUDED.total_tokens,
                     reasoning_tokens = EXCLUDED.reasoning_tokens,
                     server_tool_calls = EXCLUDED.server_tool_calls,
+                    web_search_calls = EXCLUDED.web_search_calls,
+                    web_fetch_calls = EXCLUDED.web_fetch_calls,
                     usage_missing = EXCLUDED.usage_missing,
                     finalized_at = EXCLUDED.finalized_at
                 WHERE request_usage_records.request_status = 'IN_FLIGHT'
