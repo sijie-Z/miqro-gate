@@ -41,7 +41,8 @@ public class ProviderClientConfig {
      * instances; see {@link ProviderClientFactory}.
      */
     @Bean
-    public ProviderClientFactory providerClientFactory(UpstreamTargetValidator controlPlaneTargetValidator,
+    public ProviderClientFactory providerClientFactory(
+            @org.springframework.beans.factory.annotation.Qualifier("controlPlaneTargetValidator") UpstreamTargetValidator controlPlaneTargetValidator,
             ProviderClientProperties properties) {
         return new ProviderClientFactory(controlPlaneTargetValidator, properties);
     }

@@ -93,6 +93,7 @@ class AlertDeliveryStalledResponseBodyIntegrationTest {
         registry.add("miqrokey.bootstrap-secret-file", () -> BootstrapHelper.secretFile().toAbsolutePath().toString());
         // The receiver runs on loopback.
         registry.add("miqrokey.control.provider-client.allowed-cidrs", () -> "127.0.0.0/8");
+        registry.add("miqrokey.control.webhook.allowed-cidrs", () -> "127.0.0.0/8");
         // Slow the scheduled evaluator so the test drives evaluation explicitly.
         registry.add("miqrokey.alerts.evaluation-interval-ms", () -> "3600000");
     }

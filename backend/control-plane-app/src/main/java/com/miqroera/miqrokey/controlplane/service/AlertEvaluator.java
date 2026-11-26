@@ -15,7 +15,7 @@ import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.YearMonth;
-import java.time.temporal.ChronoUnit;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -112,15 +112,18 @@ public class AlertEvaluator {
         if (value == null || value.compareTo(rule.threshold()) < 0) {
             return;
         }
-        // Scoped watermarks dedupe per reset window, not per hour: budgets are
-        // monthly, quota rules reset daily/weekly/monthly. The other metrics
-        // dedupe per (rule, hour) as before.
+        // Scoped watermarks dedupe per reset window, not per configured interval:
+        // budgets are monthly and quota rules reset daily/weekly/monthly, so a
+        // per-minute bucket would fire the same budget every few minutes. The other
+        // metrics honour the rule's own `dedupeMinutes` — it is stored, validated and
+        // documented, and for a long time the evaluator ignored it and always used a
+        // one-hour bucket, so an operator who set 5 or 1440 silently got 60.
         String dedupeKey;
         switch (rule.type()) {
             case "BUDGET_THRESHOLD" -> dedupeKey = "BUDGET_THRESHOLD:" + YearMonth.now();
             case "QUOTA_THRESHOLD" ->
                 dedupeKey = "QUOTA_THRESHOLD:" + quotaWindowEpoch(rule.tenantId(), rule.scopeJson());
-            default -> dedupeKey = rule.type() + ":" + Instant.now().truncatedTo(ChronoUnit.HOURS);
+            default -> dedupeKey = rule.type() + ":" + dedupeBucket(Instant.now(), rule.dedupeMinutes());
         }
         UUID eventId = UUID.randomUUID();
         Instant now = Instant.now();
@@ -260,6 +263,26 @@ public class AlertEvaluator {
     private long quotaWindowEpoch(UUID tenantId, String scopeJson) {
         com.miqroera.miqrokey.controlplane.dto.QuotaRuleView view = quotaRuleView(tenantId, scopeJson);
         return view == null ? 0L : view.windowFrom().toEpochMilli();
+    }
+
+    /**
+     * Floor {@code now} to the start of its {@code dedupeMinutes}-long bucket,
+     * expressed as an epoch second. Bucketing on the epoch rather than on
+     * wall-clock fields keeps the key stable across restarts and DST, and makes a
+     * bucket boundary a fixed instant rather than "whenever the local calendar
+     * rolled".
+     *
+     * <p>
+     * A day divides evenly into any minute count up to 1440, so the common choices
+     * (5, 15, 60, 1440) land on tidy boundaries; an odd interval is still exact, it
+     * just does not align with midnight.
+     * </p>
+     */
+    static long dedupeBucket(Instant now, int dedupeMinutes) {
+        long unitSeconds = Math.max(1L, (long) dedupeMinutes) * 60L;
+        long epochSecond = now.getEpochSecond();
+        // Floor, not truncation: a pre-1970 instant must not round toward zero.
+        return Math.floorDiv(epochSecond, unitSeconds) * unitSeconds;
     }
 
     private com.miqroera.miqrokey.controlplane.dto.QuotaRuleView quotaRuleView(UUID tenantId, String scopeJson) {

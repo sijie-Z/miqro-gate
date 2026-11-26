@@ -198,7 +198,7 @@ public class AuditEventReadService {
             csv.append(quote(row.targetType())).append(',');
             csv.append(quote(row.targetId() == null ? "" : row.targetId().toString())).append(',');
             csv.append(quote(row.actorId() == null ? "" : row.actorId().toString())).append(',');
-            csv.append(quote(row.changeSummary())).append(',');
+            csv.append(quote(boundedSummary(row.changeSummary()))).append(',');
             csv.append(row.chainPosition()).append('\n');
         }
         return new ExportResult(csv.toString(), truncated);
@@ -241,6 +241,28 @@ public class AuditEventReadService {
      * break.
      */
     /** Package-private for the formula-guard unit test (#430). */
+    /**
+     * A bound on the per-cell text of an exported {@code change_summary}.
+     *
+     * <p>
+     * The column is {@code jsonb}, so its width is bounded only by what a caller
+     * put there — a resource name, a config blob, anything an audit caller chose to
+     * summarize. At {@link #MAX_EXPORT_ROWS} rows an unbounded cell is enough to
+     * exhaust the heap while {@code StringBuilder} grows, which is exactly the
+     * shape the streaming fixes (#1023/#1403) removed elsewhere. The stored row is
+     * untouched; only the export cell is cut, and the cut is marked so a reader
+     * knows the text continues (rather than silently reading a shorter summary).
+     * </p>
+     */
+    static final int MAX_EXPORT_SUMMARY_CHARS = 4_096;
+
+    static String boundedSummary(String summary) {
+        if (summary == null || summary.length() <= MAX_EXPORT_SUMMARY_CHARS) {
+            return summary;
+        }
+        return summary.substring(0, MAX_EXPORT_SUMMARY_CHARS) + "…[truncated]";
+    }
+
     static String quote(String value) {
         if (value == null) {
             return "";

@@ -66,6 +66,7 @@ class ModelApprovalNotificationApiIntegrationTest {
         registry.add("miqrokey.gateway-base-url", () -> "https://gateway.test.internal");
         // The mock receiver runs on loopback (webhook delivery re-validates the URL).
         registry.add("miqrokey.control.provider-client.allowed-cidrs", () -> "127.0.0.0/8");
+        registry.add("miqrokey.control.webhook.allowed-cidrs", () -> "127.0.0.0/8");
         // Slow the scheduled evaluator so nothing races the event-driven fires.
         registry.add("miqrokey.alerts.evaluation-interval-ms", () -> "3600000");
         // MODEL_AUTO skips the review queue (submit fires SUBMITTED + APPROVED).

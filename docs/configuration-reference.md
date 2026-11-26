@@ -180,7 +180,8 @@ miqrokey.crypto.hmac.versions[v2]: /etc/miqrokey/keys/vk-hmac-v2.key
 | `MIQROKEY_USAGE_PRICE_RECONCILE_CYCLE_MS` | `900000` | 调和周期（`miqrokey.usage.price-reconcile.cycle-ms`，fixedDelay 15 分钟——上一轮结束后计时）；首轮延迟 `MIQROKEY_USAGE_PRICE_RECONCILE_INITIAL_DELAY_MS` 默认 `120000`（2 分钟，等应用就绪再开跑） |
 | `MIQROKEY_MCP_SSE_REAP_CYCLE_MS` | `30000` | 入站 MCP SSE 会话空闲回收扫描周期（`miqrokey.mcp.sse.reap-cycle-ms`，#356）：空闲 5 分钟的会话由网关切流；容量上限 256 |
 | `MIQROKEY_CLEANUP_EXPIRED_SWEEP_MS` | `3600000` | 过期记录 GC 固定延迟（F06，`@Scheduled`）：回收下载窗口已过的导出产物、确认窗口已过的删除请求，以及已过 `expires_at` 的登录会话（含已吊销行）；EXECUTED 删除记录与审计链永久保留，不入 GC |
-| `MIQROKEY_CONTROL_PROVIDER_CLIENT_ALLOWED_CIDRS` | 空 | 控制面 → 供应商调用的 SSRF 门控 allowlist（G4.2）：命中这些 CIDR 的目标豁免「非公网地址」与「明文 http」两道拒绝（配额刷新对接本地/内网供应商网关时配置，如 `127.0.0.0/8`）；空 = 仅接受 https + 公网地址 |
+| `MIQROKEY_CONTROL_PROVIDER_CLIENT_ALLOWED_CIDRS` | 空 | 控制面 → 供应商调用的 SSRF 门控 allowlist（G4.2）：命中这些 CIDR 的目标豁免「非公网地址」与「明文 http」两道拒绝（配额刷新对接本地/内网供应商网关时配置，如 `127.0.0.0/8`）；空 = 仅接受 https + 公网地址。**不影响 Webhook**——见下一项，这是两个独立的门 |
+| `MIQROKEY_CONTROL_WEBHOOK_ALLOWED_CIDRS` | 空 | **Webhook 端点**的 SSRF 门控 allowlist（`miqrokey.control.webhook.allowed-cidrs`）：语义与上一项相同，但**独立配置**。此前两者共用一个 bean，放宽 provider 白名单会连带放宽所有租户的 webhook 目标（含明文 localhost 与 `169.254.169.254`）；拆开后 webhook 保持「仅 https + 公网」的默认值，除非显式设置本项 |
 | `MIQROKEY_APPROVAL_WHITELIST_MODELS` | 空 | 模型审批白名单（逗号分隔的精确模型 ID）：用户申请命中白名单即自动批准并立即生效（写入授权 + 快照刷新），免管理员审批；空 = 全部模型走人工审批 |
 | `MIQROKEY_CONTROL_ADMIN_IP_ALLOWLIST` | 空 | 管理门户来源 IP 白名单（F05，security §6，CIDR 逗号分隔如 `10.0.0.0/8,203.0.113.0/24`）：空 = 不限制（历史行为）；配置后门户面仅名单内来源可达（403 IP_NOT_ALLOWED），billing 通道与 bootstrap 豁免；非法 CIDR 启动失败 |
 | `MIQROKEY_CONTROL_ADMIN_TRUSTED_PROXIES` | 空 | 受信反向代理 CIDR（F05）：只有来自这些代理的 `X-Forwarded-For` 被采纳为真实客户端地址——直连来源无法伪造头绕过白名单 |

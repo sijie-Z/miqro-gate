@@ -121,6 +121,19 @@ public class UsageDeletionService {
                         .addValue("from", java.sql.Timestamp.from(deletion.periodFrom()))
                         .addValue("to", java.sql.Timestamp.from(deletion.periodTo())),
                 Long.class);
+        // Cache-hit facts describe the same requests from the same window, and the
+        // usage views merge them into the totals (`AdminUsageStatsService`,
+        // `UsageStatsService`). Leaving them behind meant a "deleted" window still
+        // reported every cache hit and its saved-token valuation — the operator saw
+        // the window shrink, not disappear. Deleted in the same transaction so a
+        // failure cannot leave the two facts disagreeing.
+        jdbc.update("""
+                DELETE FROM cache_hit_event WHERE tenant_id = :tenantId
+                  AND occurred_at >= :from AND occurred_at < :to
+                """,
+                new MapSqlParameterSource("tenantId", tenantId)
+                        .addValue("from", java.sql.Timestamp.from(deletion.periodFrom()))
+                        .addValue("to", java.sql.Timestamp.from(deletion.periodTo())));
         Instant now = Instant.now();
         int executed = jdbc.update("""
                 UPDATE usage_deletions

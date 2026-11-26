@@ -77,6 +77,7 @@ class AlertRuleConcurrentEditIntegrationTest {
         registry.add("miqrokey.bootstrap-secret-file",
                 () -> AdminProviderApiIntegrationTest.BootstrapHelper.secretFile().toAbsolutePath().toString());
         registry.add("miqrokey.control.provider-client.allowed-cidrs", () -> "127.0.0.0/8");
+        registry.add("miqrokey.control.webhook.allowed-cidrs", () -> "127.0.0.0/8");
         registry.add("miqrokey.alerts.evaluation-interval-ms", () -> "3600000");
     }
 

@@ -37,10 +37,13 @@ public class AdminAuditController {
 
     private final AuditEventReadService auditEvents;
     private final UserContext userContext;
+    private final com.miqroera.miqrokey.domain.service.AuditService auditService;
 
-    public AdminAuditController(AuditEventReadService auditEvents, UserContext userContext) {
+    public AdminAuditController(AuditEventReadService auditEvents, UserContext userContext,
+            com.miqroera.miqrokey.domain.service.AuditService auditService) {
         this.auditEvents = auditEvents;
         this.userContext = userContext;
+        this.auditService = auditService;
     }
 
     @GetMapping
@@ -59,6 +62,12 @@ public class AdminAuditController {
             @RequestParam(required = false) String from, @RequestParam(required = false) String to) throws IOException {
         ExportResult result = auditEvents.exportCsv(userContext.getUser().tenantId(),
                 new AuditFilters(action, targetType, actorId, parseInstant(from, "from"), parseInstant(to, "to")));
+        // "Who pulled the whole audit chain" is an insider signal — the other
+        // exports (retention log, reconciliation) already record theirs. Written
+        // AFTER the read so the event is not itself part of the slice it describes.
+        var admin = userContext.getUser();
+        auditService.record(admin.tenantId(), admin.id(), "AUDIT_EVENTS_EXPORT", "AUDIT_EVENT", null,
+                "{\"truncated\":" + result.truncated() + "}", null);
         writeCsv(response, result);
     }
 
