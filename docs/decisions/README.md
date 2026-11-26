@@ -41,6 +41,8 @@
 
 ## 待拍板（等一句话）
 
+- [ADR-0028：服务端工具调用的计价单位（per-call pricing）（Proposed，待所有者拍板）](0028-per-call-pricing.md)
+
 - [ADR-0026：速率限流（TPM/RPM）评估与决策留档（Proposed，待所有者拍板；选项 D「只告警」已作为观测一期交付：issue #706 / PR #1016，A/B/C 未动）](0026-rate-limiting-evaluation.md)
 
 - （非独立提案）ADR-0024 的二期选项 C/D/E：正文已「部分 Accepted」，二期未拍板——按文件 §3 的触发条件、等一期观察数据支持。
