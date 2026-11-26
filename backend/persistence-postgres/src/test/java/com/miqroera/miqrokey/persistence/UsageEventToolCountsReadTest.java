@@ -100,11 +100,10 @@ class UsageEventToolCountsReadTest extends AbstractPostgresTest {
                 VALUES (:id, :tenantId, :keyId, :projectId, :productId, 'read-back-model',
                     :requestId, 10, TRUE, FALSE, now(), :serverToolCalls, :webSearchCalls, :webFetchCalls)
                 """,
-                new MapSqlParameterSource("id", id).addValue("tenantId", TENANT)
-                        .addValue("keyId", UUID.randomUUID()).addValue("projectId", UUID.randomUUID())
-                        .addValue("productId", UUID.randomUUID()).addValue("requestId", gatewayRequestId)
-                        .addValue("serverToolCalls", serverToolCalls).addValue("webSearchCalls", webSearchCalls)
-                        .addValue("webFetchCalls", webFetchCalls));
+                new MapSqlParameterSource("id", id).addValue("tenantId", TENANT).addValue("keyId", UUID.randomUUID())
+                        .addValue("projectId", UUID.randomUUID()).addValue("productId", UUID.randomUUID())
+                        .addValue("requestId", gatewayRequestId).addValue("serverToolCalls", serverToolCalls)
+                        .addValue("webSearchCalls", webSearchCalls).addValue("webFetchCalls", webFetchCalls));
         return id;
     }
 

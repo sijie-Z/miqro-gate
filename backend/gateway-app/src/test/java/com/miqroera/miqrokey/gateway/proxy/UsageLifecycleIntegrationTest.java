@@ -341,8 +341,8 @@ class UsageLifecycleIntegrationTest {
                 .isEqualTo(3L);
         assertThat(((Number) lifecycle.get("web_search_calls")).longValue()).as("per-kind cumulative 3, not 1 + 3")
                 .isEqualTo(3L);
-        assertThat(lifecycle.get("web_fetch_calls"))
-                .as("the fixture never reports web_fetch_requests: NULL, not 0").isNull();
+        assertThat(lifecycle.get("web_fetch_calls")).as("the fixture never reports web_fetch_requests: NULL, not 0")
+                .isNull();
 
         Map<String, Object> usage = awaitUsageEventFor((String) lifecycle.get("gateway_request_id"));
         assertThat(usage).as("the observed fact must reach usage_event as well").isNotNull();

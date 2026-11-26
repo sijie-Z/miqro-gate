@@ -413,20 +413,24 @@ class MeUsageApiIntegrationTest {
 
         void insertPrices() {
             Instant effective = Instant.parse("2026-01-01T00:00:00Z");
-            jdbc.update("""
-                    INSERT INTO price_snapshot
-                        (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source,
-                         created_at)
-                    VALUES (:id, :productId, :model, 'INPUT', 'USD', 1.00, :effective, 'MANUAL', now())
-                    """, new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
-                    .addValue("model", MODEL).addValue("effective", Timestamp.from(effective)));
-            jdbc.update("""
-                    INSERT INTO price_snapshot
-                        (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source,
-                         created_at)
-                    VALUES (:id, :productId, :model, 'OUTPUT', 'USD', 2.00, :effective, 'MANUAL', now())
-                    """, new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
-                    .addValue("model", MODEL).addValue("effective", Timestamp.from(effective)));
+            jdbc.update(
+                    """
+                            INSERT INTO price_snapshot
+                                (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source,
+                                 created_at)
+                            VALUES (:id, :productId, :model, 'INPUT', 'USD', 1.00, :effective, 'MANUAL', now())
+                            """,
+                    new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
+                            .addValue("model", MODEL).addValue("effective", Timestamp.from(effective)));
+            jdbc.update(
+                    """
+                            INSERT INTO price_snapshot
+                                (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source,
+                                 created_at)
+                            VALUES (:id, :productId, :model, 'OUTPUT', 'USD', 2.00, :effective, 'MANUAL', now())
+                            """,
+                    new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
+                            .addValue("model", MODEL).addValue("effective", Timestamp.from(effective)));
         }
 
         void insertUsage(UUID keyId, String providerRequestId, long input, long output) {

@@ -73,15 +73,17 @@ class V83PriceDimensionMigrationTest extends AbstractPostgresTest {
     private UUID seedProviderAndProduct(String schema) {
         UUID provider = UUID.randomUUID();
         UUID product = UUID.randomUUID();
-        jdbc.update("INSERT INTO " + schema + ".providers (id, slug, display_name, status, version) "
-                + "VALUES (:id, :slug, 'V83 Provider', 'ACTIVE', 0)",
+        jdbc.update(
+                "INSERT INTO " + schema + ".providers (id, slug, display_name, status, version) "
+                        + "VALUES (:id, :slug, 'V83 Provider', 'ACTIVE', 0)",
                 new MapSqlParameterSource("id", provider).addValue("slug", "v83-" + provider));
-        jdbc.update("INSERT INTO " + schema + ".provider_products "
-                + "(id, provider_id, product_code, display_name, billing_mode, credential_topology, "
-                + "supported_wire_protocols, base_url_templates, auth_scheme, implementation_status, version) "
-                + "VALUES (:id, :providerId, :code, 'V83 Product', 'PAYG', 'SINGLE_SHARED', "
-                + "'[\"messages\"]', '[{\"url\":\"https://api.test.example\"}]', '{\"type\":\"bearer\"}', "
-                + "'VERIFIED', 0)",
+        jdbc.update(
+                "INSERT INTO " + schema + ".provider_products "
+                        + "(id, provider_id, product_code, display_name, billing_mode, credential_topology, "
+                        + "supported_wire_protocols, base_url_templates, auth_scheme, implementation_status, version) "
+                        + "VALUES (:id, :providerId, :code, 'V83 Product', 'PAYG', 'SINGLE_SHARED', "
+                        + "'[\"messages\"]', '[{\"url\":\"https://api.test.example\"}]', '{\"type\":\"bearer\"}', "
+                        + "'VERIFIED', 0)",
                 new MapSqlParameterSource("id", product).addValue("providerId", provider).addValue("code",
                         "v83-" + product));
         return product;
@@ -100,12 +102,11 @@ class V83PriceDimensionMigrationTest extends AbstractPostgresTest {
                 Integer.class);
         assertThat(applied).as("V83 must be recorded as successful").isEqualTo(1);
 
-        assertThat(columnNames("price_snapshot"))
-                .as("price_dimension renamed from token_type, price_unit added")
+        assertThat(columnNames("price_snapshot")).as("price_dimension renamed from token_type, price_unit added")
                 .contains("price_dimension", "price_unit").doesNotContain("token_type");
 
-        assertThat(columnNames("usage_event")).contains("web_search_calls", "web_fetch_calls",
-                "price_web_search_call", "price_web_fetch_call");
+        assertThat(columnNames("usage_event")).contains("web_search_calls", "web_fetch_calls", "price_web_search_call",
+                "price_web_fetch_call");
         assertThat(columnNames("request_usage_records")).contains("web_search_calls", "web_fetch_calls");
 
         for (String column : List.of("web_search_calls", "web_fetch_calls", "price_web_search_call",
@@ -134,15 +135,16 @@ class V83PriceDimensionMigrationTest extends AbstractPostgresTest {
             UUID productId = seedProviderAndProduct(schema);
 
             UUID legacyId = UUID.randomUUID();
-            jdbc.update("INSERT INTO " + schema + ".price_snapshot "
-                    + "(id, provider_product_id, model_id, token_type, currency, unit_price, source) "
-                    + "VALUES (:id, :productId, 'legacy-model', 'INPUT', 'CNY', 1.5, 'OFFICIAL')",
+            jdbc.update(
+                    "INSERT INTO " + schema + ".price_snapshot "
+                            + "(id, provider_product_id, model_id, token_type, currency, unit_price, source) "
+                            + "VALUES (:id, :productId, 'legacy-model', 'INPUT', 'CNY', 1.5, 'OFFICIAL')",
                     new MapSqlParameterSource("id", legacyId).addValue("productId", productId));
 
             migrateTo(schema, "83");
 
-            Map<String, Object> row = jdbc.getJdbcTemplate().queryForMap(
-                    "SELECT * FROM " + schema + ".price_snapshot WHERE id = ?", legacyId);
+            Map<String, Object> row = jdbc.getJdbcTemplate()
+                    .queryForMap("SELECT * FROM " + schema + ".price_snapshot WHERE id = ?", legacyId);
             assertThat(row.get("price_dimension")).as("dimension value survives the rename").isEqualTo("INPUT");
             assertThat(row.get("price_unit")).as("stock rows default to the only unit they ever meant")
                     .isEqualTo("PER_MILLION_TOKENS");
@@ -151,7 +153,8 @@ class V83PriceDimensionMigrationTest extends AbstractPostgresTest {
 
             String indexDef = jdbc.getJdbcTemplate().queryForObject(
                     "SELECT indexdef FROM pg_indexes WHERE schemaname = ? AND tablename = 'price_snapshot' "
-                            + "AND indexname = 'idx_price_snapshot_lookup'", String.class, schema);
+                            + "AND indexname = 'idx_price_snapshot_lookup'",
+                    String.class, schema);
             assertThat(indexDef).as("the V79 index follows the column rename").contains("price_dimension");
 
             assertThat(columnNames(schema, "request_usage_records"))
@@ -170,9 +173,10 @@ class V83PriceDimensionMigrationTest extends AbstractPostgresTest {
             migrateTo(schema, "82");
             UUID productId = seedProviderAndProduct(schema);
 
-            jdbc.update("INSERT INTO " + schema + ".price_snapshot "
-                    + "(id, provider_product_id, model_id, token_type, currency, unit_price, source) "
-                    + "VALUES (:id, :productId, '*', 'INPUT', 'CNY', 2, 'MANUAL')",
+            jdbc.update(
+                    "INSERT INTO " + schema + ".price_snapshot "
+                            + "(id, provider_product_id, model_id, token_type, currency, unit_price, source) "
+                            + "VALUES (:id, :productId, '*', 'INPUT', 'CNY', 2, 'MANUAL')",
                     new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId));
 
             assertThatThrownBy(() -> migrateTo(schema, "83"))
@@ -195,8 +199,9 @@ class V83PriceDimensionMigrationTest extends AbstractPostgresTest {
         private void seed() {
             providerId = UUID.randomUUID();
             productId = UUID.randomUUID();
-            jdbc.update("INSERT INTO providers (id, slug, display_name, status, version) "
-                    + "VALUES (:id, :slug, 'V83 Check Provider', 'ACTIVE', 0)",
+            jdbc.update(
+                    "INSERT INTO providers (id, slug, display_name, status, version) "
+                            + "VALUES (:id, :slug, 'V83 Check Provider', 'ACTIVE', 0)",
                     new MapSqlParameterSource("id", providerId).addValue("slug", "v83chk-" + providerId));
             jdbc.update("INSERT INTO provider_products "
                     + "(id, provider_id, product_code, display_name, billing_mode, credential_topology, "
@@ -308,8 +313,7 @@ class V83PriceDimensionMigrationTest extends AbstractPostgresTest {
         @DisplayName("a product-level MANUAL flat per-call row is accepted")
         void validPerCallRowIsAccepted() {
             seed();
-            assertThatCode(() -> insert(row("*", "WEB_SEARCH_CALL", "PER_CALL", "MANUAL")))
-                    .doesNotThrowAnyException();
+            assertThatCode(() -> insert(row("*", "WEB_SEARCH_CALL", "PER_CALL", "MANUAL"))).doesNotThrowAnyException();
         }
     }
 
@@ -319,14 +323,15 @@ class V83PriceDimensionMigrationTest extends AbstractPostgresTest {
     }
 
     private List<String> columnNames(String schema, String table) {
-        return jdbc.queryForList("SELECT column_name FROM information_schema.columns "
-                + "WHERE table_schema = :s AND table_name = :t",
+        return jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns " + "WHERE table_schema = :s AND table_name = :t",
                 new MapSqlParameterSource("s", schema).addValue("t", table), String.class);
     }
 
     private String nullable(String table, String column) {
-        return jdbc.queryForObject("SELECT is_nullable FROM information_schema.columns "
-                + "WHERE table_schema = 'public' AND table_name = :t AND column_name = :c",
+        return jdbc.queryForObject(
+                "SELECT is_nullable FROM information_schema.columns "
+                        + "WHERE table_schema = 'public' AND table_name = :t AND column_name = :c",
                 new MapSqlParameterSource("t", table).addValue("c", column), String.class);
     }
 }

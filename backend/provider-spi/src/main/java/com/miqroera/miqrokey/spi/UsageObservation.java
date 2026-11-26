@@ -44,7 +44,10 @@ public record UsageObservation(String modelId, Long inputTokens, Long outputToke
         Long cacheCreationInputTokens, String providerRequestId, String finishReason, String error, UsageSource source,
         Double confidence, Long serverToolCalls, Long webSearchCalls, Long webFetchCalls) {
 
-    /** Observation with the tool total but without per-kind counters ({@code null} = unknown). */
+    /**
+     * Observation with the tool total but without per-kind counters ({@code null} =
+     * unknown).
+     */
     public UsageObservation(String modelId, Long inputTokens, Long outputTokens, Long cacheReadInputTokens,
             Long cacheCreationInputTokens, String providerRequestId, String finishReason, String error,
             UsageSource source, Double confidence, Long serverToolCalls) {

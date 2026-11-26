@@ -277,8 +277,7 @@ class SseUsageObserverTest {
     void keepsUnreportedPerKindCounterNull() throws Exception {
         // ADR-0028 D4: the object exists but reports only web_search_requests.
         // web_fetch_calls must be NULL (not reported), never 0 (reported zero).
-        byte[] json = "{\"usage\":{\"server_tool_use\":{\"web_search_requests\":1}}}"
-                .getBytes(StandardCharsets.UTF_8);
+        byte[] json = "{\"usage\":{\"server_tool_use\":{\"web_search_requests\":1}}}".getBytes(StandardCharsets.UTF_8);
 
         TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
 
@@ -290,8 +289,8 @@ class SseUsageObserverTest {
     @Test
     @DisplayName("keeps both per-kind counters separately while the total is their sum")
     void keepsBothPerKindCounters() throws Exception {
-        byte[] json = ("{\"usage\":{\"server_tool_use\":{"
-                + "\"web_search_requests\":1,\"web_fetch_requests\":3}}}").getBytes(StandardCharsets.UTF_8);
+        byte[] json = ("{\"usage\":{\"server_tool_use\":{" + "\"web_search_requests\":1,\"web_fetch_requests\":3}}}")
+                .getBytes(StandardCharsets.UTF_8);
 
         TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
 
@@ -305,8 +304,7 @@ class SseUsageObserverTest {
     void explicitZeroPerKindCounterStaysZero() throws Exception {
         // ADR-0028 D4: 0 = the provider explicitly reported zero invocations;
         // NULL = the provider did not report the counter at all.
-        byte[] json = "{\"usage\":{\"server_tool_use\":{\"web_search_requests\":0}}}"
-                .getBytes(StandardCharsets.UTF_8);
+        byte[] json = "{\"usage\":{\"server_tool_use\":{\"web_search_requests\":0}}}".getBytes(StandardCharsets.UTF_8);
 
         TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
 
@@ -339,10 +337,10 @@ class SseUsageObserverTest {
 
         TokenBucket merged = TokenBucket.EMPTY;
         for (SseUsageObserver.UsageObservation obs : observer.getObservations()) {
-            merged = merged.overlay(new TokenBucket(obs.inputTokens(), obs.outputTokens(),
-                    obs.cacheCreationInputTokens(), obs.cacheReadInputTokens(), obs.promptTokens(),
-                    obs.completionTokens(), obs.totalTokens(), obs.reasoningTokens(), obs.serverToolCalls(),
-                    obs.webSearchCalls(), obs.webFetchCalls()));
+            merged = merged
+                    .overlay(new TokenBucket(obs.inputTokens(), obs.outputTokens(), obs.cacheCreationInputTokens(),
+                            obs.cacheReadInputTokens(), obs.promptTokens(), obs.completionTokens(), obs.totalTokens(),
+                            obs.reasoningTokens(), obs.serverToolCalls(), obs.webSearchCalls(), obs.webFetchCalls()));
         }
 
         assertThat(merged.webSearchCalls()).as("cumulative 3, not 1 + 3").isEqualTo(3L);

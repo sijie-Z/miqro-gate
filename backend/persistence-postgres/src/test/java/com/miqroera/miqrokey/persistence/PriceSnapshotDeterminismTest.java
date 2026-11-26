@@ -80,7 +80,8 @@ class PriceSnapshotDeterminismTest extends AbstractPostgresTest {
                 """, new MapSqlParameterSource("id", product).addValue("providerId", provider).addValue("code",
                 "det-" + product));
 
-        // Two rows, identical (product, model, price_dimension, effective_from) — only the
+        // Two rows, identical (product, model, price_dimension, effective_from) — only
+        // the
         // id differs.
         insertPrice(LOWER_ID, "1.00");
         insertPrice(HIGHER_ID, "2.00");

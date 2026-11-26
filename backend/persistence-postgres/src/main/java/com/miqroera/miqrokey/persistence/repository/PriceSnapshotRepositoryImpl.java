@@ -43,18 +43,16 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
                 VALUES (:id, :providerProductId, :modelId, :priceDimension, :priceUnit,
                     :currency, :unitPrice, :effectiveFrom, :source, :createdBy, :createdAt,
                     :tierFromTokens, :tierToTokens)
-                """,
-                new MapSqlParameterSource().addValue("id", snapshot.id())
-                        .addValue("providerProductId", snapshot.providerProductId())
-                        .addValue("modelId", snapshot.modelId())
-                        .addValue("priceDimension", snapshot.priceDimension().name())
-                        .addValue("priceUnit", snapshot.priceUnit())
-                        .addValue("currency", snapshot.currency()).addValue("unitPrice", snapshot.unitPrice())
-                        .addValue("effectiveFrom", Timestamp.from(snapshot.effectiveFrom()))
-                        .addValue("source", snapshot.source()).addValue("createdBy", snapshot.createdBy())
-                        .addValue("createdAt", Timestamp.from(snapshot.createdAt()))
-                        .addValue("tierFromTokens", snapshot.tierFromTokens())
-                        .addValue("tierToTokens", snapshot.tierToTokens()));
+                """, new MapSqlParameterSource().addValue("id", snapshot.id())
+                .addValue("providerProductId", snapshot.providerProductId()).addValue("modelId", snapshot.modelId())
+                .addValue("priceDimension", snapshot.priceDimension().name())
+                .addValue("priceUnit", snapshot.priceUnit()).addValue("currency", snapshot.currency())
+                .addValue("unitPrice", snapshot.unitPrice())
+                .addValue("effectiveFrom", Timestamp.from(snapshot.effectiveFrom()))
+                .addValue("source", snapshot.source()).addValue("createdBy", snapshot.createdBy())
+                .addValue("createdAt", Timestamp.from(snapshot.createdAt()))
+                .addValue("tierFromTokens", snapshot.tierFromTokens())
+                .addValue("tierToTokens", snapshot.tierToTokens()));
         return snapshot;
     }
 
@@ -73,8 +71,7 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
                     ORDER BY effective_from DESC, id DESC LIMIT 1
                     """,
                     new MapSqlParameterSource().addValue("productId", providerProductId).addValue("modelId", modelId)
-                            .addValue("priceDimension", priceDimension.name())
-                            .addValue("at", Timestamp.from(at)),
+                            .addValue("priceDimension", priceDimension.name()).addValue("at", Timestamp.from(at)),
                     ROW_MAPPER));
         } catch (EmptyResultDataAccessException e) {
             return Optional.empty();

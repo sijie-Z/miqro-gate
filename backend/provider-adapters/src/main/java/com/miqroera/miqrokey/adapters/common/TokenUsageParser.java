@@ -122,8 +122,8 @@ public final class TokenUsageParser {
         }
         return Optional.of(new UsageObservation(modelId != null && !modelId.isBlank() ? modelId : "unknown",
                 prompt != null ? prompt : input, completion != null ? completion : output, cacheRead, cacheCreation,
-                null, null, null, UsageSource.PROVIDER_RESPONSE, 1.0, serverToolCalls,
-                serverToolUse.webSearchCalls(), serverToolUse.webFetchCalls()));
+                null, null, null, UsageSource.PROVIDER_RESPONSE, 1.0, serverToolCalls, serverToolUse.webSearchCalls(),
+                serverToolUse.webFetchCalls()));
     }
 
     /** Parses a provider response body (OpenAI or Anthropic entry shape). */

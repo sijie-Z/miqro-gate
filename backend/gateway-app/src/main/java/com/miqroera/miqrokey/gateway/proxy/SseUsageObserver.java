@@ -439,11 +439,11 @@ public final class SseUsageObserver {
      * <p>
      * Anthropic reports server tools there as named counters (today
      * {@code web_search_requests} and {@code web_fetch_requests}). Each named
-     * counter is kept <b>individually</b>, and the numeric counters are also
-     * summed into one "total calls" fact (ADR-0028 D4: the total is the
-     * completeness witness for tool kinds we do not recognise). Non-numeric
-     * entries are ignored by the sum; a named counter that is missing or
-     * non-numeric stays {@code null}, which is "not reported", not zero.
+     * counter is kept <b>individually</b>, and the numeric counters are also summed
+     * into one "total calls" fact (ADR-0028 D4: the total is the completeness
+     * witness for tool kinds we do not recognise). Non-numeric entries are ignored
+     * by the sum; a named counter that is missing or non-numeric stays
+     * {@code null}, which is "not reported", not zero.
      * </p>
      *
      * <p>
@@ -519,7 +519,10 @@ public final class SseUsageObserver {
             Long cacheReadInputTokens, Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens,
             Long serverToolCalls, Long webSearchCalls, Long webFetchCalls) {
 
-        /** Observation without the per-kind server-tool counters ({@code null} = unknown). */
+        /**
+         * Observation without the per-kind server-tool counters ({@code null} =
+         * unknown).
+         */
         public UsageObservation(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens,
                 Long cacheReadInputTokens, Long promptTokens, Long completionTokens, Long totalTokens,
                 Long reasoningTokens, Long serverToolCalls) {

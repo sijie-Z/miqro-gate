@@ -15,11 +15,11 @@ import java.util.UUID;
  *
  * <p>
  * <b>Units.</b> {@code priceUnit} says what one {@code unit_price} means:
- * {@link #PER_MILLION_TOKENS} for the four token dimensions (the only shape that
- * existed before V83) or {@link #PER_CALL} for the per-invocation dimensions
- * ({@code WEB_SEARCH_CALL} / {@code WEB_FETCH_CALL}). V83's CHECK constraints
- * keep the unit and the dimension paired, so a row can never say "per call" in a
- * token unit.
+ * {@link #PER_MILLION_TOKENS} for the four token dimensions (the only shape
+ * that existed before V83) or {@link #PER_CALL} for the per-invocation
+ * dimensions ({@code WEB_SEARCH_CALL} / {@code WEB_FETCH_CALL}). V83's CHECK
+ * constraints keep the unit and the dimension paired, so a row can never say
+ * "per call" in a token unit.
  * </p>
  *
  * <p>
@@ -55,9 +55,9 @@ public record PriceSnapshot(UUID id, UUID providerProductId, String modelId, Pri
      * pricing is a per-million-token price, so the unit is explicit here rather
      * than left for the caller to remember.
      */
-    public PriceSnapshot(UUID id, UUID providerProductId, String modelId, PriceDimension priceDimension, String currency,
-            BigDecimal unitPrice, Instant effectiveFrom, String source, UUID createdBy, Instant createdAt,
-            Long tierFromTokens, Long tierToTokens) {
+    public PriceSnapshot(UUID id, UUID providerProductId, String modelId, PriceDimension priceDimension,
+            String currency, BigDecimal unitPrice, Instant effectiveFrom, String source, UUID createdBy,
+            Instant createdAt, Long tierFromTokens, Long tierToTokens) {
         this(id, providerProductId, modelId, priceDimension, currency, PER_MILLION_TOKENS, unitPrice, effectiveFrom,
                 source, createdBy, createdAt, tierFromTokens, tierToTokens);
     }
@@ -65,8 +65,9 @@ public record PriceSnapshot(UUID id, UUID providerProductId, String modelId, Pri
     /**
      * Convenience for the flat-price shape every pre-V79 row and most new rows use.
      */
-    public PriceSnapshot(UUID id, UUID providerProductId, String modelId, PriceDimension priceDimension, String currency,
-            BigDecimal unitPrice, Instant effectiveFrom, String source, UUID createdBy, Instant createdAt) {
+    public PriceSnapshot(UUID id, UUID providerProductId, String modelId, PriceDimension priceDimension,
+            String currency, BigDecimal unitPrice, Instant effectiveFrom, String source, UUID createdBy,
+            Instant createdAt) {
         this(id, providerProductId, modelId, priceDimension, currency, unitPrice, effectiveFrom, source, createdBy,
                 createdAt, null, null);
     }

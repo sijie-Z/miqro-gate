@@ -22,9 +22,9 @@ import java.util.Objects;
  * observation and persistence only; it is intentionally not priced. It is also
  * the completeness witness for tool kinds the gateway does not recognise.</li>
  * <li>{@code webSearchCalls} / {@code webFetchCalls} — the same object's named
- * counters, kept individually (ADR-0028 D4) so different tool kinds can later be
- * priced differently. Each is {@code null} when that counter was not reported;
- * an object that reports only one kind leaves the other null.</li>
+ * counters, kept individually (ADR-0028 D4) so different tool kinds can later
+ * be priced differently. Each is {@code null} when that counter was not
+ * reported; an object that reports only one kind leaves the other null.</li>
  * </ul>
  *
  * <p>
@@ -68,8 +68,8 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
     public boolean isEmpty() {
         return inputTokens == null && outputTokens == null && cacheCreationInputTokens == null
                 && cacheReadInputTokens == null && promptTokens == null && completionTokens == null
-                && totalTokens == null && reasoningTokens == null && serverToolCalls == null
-                && webSearchCalls == null && webFetchCalls == null;
+                && totalTokens == null && reasoningTokens == null && serverToolCalls == null && webSearchCalls == null
+                && webFetchCalls == null;
     }
 
     /**

@@ -52,8 +52,8 @@ class TokenUsageParserTest {
     @Test
     @DisplayName("keeps the per-kind counters separately (ADR-0028 D4)")
     void keepsPerKindCounters() throws Exception {
-        JsonNode usage = objectMapper.readTree("{\"input_tokens\":10,"
-                + "\"server_tool_use\":{\"web_search_requests\":2,\"web_fetch_requests\":3}}");
+        JsonNode usage = objectMapper.readTree(
+                "{\"input_tokens\":10," + "\"server_tool_use\":{\"web_search_requests\":2,\"web_fetch_requests\":3}}");
 
         UsageObservation observation = TokenUsageParser.parse(usage).orElseThrow();
 
