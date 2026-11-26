@@ -418,7 +418,7 @@ public final class SseUsageObserver {
 
             return new TokenBucket(inputTokens, longValue(usage, "output_tokens"), cacheCreation, cacheRead,
                     promptTokens, longValue(usage, "completion_tokens"), longValue(usage, "total_tokens"),
-                    reasoningTokens);
+                    reasoningTokens, serverToolCalls(usage));
         } catch (Exception ignored) {
             // Observation must never affect or expose the proxied response.
             log.debug("Usage metadata could not be parsed");
@@ -429,6 +429,36 @@ public final class SseUsageObserver {
     private static Long longValue(JsonNode usage, String fieldName) {
         JsonNode value = usage.get(fieldName);
         return value != null && value.canConvertToLong() ? value.longValue() : null;
+    }
+
+    /**
+     * Total provider-side tool invocations reported under
+     * {@code usage.server_tool_use}.
+     *
+     * <p>
+     * Anthropic reports server tools there as named counters (today
+     * {@code web_search_requests}, possibly {@code web_fetch_requests} later). All
+     * numeric counters are summed into one "total calls" fact; non-numeric entries
+     * are ignored. A missing {@code server_tool_use} object — or one with no
+     * numeric counters — stays {@code null}: the provider did not report a count,
+     * which is not the same fact as reporting zero.
+     * </p>
+     */
+    private static Long serverToolCalls(JsonNode usage) {
+        JsonNode serverToolUse = usage.get("server_tool_use");
+        if (serverToolUse == null || !serverToolUse.isObject()) {
+            return null;
+        }
+        long total = 0;
+        boolean reported = false;
+        for (var entry : serverToolUse.properties()) {
+            JsonNode value = entry.getValue();
+            if (value.isNumber()) {
+                total += value.longValue();
+                reported = true;
+            }
+        }
+        return reported ? total : null;
     }
 
     /** A numeric field inside a nested usage object ({@code *_tokens_details}). */
@@ -444,7 +474,7 @@ public final class SseUsageObserver {
         return observations.stream()
                 .map(b -> new UsageObservation(b.inputTokens(), b.outputTokens(), b.cacheCreationInputTokens(),
                         b.cacheReadInputTokens(), b.promptTokens(), b.completionTokens(), b.totalTokens(),
-                        b.reasoningTokens()))
+                        b.reasoningTokens(), b.serverToolCalls()))
                 .toList();
     }
 
@@ -462,11 +492,22 @@ public final class SseUsageObserver {
      * <li>OpenAI Chat: {@code prompt_tokens}, {@code completion_tokens},
      * {@code total_tokens}, {@code reasoning_tokens} (via
      * {@code completion_tokens_details})</li>
+     * <li>Anthropic server tools: {@code serverToolCalls}, the sum of the numeric
+     * counters under {@code usage.server_tool_use} ({@code null} when the provider
+     * did not report that object)</li>
      * </ul>
      * </p>
      */
     public record UsageObservation(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens,
-            Long cacheReadInputTokens, Long promptTokens, Long completionTokens, Long totalTokens,
-            Long reasoningTokens) {
+            Long cacheReadInputTokens, Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens,
+            Long serverToolCalls) {
+
+        /** Observation without provider-side tool counters ({@code null} = unknown). */
+        public UsageObservation(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens,
+                Long cacheReadInputTokens, Long promptTokens, Long completionTokens, Long totalTokens,
+                Long reasoningTokens) {
+            this(inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, promptTokens,
+                    completionTokens, totalTokens, reasoningTokens, null);
+        }
     }
 }

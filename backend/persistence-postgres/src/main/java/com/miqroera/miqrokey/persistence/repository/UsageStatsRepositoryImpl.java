@@ -750,7 +750,7 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                     rs.getObject("cache_creation_input_tokens", Long.class),
                     rs.getObject("cache_read_input_tokens", Long.class), rs.getObject("prompt_tokens", Long.class),
                     rs.getObject("completion_tokens", Long.class), rs.getObject("total_tokens", Long.class),
-                    rs.getObject("reasoning_tokens", Long.class)),
+                    rs.getObject("reasoning_tokens", Long.class), rs.getObject("server_tool_calls", Long.class)),
             rs.getObject("latency_ms", Long.class), rs.getObject("upstream_status_code", Integer.class),
             rs.getBytes("cache_key"), rs.getBoolean("is_complete"), rs.getBoolean("usage_missing"),
             rs.getString("gateway_request_id"), rs.getTimestamp("occurred_at").toInstant(), rs.getString("client_ip"),

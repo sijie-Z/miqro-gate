@@ -144,6 +144,22 @@ public final class AnthropicFixtures {
             "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":5,\"output_tokens\":12,\"cache_creation_input_tokens\":150,\"cache_read_input_tokens\":300}}",
             "", "event: message_stop", "data: {\"type\":\"message_stop\"}", "");
 
+    /**
+     * An SSE response whose server-tool counter is cumulative across frames
+     * ({@code web_search_requests} 1 then 3). The final value is the total; the
+     * frames must be overlaid, never summed.
+     */
+    public static final String RESPONSE_STREAMING_SERVER_TOOL_USE = sse("event: message_start",
+            "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_sse05\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-5-20250915\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":0,\"server_tool_use\":{\"web_search_requests\":1}}}}",
+            "", "event: content_block_start",
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+            "", "event: content_block_delta",
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Searching the web.\"}}",
+            "", "event: content_block_stop", "data: {\"type\":\"content_block_stop\",\"index\":0}", "",
+            "event: message_delta",
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":10,\"output_tokens\":8,\"server_tool_use\":{\"web_search_requests\":3}}}",
+            "", "event: message_stop", "data: {\"type\":\"message_stop\"}", "");
+
     /** An SSE response containing multi-byte UTF-8 characters. */
     public static final String RESPONSE_STREAMING_UTF8 = sse("event: message_start",
             "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_utf01\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-5-20250915\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":15,\"output_tokens\":0}}}",

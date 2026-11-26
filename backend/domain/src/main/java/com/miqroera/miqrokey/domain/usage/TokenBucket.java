@@ -17,16 +17,32 @@ import java.util.Objects;
  * OpenAI chat usage (kept verbatim for cross-protocol reconciliation).</li>
  * <li>{@code reasoningTokens} — reasoning/thinking tokens (may overlap with
  * output tokens; kept verbatim, never double-counted by the gateway).</li>
+ * <li>{@code serverToolCalls} — provider-side tool invocations (Anthropic
+ * {@code usage.server_tool_use}, summed over its numeric counters). Kept for
+ * observation and persistence only; it is intentionally not priced.</li>
  * </ul>
  *
  * <p>
- * Only counts are retained — never prompt or completion content.
+ * Only counts are retained — never prompt or completion content. A missing
+ * provider counter is {@code null}, never {@code 0}: "not reported" and
+ * "reported zero" are different facts.
  * </p>
  */
 public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens, Long cacheReadInputTokens,
-        Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens) {
+        Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens, Long serverToolCalls) {
 
-    public static final TokenBucket EMPTY = new TokenBucket(null, null, null, null, null, null, null, null);
+    public static final TokenBucket EMPTY = new TokenBucket(null, null, null, null, null, null, null, null, null);
+
+    /**
+     * Constructor without the server-tool counter. Callers that know only token
+     * counters (aggregations, cache metadata, fixtures) leave the new fact unknown,
+     * which is exactly {@code null}.
+     */
+    public TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens, Long cacheReadInputTokens,
+            Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens) {
+        this(inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, promptTokens, completionTokens,
+                totalTokens, reasoningTokens, null);
+    }
 
     public TokenBucket {
         // nullable-by-design: hit events and coalesced events carry no usage
@@ -35,7 +51,7 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
     public boolean isEmpty() {
         return inputTokens == null && outputTokens == null && cacheCreationInputTokens == null
                 && cacheReadInputTokens == null && promptTokens == null && completionTokens == null
-                && totalTokens == null && reasoningTokens == null;
+                && totalTokens == null && reasoningTokens == null && serverToolCalls == null;
     }
 
     /**
@@ -60,7 +76,7 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
                 coalesce(cacheCreationInputTokens, other.cacheCreationInputTokens),
                 coalesce(cacheReadInputTokens, other.cacheReadInputTokens), coalesce(promptTokens, other.promptTokens),
                 coalesce(completionTokens, other.completionTokens), coalesce(totalTokens, other.totalTokens),
-                coalesce(reasoningTokens, other.reasoningTokens));
+                coalesce(reasoningTokens, other.reasoningTokens), coalesce(serverToolCalls, other.serverToolCalls));
     }
 
     /**
@@ -102,7 +118,7 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
         return "TokenBucket[input=" + inputTokens + ", output=" + outputTokens + ", cacheCreation="
                 + cacheCreationInputTokens + ", cacheRead=" + cacheReadInputTokens + ", prompt=" + promptTokens
                 + ", completion=" + completionTokens + ", total=" + totalTokens + ", reasoning=" + reasoningTokens
-                + "]";
+                + ", serverToolCalls=" + serverToolCalls + "]";
     }
 
     @Override
@@ -117,12 +133,13 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
                 && Objects.equals(promptTokens, that.promptTokens)
                 && Objects.equals(completionTokens, that.completionTokens)
                 && Objects.equals(totalTokens, that.totalTokens)
-                && Objects.equals(reasoningTokens, that.reasoningTokens);
+                && Objects.equals(reasoningTokens, that.reasoningTokens)
+                && Objects.equals(serverToolCalls, that.serverToolCalls);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, promptTokens,
-                completionTokens, totalTokens, reasoningTokens);
+                completionTokens, totalTokens, reasoningTokens, serverToolCalls);
     }
 }

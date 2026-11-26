@@ -27,10 +27,22 @@ package com.miqroera.miqrokey.spi;
  *            provenance of this observation
  * @param confidence
  *            parse confidence 0..1 (may be {@code null})
+ * @param serverToolCalls
+ *            provider-side tool invocations (sum of the numeric counters under
+ *            {@code usage.server_tool_use}); {@code null} when the provider did
+ *            not report it. Observation only — never priced through this field.
  */
 public record UsageObservation(String modelId, Long inputTokens, Long outputTokens, Long cacheReadInputTokens,
         Long cacheCreationInputTokens, String providerRequestId, String finishReason, String error, UsageSource source,
-        Double confidence) {
+        Double confidence, Long serverToolCalls) {
+
+    /** Observation without provider-side tool counters ({@code null} = unknown). */
+    public UsageObservation(String modelId, Long inputTokens, Long outputTokens, Long cacheReadInputTokens,
+            Long cacheCreationInputTokens, String providerRequestId, String finishReason, String error,
+            UsageSource source, Double confidence) {
+        this(modelId, inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens, providerRequestId,
+                finishReason, error, source, confidence, null);
+    }
 
     public UsageObservation {
         if (modelId == null || modelId.isBlank()) {

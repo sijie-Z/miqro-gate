@@ -28,6 +28,12 @@ class TokenBucketTest {
             assertThat(new TokenBucket(1L, null, null, null, null, null, null, null).isEmpty()).isFalse();
             assertThat(new TokenBucket(null, null, null, null, null, null, 1L, null).isEmpty()).isFalse();
         }
+
+        @Test
+        @DisplayName("should be non-empty when only the server-tool counter is set")
+        void shouldBeNonEmptyWhenOnlyServerToolCallsSet() {
+            assertThat(new TokenBucket(null, null, null, null, null, null, null, null, 2L).isEmpty()).isFalse();
+        }
     }
 
     @Nested
@@ -51,6 +57,39 @@ class TokenBucketTest {
             assertThat(latest.completionTokens()).isEqualTo(8L);
             assertThat(latest.totalTokens()).isEqualTo(18L);
             assertThat(latest.reasoningTokens()).isEqualTo(4L);
+        }
+
+        @Test
+        @DisplayName("should overlay the server-tool counter by replacement, never by summation")
+        void shouldOverlayServerToolCallsByReplacement() {
+            // Anthropic's server_tool_use counters are cumulative within one
+            // response: frame 2 restates the total. Recording 1 + 3 = 4 would
+            // invent one invocation.
+            TokenBucket first = new TokenBucket(10L, 0L, null, null, null, null, null, null, 1L);
+            TokenBucket second = new TokenBucket(10L, 8L, null, null, null, null, null, null, 3L);
+
+            TokenBucket latest = first.overlay(second);
+
+            assertThat(latest.serverToolCalls()).isEqualTo(3L);
+            assertThat(first.serverToolCalls()).as("overlay is pure").isEqualTo(1L);
+        }
+
+        @Test
+        @DisplayName("should keep an earlier server-tool count when the later frame does not carry it")
+        void shouldKeepEarlierServerToolCallsWhenLaterFrameOmitsThem() {
+            TokenBucket first = new TokenBucket(null, null, null, null, null, null, null, null, 2L);
+            TokenBucket tokenOnly = new TokenBucket(10L, 5L, null, null, null, null, null, null);
+
+            assertThat(first.overlay(tokenOnly).serverToolCalls()).isEqualTo(2L);
+        }
+
+        @Test
+        @DisplayName("should not let a later literal zero erase an observed server-tool count")
+        void shouldNotEraseServerToolCallsWithLaterZero() {
+            TokenBucket first = new TokenBucket(null, null, null, null, null, null, null, null, 2L);
+            TokenBucket placeholder = new TokenBucket(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
+
+            assertThat(first.overlay(placeholder).serverToolCalls()).isEqualTo(2L);
         }
 
         @Test
@@ -131,6 +170,18 @@ class TokenBucketTest {
             TokenBucket b = new TokenBucket(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L);
             assertThat(a).isEqualTo(b);
             assertThat(a.hashCode()).isEqualTo(b.hashCode());
+        }
+
+        @Test
+        @DisplayName("should include the server-tool counter in value equality")
+        void shouldIncludeServerToolCallsInEquality() {
+            TokenBucket withCalls = new TokenBucket(1L, 2L, null, null, null, null, null, null, 3L);
+            TokenBucket sameCalls = new TokenBucket(1L, 2L, null, null, null, null, null, null, 3L);
+            TokenBucket unknownCalls = new TokenBucket(1L, 2L, null, null, null, null, null, null);
+
+            assertThat(withCalls).isEqualTo(sameCalls);
+            assertThat(withCalls.hashCode()).isEqualTo(sameCalls.hashCode());
+            assertThat(withCalls).isNotEqualTo(unknownCalls);
         }
 
         @Test

@@ -212,6 +212,67 @@ class SseUsageObserverTest {
     }
 
     @Test
+    @DisplayName("extracts server tool calls from Anthropic usage.server_tool_use")
+    void extractsServerToolCalls() {
+        String sse = "data: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5,"
+                + "\"server_tool_use\":{\"web_search_requests\":2}}}\r\n\r\n";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        assertThat(observer.getObservations()).containsExactly(
+                new SseUsageObserver.UsageObservation(10L, 5L, null, null, null, null, null, null, 2L));
+    }
+
+    @Test
+    @DisplayName("sums every numeric server_tool_use counter and ignores non-numeric entries")
+    void sumsNumericServerToolCounters() throws Exception {
+        // Anthropic currently reports web_search_requests; web_fetch_requests is
+        // a likely future sibling. The persisted fact is "total invocations", so
+        // all numeric counters are summed and non-numeric metadata is ignored.
+        byte[] json = ("{\"usage\":{\"input_tokens\":10,\"server_tool_use\":{"
+                + "\"web_search_requests\":2,\"web_fetch_requests\":5,\"note\":\"ignored\"}}}")
+                .getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
+
+        assertThat(bucket.serverToolCalls()).isEqualTo(7L);
+    }
+
+    @Test
+    @DisplayName("an unreported server_tool_use stays null, not zero")
+    void missingServerToolUseStaysNull() throws Exception {
+        byte[] json = "{\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}".getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
+
+        assertThat(bucket.serverToolCalls()).as("not reported is not the same fact as reported zero").isNull();
+    }
+
+    @Test
+    @DisplayName("keeps the last cumulative server-tool frame instead of summing frames")
+    void keepsLastCumulativeServerToolFrame() {
+        // Anthropic's server_tool_use counters are cumulative within one response.
+        // The last frame is the authoritative total; adding the frames would
+        // record 1 + 3 = 4 invocations for a response that made 3.
+        String sse = "data: {\"usage\":{\"server_tool_use\":{\"web_search_requests\":1}}}\r\n\r\n"
+                + "data: {\"usage\":{\"server_tool_use\":{\"web_search_requests\":3}}}\r\n\r\n";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        assertThat(observer.getObservations()).extracting(SseUsageObserver.UsageObservation::serverToolCalls)
+                .containsExactly(1L, 3L);
+        TokenBucket merged = TokenBucket.EMPTY;
+        for (SseUsageObserver.UsageObservation obs : observer.getObservations()) {
+            merged = merged.overlay(new TokenBucket(obs.inputTokens(), obs.outputTokens(),
+                    obs.cacheCreationInputTokens(), obs.cacheReadInputTokens(), obs.promptTokens(),
+                    obs.completionTokens(), obs.totalTokens(), obs.reasoningTokens(), obs.serverToolCalls()));
+        }
+        assertThat(merged.serverToolCalls()).as("cumulative total, not 1 + 3").isEqualTo(3L);
+    }
+
+    @Test
     @DisplayName("a stream that ends without a trailing blank line still yields its usage")
     void flushesThePendingEventWhenTheStreamEnds() {
         // Some providers close the response right after the final data: line.
