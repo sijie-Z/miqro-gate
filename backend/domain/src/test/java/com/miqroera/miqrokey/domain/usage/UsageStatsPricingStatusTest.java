@@ -37,7 +37,7 @@ class UsageStatsPricingStatusTest {
         // every
         // price row we hold.
         UsageSummary summary = aggregate(row(1_000_000L, 0L, BigDecimal.ZERO, BigDecimal.ZERO,
-                new PricingGap(1_000_000L, 0L, 0L, 0L, 1, 1, 0L)));
+                new PricingGap(1_000_000L, 0L, 0L, 0L, 0L, 0L, 0L, 1, 1, 0L)));
 
         Cost cost = summary.totals().cost();
         assertThat(cost.upstreamPaid()).isEqualByComparingTo("0");
@@ -64,7 +64,7 @@ class UsageStatsPricingStatusTest {
     void partialCountsOnlyPricedDimensions() {
         // Input priced (1.00/M applied to 1M = 1.0), output has tokens but no price.
         UsageSummary summary = aggregate(row(1_000_000L, 500_000L, new BigDecimal("1000000"), BigDecimal.ZERO,
-                new PricingGap(0L, 500_000L, 0L, 0L, 1, 0, 0L)));
+                new PricingGap(0L, 500_000L, 0L, 0L, 0L, 0L, 0L, 1, 0, 0L)));
 
         assertThat(summary.totals().pricingStatus()).isEqualTo(PricingStatus.PARTIAL);
         assertThat(summary.totals().cost().upstreamPaid()).as("known cost covers only the priced dimensions")
@@ -137,6 +137,7 @@ class UsageStatsPricingStatusTest {
             PricingGap gap) {
         return new UsageAggRow("g", "G", PRODUCT, MODEL, CacheLevel.UPSTREAM, 1,
                 new TokenBucket(input, output, null, null, null, null, null, null), inputCost, outputCost,
-                BigDecimal.ZERO, BigDecimal.ZERO, gap, UsageStatsAggregator.UsageAggRow.Outcome.NONE);
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, gap,
+                UsageStatsAggregator.UsageAggRow.Outcome.NONE);
     }
 }

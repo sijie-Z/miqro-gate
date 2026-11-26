@@ -3,7 +3,8 @@ package com.miqroera.miqrokey.domain.usage;
 import java.math.BigDecimal;
 
 /**
- * The unit prices one usage row is priced with (#710 / F21-A).
+ * The unit prices one usage row is priced with (#710 / F21-A, extended by
+ * ADR-0028 D8).
  *
  * <p>
  * The basis is <b>the row's own frozen price, falling back to the price in
@@ -16,10 +17,16 @@ import java.math.BigDecimal;
  * </p>
  *
  * <p>
- * A {@code null} component means "no price was known for that token type" — a
+ * A {@code null} component means "no price was known for that dimension" — a
  * different fact from a zero unit price, and the two must not be conflated
  * (docs/usage-accounting.md §6.2). A row with a null price for a dimension it
  * actually used is reported as 未定价 rather than valued at 0.
+ * </p>
+ *
+ * <p>
+ * The four token components are per <b>million tokens</b>; the two per-call
+ * components are per <b>invocation</b> (ADR-0028). Mixing the two units in one
+ * arithmetic is exactly the bug this split exists to prevent.
  * </p>
  *
  * @param input
@@ -31,24 +38,35 @@ import java.math.BigDecimal;
  * @param cacheCreation
  *            price per million cache-creation tokens, null when no price was
  *            known
+ * @param webSearch
+ *            price per web-search call, null when no price was known
+ * @param webFetch
+ *            price per web-fetch call, null when no price was known
  */
-public record RowPriceBasis(BigDecimal input, BigDecimal output, BigDecimal cacheRead, BigDecimal cacheCreation) {
+public record RowPriceBasis(BigDecimal input, BigDecimal output, BigDecimal cacheRead, BigDecimal cacheCreation,
+        BigDecimal webSearch, BigDecimal webFetch) {
 
-    /** A row for which no price was known on any token type. */
-    public static final RowPriceBasis UNKNOWN = new RowPriceBasis(null, null, null, null);
+    /** A row for which no price was known on any dimension. */
+    public static final RowPriceBasis UNKNOWN = new RowPriceBasis(null, null, null, null, null, null);
 
-    /** Unit price for one token type, or null when this row has no price for it. */
+    /**
+     * A basis without per-call prices — the shape callers that only model token
+     * dimensions still use. Kept explicit so "per-call not known" is null, never a
+     * zero.
+     */
+    public RowPriceBasis(BigDecimal input, BigDecimal output, BigDecimal cacheRead, BigDecimal cacheCreation) {
+        this(input, output, cacheRead, cacheCreation, null, null);
+    }
+
+    /** Unit price for one dimension, or null when this row has no price for it. */
     public BigDecimal unitPrice(PriceDimension type) {
         return switch (type) {
             case INPUT -> input;
             case OUTPUT -> output;
             case CACHE_READ -> cacheRead;
             case CACHE_CREATION -> cacheCreation;
-            // ADR-0028 step 1: per-call dimensions exist in the schema but are not
-            // priced yet. Returning null would flow into callers as "no price" and
-            // could be mistaken for a zero in cost arithmetic; fail loudly instead.
-            case WEB_SEARCH_CALL, WEB_FETCH_CALL ->
-                throw new IllegalStateException("per-call dimensions are not priced yet");
+            case WEB_SEARCH_CALL -> webSearch;
+            case WEB_FETCH_CALL -> webFetch;
         };
     }
 }

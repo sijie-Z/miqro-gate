@@ -105,19 +105,33 @@ public final class UsageStatsAggregator {
      * <p>
      * Reported alongside the known cost rather than folded into it: an amount that
      * omits unpriced usage is not a total, and presenting it as one would overstate
-     * how much of the window is actually accounted for. Token counts are per
-     * dimension because that is where the gaps are — in the reference window the
-     * shortfall sat almost entirely in {@code cache_read}.
+     * how much of the window is actually accounted for. Counts are per dimension
+     * because that is where the gaps are — in the reference window the shortfall
+     * sat almost entirely in {@code cache_read}.
+     * </p>
+     *
+     * <p>
+     * {@code unpricedWebSearchCalls} / {@code unpricedWebFetchCalls} are the
+     * per-call counterpart (ADR-0028 D5): server-tool calls that were reported but
+     * had no per-call price in force. {@code unknownToolCalls} is the residual
+     * between {@code server_tool_calls} and the named counters — tool kinds this
+     * build does not know. That residual is a <b>witness of incompleteness, never a
+     * priceable dimension</b>: it has no tariff to apply, so it can only push a
+     * group's status off {@code COMPLETE} (D4/D5). A null total is "not reported"
+     * and contributes nothing here.
      * </p>
      */
     public record PricingGap(long inputTokens, long outputTokens, long cacheReadTokens, long cacheCreationTokens,
-            long unpricedEvents, long unavailableEvents, long unpricedHitEvents) {
+            long unpricedWebSearchCalls, long unpricedWebFetchCalls, long unknownToolCalls, long unpricedEvents,
+            long unavailableEvents, long unpricedHitEvents) {
 
-        public static final PricingGap NONE = new PricingGap(0, 0, 0, 0, 0, 0, 0);
+        public static final PricingGap NONE = new PricingGap(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
         public PricingGap plus(PricingGap other) {
             return new PricingGap(inputTokens + other.inputTokens, outputTokens + other.outputTokens,
                     cacheReadTokens + other.cacheReadTokens, cacheCreationTokens + other.cacheCreationTokens,
+                    unpricedWebSearchCalls + other.unpricedWebSearchCalls,
+                    unpricedWebFetchCalls + other.unpricedWebFetchCalls, unknownToolCalls + other.unknownToolCalls,
                     unpricedEvents + other.unpricedEvents, unavailableEvents + other.unavailableEvents,
                     unpricedHitEvents + other.unpricedHitEvents);
         }
@@ -157,18 +171,26 @@ public final class UsageStatsAggregator {
      * One aggregated usage row.
      *
      * <p>
-     * The four {@code *Cost} values are the group's <b>sum of per-row products</b>
-     * ({@code tokens × unit_price}), deliberately left undivided. Rows in one group
-     * can carry different prices — each event keeps the price that was in force
-     * when it happened (#710) — so the group's cost cannot be derived from its
-     * token totals. The division by {@link #PER_MILLION} still happens here, with
-     * the same {@link MathContext} as before, so switching the basis does not
+     * The four token {@code *Cost} values are the group's <b>sum of per-row
+     * products</b> ({@code tokens × unit_price}), deliberately left undivided. Rows
+     * in one group can carry different prices — each event keeps the price that was
+     * in force when it happened (#710) — so the group's cost cannot be derived from
+     * its token totals. The division by {@link #PER_MILLION} still happens here,
+     * with the same {@link MathContext} as before, so switching the basis does not
      * perturb rounding.
+     * </p>
+     *
+     * <p>
+     * {@code webSearchCallCost} / {@code webFetchCallCost} are the per-call
+     * counterpart (ADR-0028 D8): {@code calls × unit_price}, <b>already money</b>
+     * and never divided by {@link #PER_MILLION}. They are kept apart from the token
+     * sums precisely so the unit-aware split cannot be lost in a later refactor.
      * </p>
      */
     public record UsageAggRow(String groupKey, String label, UUID productId, String modelId, CacheLevel cacheLevel,
             long requests, TokenBucket tokens, BigDecimal inputCost, BigDecimal outputCost, BigDecimal cacheReadCost,
-            BigDecimal cacheCreationCost, PricingGap pricingGap, Outcome outcome) {
+            BigDecimal cacheCreationCost, BigDecimal webSearchCallCost, BigDecimal webFetchCallCost,
+            PricingGap pricingGap, Outcome outcome) {
 
         /**
          * Per-row lifecycle outcome aggregates joined from
@@ -271,14 +293,17 @@ public final class UsageStatsAggregator {
     }
 
     /**
-     * One cost figure split by what it was spent on (#1097): the four token
-     * dimensions the price snapshot prices separately.
+     * One cost figure split by what it was spent on (#1097, extended by ADR-0028):
+     * the four per-million token dimensions plus the two per-call server-tool
+     * dimensions.
      *
      * <p>
      * Each part is the sum of the same per-row amounts the total was summed from —
-     * already divided by {@link #PER_MILLION}, so the parts add up to their total
-     * <b>exactly</b>, not approximately. A view can therefore draw a stacked bar
-     * under a figure without ever disagreeing with it.
+     * the token parts already divided by {@link #PER_MILLION}, the per-call parts
+     * <b>not</b> divided (a call's price is already money, not a per-million rate)
+     * — so the parts add up to their total <b>exactly</b>, not approximately. A
+     * view can therefore draw a stacked bar under a figure without ever disagreeing
+     * with it.
      * </p>
      *
      * <p>
@@ -286,18 +311,20 @@ public final class UsageStatsAggregator {
      * totals; {@link PricingStatus} and {@link PricingGap} stay the way to say so.
      * </p>
      */
-    public record CostParts(BigDecimal input, BigDecimal output, BigDecimal cacheRead, BigDecimal cacheCreation) {
+    public record CostParts(BigDecimal input, BigDecimal output, BigDecimal cacheRead, BigDecimal cacheCreation,
+            BigDecimal webSearch, BigDecimal webFetch) {
 
         public static final CostParts ZERO = new CostParts(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-                BigDecimal.ZERO);
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
 
         public CostParts plus(CostParts other) {
             return new CostParts(input.add(other.input), output.add(other.output), cacheRead.add(other.cacheRead),
-                    cacheCreation.add(other.cacheCreation));
+                    cacheCreation.add(other.cacheCreation), webSearch.add(other.webSearch),
+                    webFetch.add(other.webFetch));
         }
 
         public BigDecimal total() {
-            return input.add(output).add(cacheRead).add(cacheCreation);
+            return input.add(output).add(cacheRead).add(cacheCreation).add(webSearch).add(webFetch);
         }
     }
 
@@ -431,9 +458,12 @@ public final class UsageStatsAggregator {
             unpriced = unpriced.plus(row.pricingGap());
             // The row's cost IS the sum of its parts (#1097): building it from
             // CostParts.total() is what makes "the split adds up to the figure" true by
-            // construction rather than by convention.
+            // construction rather than by convention. Token amounts are still
+            // per-million products to be divided; per-call amounts are already money
+            // (ADR-0028 D8) and are passed through undivided.
             CostParts rowParts = new CostParts(toCost(row.inputCost()), toCost(row.outputCost()),
-                    toCost(row.cacheReadCost()), toCost(row.cacheCreationCost()));
+                    toCost(row.cacheReadCost()), toCost(row.cacheCreationCost()), perCallCost(row.webSearchCallCost()),
+                    perCallCost(row.webFetchCallCost()));
             BigDecimal rowCost = rowParts.total();
             gatewayObserved = gatewayObserved.add(rowCost);
             observedParts = observedParts.plus(rowParts);
@@ -464,7 +494,7 @@ public final class UsageStatsAggregator {
             // A hit we could not price contributes nothing above, so the saving is a
             // lower bound. Count it, or the reader cannot tell "the cache saved almost
             // nothing" from "we had no price to say what it saved" (#790).
-            unpriced = unpriced.plus(new PricingGap(0, 0, 0, 0, 0, 0, row.unpricedHits()));
+            unpriced = unpriced.plus(new PricingGap(0, 0, 0, 0, 0, 0, 0, 0, 0, row.unpricedHits()));
         }
 
         /**
@@ -474,6 +504,15 @@ public final class UsageStatsAggregator {
          */
         private static BigDecimal toCost(BigDecimal undivided) {
             return dividePerMillion(undivided);
+        }
+
+        /**
+         * A per-call amount is already money ({@code calls × PER_CALL unit_price}), so
+         * it joins the total <b>without</b> the {@code /1e6} the token dimensions need
+         * (ADR-0028 D8). Absent means unpriced and contributes nothing, as above.
+         */
+        private static BigDecimal perCallCost(BigDecimal amount) {
+            return amount == null ? BigDecimal.ZERO : amount;
         }
 
         GroupSummary toSummary() {
@@ -581,25 +620,27 @@ public final class UsageStatsAggregator {
     /**
      * The four-argument form treats a row as fully priced when it has no usage
      * counters to price. Kept for callers that already know the row carries real
-     * counts; the five-argument form is the one detail views must use.
+     * counts; the form with the usage-missing flag and per-call counters is the one
+     * detail views must use.
      */
     public static PricedCost pricedCost(RowPriceBasis basis, Long input, Long output, Long cacheRead,
             Long cacheCreation) {
-        return pricedCost(basis, input, output, cacheRead, cacheCreation, false);
+        return pricedCost(basis, input, output, cacheRead, cacheCreation, null, null, false);
     }
 
     /**
      * Prices one usage row with the same math as the aggregates:
-     * {@code tokens × unitPrice / 1e6} per token type, summed. {@code priced} is
-     * false when a dimension the row actually used has no price — the caller shows
-     * 未定价 rather than passing the sum off as a total (#758).
+     * {@code tokens × unitPrice / 1e6} per token type plus
+     * {@code calls × unitPrice} per per-call type, summed. {@code priced} is false
+     * when a dimension the row actually used has no price — the caller shows 未定价
+     * rather than passing the sum off as a total (#758, ADR-0028 D8).
      *
      * <p>
      * {@code usageMissing} is not the same as "no tokens were used": it says the
-     * provider never reported usage, so all four counters are {@code null}. Without
-     * this flag the zero guards below read that as a free, fully-priced row and the
-     * detail endpoint prints ¥0.0000 with a green 正常 marker. Unknown must never be
-     * displayed as zero ({@code docs/usage-accounting.md} §6.2).
+     * provider never reported usage, so all four token counters are {@code null}.
+     * Without this flag the zero guards below read that as a free, fully-priced row
+     * and the detail endpoint prints ¥0.0000 with a green 正常 marker. Unknown must
+     * never be displayed as zero ({@code docs/usage-accounting.md} §6.2).
      * </p>
      *
      * <p>
@@ -618,14 +659,29 @@ public final class UsageStatsAggregator {
      */
     public static PricedCost pricedCost(RowPriceBasis basis, Long input, Long output, Long cacheRead,
             Long cacheCreation, boolean usageMissing) {
+        return pricedCost(basis, input, output, cacheRead, cacheCreation, null, null, usageMissing);
+    }
+
+    /**
+     * As above, with the row's per-call counters (ADR-0028 D8). A per-call counter
+     * the provider reported as non-zero takes part exactly like a token dimension:
+     * without a per-call price the row is not fully priced, and its known cost must
+     * not silently omit the calls.
+     */
+    public static PricedCost pricedCost(RowPriceBasis basis, Long input, Long output, Long cacheRead,
+            Long cacheCreation, Long webSearchCalls, Long webFetchCalls, boolean usageMissing) {
         long in = orZero(input);
         long out = orZero(output);
         long read = orZero(cacheRead);
         long creation = orZero(cacheCreation);
+        long search = orZero(webSearchCalls);
+        long fetch = orZero(webFetchCalls);
         boolean priced = !usageMissing && (in == 0 || basis.unitPrice(PriceDimension.INPUT) != null)
                 && (out == 0 || basis.unitPrice(PriceDimension.OUTPUT) != null)
                 && (read == 0 || basis.unitPrice(PriceDimension.CACHE_READ) != null)
-                && (creation == 0 || basis.unitPrice(PriceDimension.CACHE_CREATION) != null);
+                && (creation == 0 || basis.unitPrice(PriceDimension.CACHE_CREATION) != null)
+                && (search == 0 || basis.unitPrice(PriceDimension.WEB_SEARCH_CALL) != null)
+                && (fetch == 0 || basis.unitPrice(PriceDimension.WEB_FETCH_CALL) != null);
         // The priced dimensions are summed even when the row is incomplete: that sum is
         // the known part of the amount (docs/usage-accounting.md §6.1, PARTIAL), and it
         // is what the group sums book for this same row through
@@ -635,7 +691,9 @@ public final class UsageStatsAggregator {
         BigDecimal cost = pricedOrZero(basis, PriceDimension.INPUT, in)
                 .add(pricedOrZero(basis, PriceDimension.OUTPUT, out))
                 .add(pricedOrZero(basis, PriceDimension.CACHE_READ, read))
-                .add(pricedOrZero(basis, PriceDimension.CACHE_CREATION, creation));
+                .add(pricedOrZero(basis, PriceDimension.CACHE_CREATION, creation))
+                .add(pricedOrZeroPerCall(basis.unitPrice(PriceDimension.WEB_SEARCH_CALL), search))
+                .add(pricedOrZeroPerCall(basis.unitPrice(PriceDimension.WEB_FETCH_CALL), fetch));
         return new PricedCost(cost, priced);
     }
 
@@ -648,6 +706,17 @@ public final class UsageStatsAggregator {
             return BigDecimal.ZERO;
         }
         return BigDecimal.valueOf(tokens).multiply(unitPrice, MC).divide(PER_MILLION, MC);
+    }
+
+    /**
+     * A per-call amount is money as it stands ({@code calls × PER_CALL price}) —
+     * dividing it by {@link #PER_MILLION} would turn six yuan into six millionths.
+     */
+    private static BigDecimal pricedOrZeroPerCall(BigDecimal unitPrice, long calls) {
+        if (calls == 0 || unitPrice == null) {
+            return BigDecimal.ZERO;
+        }
+        return BigDecimal.valueOf(calls).multiply(unitPrice, MC);
     }
 
     private static long orZero(Long v) {

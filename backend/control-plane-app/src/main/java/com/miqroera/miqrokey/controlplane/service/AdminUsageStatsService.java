@@ -372,7 +372,8 @@ public class AdminUsageStatsService {
         Long cacheRead = t != null ? t.cacheReadInputTokens() : null;
         Long cacheCreation = t != null ? t.cacheCreationInputTokens() : null;
         UsageStatsAggregator.PricedCost priced = UsageStatsAggregator.pricedCost(row.priceBasis(), input, output,
-                cacheRead, cacheCreation, e.usageMissing());
+                cacheRead, cacheCreation, t != null ? t.webSearchCalls() : null, t != null ? t.webFetchCalls() : null,
+                e.usageMissing());
         // #1128: the ruling travels with the claim it judged — the console shows both,
         // so a
         // row whose client claimed one project and was ruled to another is visible as

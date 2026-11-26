@@ -87,8 +87,8 @@ class UsageStatsCostPartsTest {
     void unpriceableUsageAddsNothingToEitherSplit() {
         UsageSummary summary = aggregate(new UsageAggRow("g", "G", PRODUCT, MODEL, CacheLevel.UPSTREAM, 1,
                 new TokenBucket(1_000_000L, 0L, null, null, null, null, null, null), BigDecimal.ZERO, BigDecimal.ZERO,
-                BigDecimal.ZERO, BigDecimal.ZERO, new PricingGap(1_000_000L, 0L, 0L, 0L, 1, 1, 0L),
-                UsageAggRow.Outcome.NONE));
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                new PricingGap(1_000_000L, 0L, 0L, 0L, 0L, 0L, 0L, 1, 1, 0L), UsageAggRow.Outcome.NONE));
 
         Cost cost = summary.totals().cost();
         assertThat(cost.upstreamPaidParts().total()).isEqualByComparingTo("0");
@@ -115,6 +115,25 @@ class UsageStatsCostPartsTest {
         assertThat(cost.gatewayObserved()).isEqualByComparingTo("1");
     }
 
+    @Test
+    @DisplayName("per-call parts are money as they stand — not divided by 1e6 — and still reconcile")
+    void perCallPartsAreNotDividedAndAddUp() {
+        // 3 web searches at 2.00 each = 6.00, not 0.000006; 2000 fetches at 0.01 =
+        // 20.00.
+        UsageSummary summary = aggregate(new UsageAggRow("g", "G", PRODUCT, MODEL, CacheLevel.UPSTREAM, 1,
+                new TokenBucket(1_000_000L, 0L, null, null, null, null, null, null), BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("6"), new BigDecimal("20"), PricingGap.NONE,
+                UsageAggRow.Outcome.NONE));
+
+        Cost cost = summary.totals().cost();
+        CostParts parts = cost.upstreamPaidParts();
+        assertThat(parts.webSearch()).as("3 x 2.00, undivided").isEqualByComparingTo("6");
+        assertThat(parts.webFetch()).as("2000 x 0.01, undivided").isEqualByComparingTo("20");
+        assertThat(parts.total()).as("the split must add up to the figure it splits")
+                .isEqualByComparingTo(cost.upstreamPaid());
+        assertThat(cost.upstreamPaid()).isEqualByComparingTo("26");
+    }
+
     // -------------------------------------------------------------------
 
     private static UsageSummary aggregate(UsageAggRow row) {
@@ -130,6 +149,6 @@ class UsageStatsCostPartsTest {
         return new UsageAggRow("g", "G", PRODUCT, MODEL, level, 1,
                 new TokenBucket(1L, 1L, null, null, null, null, null, null), new BigDecimal(inputCost),
                 new BigDecimal(outputCost), new BigDecimal(cacheReadCost), new BigDecimal(cacheCreationCost),
-                PricingGap.NONE, UsageAggRow.Outcome.NONE);
+                BigDecimal.ZERO, BigDecimal.ZERO, PricingGap.NONE, UsageAggRow.Outcome.NONE);
     }
 }
