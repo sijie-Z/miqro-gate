@@ -48,4 +48,51 @@ class TokenUsageParserTest {
         assertThat(observation).isPresent();
         assertThat(observation.get().serverToolCalls()).isEqualTo(1L);
     }
+
+    @Test
+    @DisplayName("keeps the per-kind counters separately (ADR-0028 D4)")
+    void keepsPerKindCounters() throws Exception {
+        JsonNode usage = objectMapper.readTree(
+                "{\"input_tokens\":10," + "\"server_tool_use\":{\"web_search_requests\":2,\"web_fetch_requests\":3}}");
+
+        UsageObservation observation = TokenUsageParser.parse(usage).orElseThrow();
+
+        assertThat(observation.webSearchCalls()).isEqualTo(2L);
+        assertThat(observation.webFetchCalls()).isEqualTo(3L);
+        assertThat(observation.serverToolCalls()).isEqualTo(5L);
+    }
+
+    @Test
+    @DisplayName("a kind missing from the reported object stays null, not zero")
+    void unreportedKindStaysNull() throws Exception {
+        JsonNode usage = objectMapper.readTree("{\"server_tool_use\":{\"web_search_requests\":1}}");
+
+        UsageObservation observation = TokenUsageParser.parse(usage).orElseThrow();
+
+        assertThat(observation.webSearchCalls()).isEqualTo(1L);
+        assertThat(observation.webFetchCalls()).as("not reported is not reported zero").isNull();
+    }
+
+    @Test
+    @DisplayName("an explicitly reported zero kind stays zero, distinct from missing")
+    void explicitZeroKindStaysZero() throws Exception {
+        JsonNode usage = objectMapper.readTree("{\"server_tool_use\":{\"web_search_requests\":0}}");
+
+        UsageObservation observation = TokenUsageParser.parse(usage).orElseThrow();
+
+        assertThat(observation.webSearchCalls()).isZero();
+        assertThat(observation.webFetchCalls()).isNull();
+        assertThat(observation.serverToolCalls()).isZero();
+    }
+
+    @Test
+    @DisplayName("a missing server_tool_use leaves both kinds null")
+    void absentServerToolUseLeavesKindsNull() throws Exception {
+        JsonNode usage = objectMapper.readTree("{\"input_tokens\":10}");
+
+        UsageObservation observation = TokenUsageParser.parse(usage).orElseThrow();
+
+        assertThat(observation.webSearchCalls()).isNull();
+        assertThat(observation.webFetchCalls()).isNull();
+    }
 }

@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.miqroera.miqrokey.domain.repository.PriceSnapshotRepository;
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Optional;
@@ -87,17 +87,17 @@ class PriceSnapshotTierLookupTest extends AbstractPostgresTest {
     }
 
     private PriceSnapshot band(long from, Long to, String price) {
-        return new PriceSnapshot(UUID.randomUUID(), productId, MODEL, PriceTokenType.INPUT, "CNY",
+        return new PriceSnapshot(UUID.randomUUID(), productId, MODEL, PriceDimension.INPUT, "CNY",
                 new BigDecimal(price), EFFECTIVE, "MANUAL", null, Instant.now(), from, to);
     }
 
     private PriceSnapshot flat(String price) {
-        return new PriceSnapshot(UUID.randomUUID(), productId, MODEL, PriceTokenType.INPUT, "CNY",
+        return new PriceSnapshot(UUID.randomUUID(), productId, MODEL, PriceDimension.INPUT, "CNY",
                 new BigDecimal(price), EFFECTIVE, "MANUAL", null, Instant.now());
     }
 
     private Optional<PriceSnapshot> lookup(long volume) {
-        return repository.findLatestAt(productId, MODEL, PriceTokenType.INPUT, AT, volume);
+        return repository.findLatestAt(productId, MODEL, PriceDimension.INPUT, AT, volume);
     }
 
     @Test
@@ -152,7 +152,7 @@ class PriceSnapshotTierLookupTest extends AbstractPostgresTest {
     void fourArgLookupStillWorks() {
         repository.insert(flat("12.5000000000"));
 
-        assertThat(repository.findLatestAt(productId, MODEL, PriceTokenType.INPUT, AT)).get()
+        assertThat(repository.findLatestAt(productId, MODEL, PriceDimension.INPUT, AT)).get()
                 .extracting(PriceSnapshot::unitPrice).isEqualTo(new BigDecimal("12.5000000000"));
     }
 }

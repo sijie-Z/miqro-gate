@@ -1069,9 +1069,10 @@ public class ProxyController {
     private TokenBucket latestObservation(SseUsageObserver observer) {
         TokenBucket latest = TokenBucket.EMPTY;
         for (SseUsageObserver.UsageObservation obs : observer.getObservations()) {
-            latest = latest.overlay(new TokenBucket(obs.inputTokens(), obs.outputTokens(),
-                    obs.cacheCreationInputTokens(), obs.cacheReadInputTokens(), obs.promptTokens(),
-                    obs.completionTokens(), obs.totalTokens(), obs.reasoningTokens(), obs.serverToolCalls()));
+            latest = latest
+                    .overlay(new TokenBucket(obs.inputTokens(), obs.outputTokens(), obs.cacheCreationInputTokens(),
+                            obs.cacheReadInputTokens(), obs.promptTokens(), obs.completionTokens(), obs.totalTokens(),
+                            obs.reasoningTokens(), obs.serverToolCalls(), obs.webSearchCalls(), obs.webFetchCalls()));
         }
         return latest;
     }

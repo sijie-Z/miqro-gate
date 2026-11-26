@@ -151,7 +151,7 @@ class UsageLifecycleIntegrationTest {
     @Order(0)
     @DisplayName("a context-limit rejection (413) never reaches upstream and writes no lifecycle row")
     void contextLimitRejectionWritesNoLifecycleRow() throws Exception {
-        // Runs before @Order(10), which closes the mock provider for the rest of
+        // Runs before @Order(11), which closes the mock provider for the rest of
         // the class. Control request first: the same context does open a row for
         // a request that reaches upstream, so the zero-row assertion below cannot
         // pass vacuously.
@@ -215,9 +215,13 @@ class UsageLifecycleIntegrationTest {
         assertThat(row.get("duration_ms")).isNotNull();
         assertThat(row.get("server_tool_calls")).as("the provider never reported server_tool_use: NULL, not 0")
                 .isNull();
+        assertThat(row.get("web_search_calls")).as("missing per-kind counter is NULL, not 0").isNull();
+        assertThat(row.get("web_fetch_calls")).as("missing per-kind counter is NULL, not 0").isNull();
         Map<String, Object> usage = awaitUsageEventFor((String) row.get("gateway_request_id"));
         assertThat(usage).isNotNull();
         assertThat(usage.get("server_tool_calls")).as("usage_event keeps the same NULL, not 0").isNull();
+        assertThat(usage.get("web_search_calls")).as("usage_event keeps the same NULL, not 0").isNull();
+        assertThat(usage.get("web_fetch_calls")).as("usage_event keeps the same NULL, not 0").isNull();
     }
 
     @Test
@@ -335,15 +339,50 @@ class UsageLifecycleIntegrationTest {
         assertThat(lifecycle).containsEntry("request_status", "SUCCEEDED");
         assertThat(((Number) lifecycle.get("server_tool_calls")).longValue()).as("cumulative total 3, not 1 + 3")
                 .isEqualTo(3L);
+        assertThat(((Number) lifecycle.get("web_search_calls")).longValue()).as("per-kind cumulative 3, not 1 + 3")
+                .isEqualTo(3L);
+        assertThat(lifecycle.get("web_fetch_calls")).as("the fixture never reports web_fetch_requests: NULL, not 0")
+                .isNull();
 
         Map<String, Object> usage = awaitUsageEventFor((String) lifecycle.get("gateway_request_id"));
         assertThat(usage).as("the observed fact must reach usage_event as well").isNotNull();
         assertThat(((Number) usage.get("server_tool_calls")).longValue()).as("cumulative total 3, not 1 + 3")
                 .isEqualTo(3L);
+        assertThat(((Number) usage.get("web_search_calls")).longValue()).isEqualTo(3L);
+        assertThat(usage.get("web_fetch_calls")).as("unreported kind stays NULL in usage_event too").isNull();
     }
 
     @Test
     @Order(7)
+    @DisplayName("per-kind server-tool counters land in both tables while the total is their sum")
+    void perKindServerToolCountersPersistToBothTables() throws Exception {
+        // Both kinds reported explicitly: 1 search + 3 fetches. The total is 4,
+        // and each kind keeps its own number (ADR-0028 D4).
+        String body = "{\"id\":\"msg_both_tool_kinds\",\"type\":\"message\",\"role\":\"assistant\","
+                + "\"content\":[{\"type\":\"text\",\"text\":\"Searched and fetched.\"}],"
+                + "\"model\":\"claude-sonnet-5-20250915\",\"stop_reason\":\"end_turn\",\"stop_sequence\":null,"
+                + "\"usage\":{\"input_tokens\":10,\"output_tokens\":7,"
+                + "\"server_tool_use\":{\"web_search_requests\":1,\"web_fetch_requests\":3}}}";
+        mockProvider.configure(AnthropicMockProvider.ResponseConfig.builder().statusCode(200)
+                .contentType("application/json").body(body).build());
+
+        webTestClient.post().uri("/v1/messages").bodyValue(AnthropicFixtures.REQUEST_NON_STREAMING).exchange()
+                .expectStatus().isOk().expectBody().returnResult().getResponseBody();
+
+        Map<String, Object> lifecycle = awaitLatestLifecycleRow();
+        assertThat(((Number) lifecycle.get("web_search_calls")).longValue()).isEqualTo(1L);
+        assertThat(((Number) lifecycle.get("web_fetch_calls")).longValue()).isEqualTo(3L);
+        assertThat(((Number) lifecycle.get("server_tool_calls")).longValue()).as("1 + 3").isEqualTo(4L);
+
+        Map<String, Object> usage = awaitUsageEventFor((String) lifecycle.get("gateway_request_id"));
+        assertThat(usage).as("the observed fact must reach usage_event as well").isNotNull();
+        assertThat(((Number) usage.get("web_search_calls")).longValue()).isEqualTo(1L);
+        assertThat(((Number) usage.get("web_fetch_calls")).longValue()).isEqualTo(3L);
+        assertThat(((Number) usage.get("server_tool_calls")).longValue()).as("1 + 3").isEqualTo(4L);
+    }
+
+    @Test
+    @Order(8)
     @DisplayName("a 200 without usage fields is explicitly flagged usage_missing")
     void successWithoutUsageIsMarkedUsageMissing() throws Exception {
         mockProvider.configure(AnthropicMockProvider.ResponseConfig.builder().statusCode(200)
@@ -359,7 +398,7 @@ class UsageLifecycleIntegrationTest {
     }
 
     @Test
-    @Order(8)
+    @Order(9)
     @DisplayName("a non-2xx upstream response finalizes UPSTREAM_REJECTED")
     void upstreamRejectionFinalizesRejectedRow() throws Exception {
         mockProvider.configure(AnthropicMockProvider.ResponseConfig.builder().statusCode(429)
@@ -375,7 +414,7 @@ class UsageLifecycleIntegrationTest {
     }
 
     @Test
-    @Order(9)
+    @Order(10)
     @DisplayName("a client disconnect mid-stream finalizes CLIENT_CANCELLED")
     void clientCancellationFinalizesCancelledRow() throws Exception {
         mockProvider.configure(AnthropicMockProvider.ResponseConfig.builder().statusCode(200)
@@ -408,7 +447,7 @@ class UsageLifecycleIntegrationTest {
     }
 
     @Test
-    @Order(10)
+    @Order(11)
     @DisplayName("an unreachable upstream finalizes UPSTREAM_UNAVAILABLE (502 to the client)")
     void upstreamOutageFinalizesUnavailableRow() throws Exception {
         mockProvider.close(); // port stops listening -> connection refused

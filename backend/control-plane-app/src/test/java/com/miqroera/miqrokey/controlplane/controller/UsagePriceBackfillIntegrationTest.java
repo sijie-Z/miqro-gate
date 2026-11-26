@@ -6,7 +6,7 @@ import com.miqroera.miqrokey.controlplane.controller.AdminProviderApiIntegration
 import com.miqroera.miqrokey.controlplane.dto.BootstrapRequest;
 import com.miqroera.miqrokey.controlplane.dto.PasswordChangeRequest;
 import com.miqroera.miqrokey.domain.repository.PriceSnapshotRepository;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import jakarta.servlet.http.Cookie;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -158,7 +158,7 @@ class UsagePriceBackfillIntegrationTest {
         // is
         // what keeps them honest, rather than a comment asking future readers to be
         // careful.
-        BigDecimal fromRepository = priceSnapshotRepository.findLatestAt(PRODUCT, MODEL, PriceTokenType.INPUT, EVENT_AT)
+        BigDecimal fromRepository = priceSnapshotRepository.findLatestAt(PRODUCT, MODEL, PriceDimension.INPUT, EVENT_AT)
                 .map(p -> p.unitPrice()).orElseThrow();
         assertThat(priceColumnsOf(MODEL).get("price_input")).isEqualTo(fromRepository);
     }
@@ -552,7 +552,7 @@ class UsagePriceBackfillIntegrationTest {
     private void price(String model, String tokenType, Instant effectiveFrom, String unitPrice) {
         jdbc.update("""
                 INSERT INTO price_snapshot
-                    (id, provider_product_id, model_id, token_type, currency, unit_price, effective_from, source)
+                    (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source)
                 VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice, :effectiveFrom, 'MANUAL')
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", PRODUCT)
@@ -569,7 +569,7 @@ class UsagePriceBackfillIntegrationTest {
             Long tierTo) {
         jdbc.update("""
                 INSERT INTO price_snapshot
-                    (id, provider_product_id, model_id, token_type, currency, unit_price, effective_from, source,
+                    (id, provider_product_id, model_id, price_dimension, currency, unit_price, effective_from, source,
                      tier_from_tokens, tier_to_tokens)
                 VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice, :effectiveFrom, 'MANUAL',
                         :tierFrom, :tierTo)

@@ -205,7 +205,7 @@ class PriceSyncApiIntegrationTest {
         // A human-curated price already owns (deepseek-flash, INPUT).
         jdbc.update(
                 """
-                        INSERT INTO price_snapshot (id, provider_product_id, model_id, token_type, currency, unit_price,
+                        INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price,
                             effective_from, source, created_by, created_at)
                         VALUES (gen_random_uuid(), :productId, 'deepseek-flash', 'INPUT', 'CNY', 9.99, now(), 'MANUAL', NULL, now())
                         """,
@@ -225,7 +225,7 @@ class PriceSyncApiIntegrationTest {
         // The manual entry is untouched and still the effective price for the key.
         assertThat(priceOf(listPrices(), "deepseek-flash", "INPUT")).isEqualByComparingTo("9.99");
         Integer manualRows = jdbc.queryForObject("""
-                SELECT count(*) FROM price_snapshot WHERE model_id = 'deepseek-flash' AND token_type = 'INPUT'
+                SELECT count(*) FROM price_snapshot WHERE model_id = 'deepseek-flash' AND price_dimension = 'INPUT'
                 """, new MapSqlParameterSource(), Integer.class);
         assertThat(manualRows).isEqualTo(1);
         // The other quotes still landed as OFFICIAL.

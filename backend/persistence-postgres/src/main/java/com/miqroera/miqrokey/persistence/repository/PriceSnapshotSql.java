@@ -1,6 +1,6 @@
 package com.miqroera.miqrokey.persistence.repository;
 
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 
 /**
  * The one definition of "what price was in force for this row" (#710 / F21-A).
@@ -33,9 +33,9 @@ public final class PriceSnapshotSql {
      * callers must treat that as "unpriced", never as zero.
      * </p>
      */
-    public static String asOfUnitPrice(PriceTokenType type, String productExpr, String modelExpr, String atExpr) {
+    public static String asOfUnitPrice(PriceDimension type, String productExpr, String modelExpr, String atExpr) {
         return "(SELECT ps.unit_price FROM price_snapshot ps" + " WHERE ps.provider_product_id = " + productExpr
-                + " AND ps.model_id = " + modelExpr + " AND ps.token_type = '" + type.name() + "'"
+                + " AND ps.model_id = " + modelExpr + " AND ps.price_dimension = '" + type.name() + "'"
                 + " AND ps.effective_from <= " + atExpr + " ORDER BY ps.effective_from DESC, ps.id DESC LIMIT 1)";
     }
 
@@ -51,7 +51,7 @@ public final class PriceSnapshotSql {
      * is why the backfill runs before the reads are switched over.
      * </p>
      */
-    public static String frozenOrAsOf(String frozenPriceColumn, PriceTokenType type, String productExpr,
+    public static String frozenOrAsOf(String frozenPriceColumn, PriceDimension type, String productExpr,
             String modelExpr, String atExpr) {
         return "COALESCE(" + frozenPriceColumn + ", " + asOfUnitPrice(type, productExpr, modelExpr, atExpr) + ")";
     }

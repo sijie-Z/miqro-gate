@@ -9,7 +9,7 @@ import com.miqroera.miqrokey.domain.repository.PriceSnapshotRepository;
 import com.miqroera.miqrokey.domain.repository.ProviderProductRepository;
 import com.miqroera.miqrokey.domain.service.AuditService;
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -120,7 +120,7 @@ public class AdminPriceSyncService {
         Instant now = Instant.now();
         Map<String, PriceSnapshot> latest = new LinkedHashMap<>();
         for (PriceSnapshot snapshot : priceRepository.findAllLatestAt(now)) {
-            latest.put(priceKey(snapshot.providerProductId(), snapshot.modelId(), snapshot.tokenType()), snapshot);
+            latest.put(priceKey(snapshot.providerProductId(), snapshot.modelId(), snapshot.priceDimension()), snapshot);
         }
 
         List<PriceSnapshot> toWrite = new ArrayList<>();
@@ -147,7 +147,7 @@ public class AdminPriceSyncService {
                     unmatched.add(Map.of("productCode", product.productCode(), "modelId", modelId));
                     continue;
                 }
-                for (Map.Entry<PriceTokenType, BigDecimal> entry : perTokenPrices(quote).entrySet()) {
+                for (Map.Entry<PriceDimension, BigDecimal> entry : perTokenPrices(quote).entrySet()) {
                     BigDecimal cnyPerMillion = entry.getValue().multiply(TOKENS_PER_UNIT).multiply(rate).setScale(6,
                             RoundingMode.HALF_UP);
                     String key = priceKey(product.id(), modelId, entry.getKey());
@@ -189,16 +189,16 @@ public class AdminPriceSyncService {
         }
     }
 
-    private static Map<PriceTokenType, BigDecimal> perTokenPrices(SourceModelPrice quote) {
-        Map<PriceTokenType, BigDecimal> prices = new LinkedHashMap<>();
-        putIfPresent(prices, PriceTokenType.INPUT, quote.promptPerToken());
-        putIfPresent(prices, PriceTokenType.OUTPUT, quote.completionPerToken());
-        putIfPresent(prices, PriceTokenType.CACHE_READ, quote.cacheReadPerToken());
-        putIfPresent(prices, PriceTokenType.CACHE_CREATION, quote.cacheWritePerToken());
+    private static Map<PriceDimension, BigDecimal> perTokenPrices(SourceModelPrice quote) {
+        Map<PriceDimension, BigDecimal> prices = new LinkedHashMap<>();
+        putIfPresent(prices, PriceDimension.INPUT, quote.promptPerToken());
+        putIfPresent(prices, PriceDimension.OUTPUT, quote.completionPerToken());
+        putIfPresent(prices, PriceDimension.CACHE_READ, quote.cacheReadPerToken());
+        putIfPresent(prices, PriceDimension.CACHE_CREATION, quote.cacheWritePerToken());
         return prices;
     }
 
-    private static void putIfPresent(Map<PriceTokenType, BigDecimal> prices, PriceTokenType type, BigDecimal value) {
+    private static void putIfPresent(Map<PriceDimension, BigDecimal> prices, PriceDimension type, BigDecimal value) {
         if (value != null && value.signum() > 0) {
             prices.put(type, value);
         }
@@ -212,7 +212,7 @@ public class AdminPriceSyncService {
                 """, new MapSqlParameterSource("productId", productId), String.class);
     }
 
-    private static String priceKey(UUID productId, String modelId, PriceTokenType type) {
+    private static String priceKey(UUID productId, String modelId, PriceDimension type) {
         return productId + "|" + modelId.toLowerCase(Locale.ROOT) + "|" + type;
     }
 

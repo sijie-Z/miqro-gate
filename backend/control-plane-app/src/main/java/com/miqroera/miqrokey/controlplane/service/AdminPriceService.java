@@ -5,7 +5,7 @@ import com.miqroera.miqrokey.domain.service.AuditService;
 import com.miqroera.miqrokey.domain.repository.PriceSnapshotRepository;
 import com.miqroera.miqrokey.domain.repository.ProviderProductRepository;
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,9 +45,9 @@ public class AdminPriceService {
         if (productRepository.findById(productId).isEmpty()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "供应商产品不存在。");
         }
-        final PriceTokenType type;
+        final PriceDimension type;
         try {
-            type = PriceTokenType.valueOf(tokenType);
+            type = PriceDimension.valueOf(tokenType);
         } catch (IllegalArgumentException e) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "PARAM_INVALID", "tokenType 非法。");
         }
@@ -85,8 +85,8 @@ public class AdminPriceService {
     }
 
     private static PriceSnapshotView toView(PriceSnapshot s) {
-        return new PriceSnapshotView(s.id(), s.providerProductId(), s.modelId(), s.tokenType().name(), s.currency(),
-                s.unitPrice(), s.effectiveFrom(), s.source(), s.createdBy(), s.createdAt(), s.tierFromTokens(),
-                s.tierToTokens());
+        return new PriceSnapshotView(s.id(), s.providerProductId(), s.modelId(), s.priceDimension().name(),
+                s.currency(), s.unitPrice(), s.effectiveFrom(), s.source(), s.createdBy(), s.createdAt(),
+                s.tierFromTokens(), s.tierToTokens());
     }
 }

@@ -1,7 +1,7 @@
 package com.miqroera.miqrokey.persistence.repository;
 
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import com.miqroera.miqrokey.domain.repository.PriceSnapshotRepository;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.RowMapper;
@@ -22,9 +22,9 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
 
     private static final RowMapper<PriceSnapshot> ROW_MAPPER = (rs, rowNum) -> new PriceSnapshot(
             (UUID) rs.getObject("id"), (UUID) rs.getObject("provider_product_id"), rs.getString("model_id"),
-            PriceTokenType.valueOf(rs.getString("token_type")), rs.getString("currency"),
-            rs.getBigDecimal("unit_price"), rs.getTimestamp("effective_from").toInstant(), rs.getString("source"),
-            (UUID) rs.getObject("created_by"), rs.getTimestamp("created_at").toInstant(),
+            PriceDimension.valueOf(rs.getString("price_dimension")), rs.getString("currency"),
+            rs.getString("price_unit"), rs.getBigDecimal("unit_price"), rs.getTimestamp("effective_from").toInstant(),
+            rs.getString("source"), (UUID) rs.getObject("created_by"), rs.getTimestamp("created_at").toInstant(),
             rs.getObject("tier_from_tokens", Long.class), rs.getObject("tier_to_tokens", Long.class));
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -37,32 +37,33 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
     @Transactional
     public PriceSnapshot insert(PriceSnapshot snapshot) {
         jdbc.update("""
-                INSERT INTO price_snapshot (id, provider_product_id, model_id, token_type,
+                INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, price_unit,
                     currency, unit_price, effective_from, source, created_by, created_at,
                     tier_from_tokens, tier_to_tokens)
-                VALUES (:id, :providerProductId, :modelId, :tokenType,
+                VALUES (:id, :providerProductId, :modelId, :priceDimension, :priceUnit,
                     :currency, :unitPrice, :effectiveFrom, :source, :createdBy, :createdAt,
                     :tierFromTokens, :tierToTokens)
-                """,
-                new MapSqlParameterSource().addValue("id", snapshot.id())
-                        .addValue("providerProductId", snapshot.providerProductId())
-                        .addValue("modelId", snapshot.modelId()).addValue("tokenType", snapshot.tokenType().name())
-                        .addValue("currency", snapshot.currency()).addValue("unitPrice", snapshot.unitPrice())
-                        .addValue("effectiveFrom", Timestamp.from(snapshot.effectiveFrom()))
-                        .addValue("source", snapshot.source()).addValue("createdBy", snapshot.createdBy())
-                        .addValue("createdAt", Timestamp.from(snapshot.createdAt()))
-                        .addValue("tierFromTokens", snapshot.tierFromTokens())
-                        .addValue("tierToTokens", snapshot.tierToTokens()));
+                """, new MapSqlParameterSource().addValue("id", snapshot.id())
+                .addValue("providerProductId", snapshot.providerProductId()).addValue("modelId", snapshot.modelId())
+                .addValue("priceDimension", snapshot.priceDimension().name())
+                .addValue("priceUnit", snapshot.priceUnit()).addValue("currency", snapshot.currency())
+                .addValue("unitPrice", snapshot.unitPrice())
+                .addValue("effectiveFrom", Timestamp.from(snapshot.effectiveFrom()))
+                .addValue("source", snapshot.source()).addValue("createdBy", snapshot.createdBy())
+                .addValue("createdAt", Timestamp.from(snapshot.createdAt()))
+                .addValue("tierFromTokens", snapshot.tierFromTokens())
+                .addValue("tierToTokens", snapshot.tierToTokens()));
         return snapshot;
     }
 
     @Override
-    public Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceTokenType tokenType,
+    public Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceDimension priceDimension,
             Instant at) {
         try {
             return Optional.ofNullable(jdbc.queryForObject("""
                     SELECT * FROM price_snapshot
-                    WHERE provider_product_id = :productId AND model_id = :modelId AND token_type = :tokenType
+                    WHERE provider_product_id = :productId AND model_id = :modelId
+                      AND price_dimension = :priceDimension
                       AND effective_from <= :at
                     -- id breaks ties: with effective_from alone, two rows sharing a timestamp
                     -- left the winner to the database, so the same historical replay could
@@ -70,7 +71,7 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
                     ORDER BY effective_from DESC, id DESC LIMIT 1
                     """,
                     new MapSqlParameterSource().addValue("productId", providerProductId).addValue("modelId", modelId)
-                            .addValue("tokenType", tokenType.name()).addValue("at", Timestamp.from(at)),
+                            .addValue("priceDimension", priceDimension.name()).addValue("at", Timestamp.from(at)),
                     ROW_MAPPER));
         } catch (EmptyResultDataAccessException e) {
             return Optional.empty();
@@ -78,7 +79,7 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
     }
 
     @Override
-    public Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceTokenType tokenType,
+    public Optional<PriceSnapshot> findLatestAt(UUID providerProductId, String modelId, PriceDimension priceDimension,
             Instant at, long cumulativeTokens) {
         // Band selection (#1299): among the rows effective at `at`, keep the ones
         // whose band covers the observed volume; a flat row (both tier columns
@@ -94,7 +95,8 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
         try {
             return Optional.ofNullable(jdbc.queryForObject("""
                     SELECT * FROM price_snapshot
-                    WHERE provider_product_id = :productId AND model_id = :modelId AND token_type = :tokenType
+                    WHERE provider_product_id = :productId AND model_id = :modelId
+                      AND price_dimension = :priceDimension
                       AND effective_from <= :at
                       AND (tier_from_tokens IS NULL
                            OR (tier_from_tokens <= :cumulative
@@ -106,7 +108,7 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
                     LIMIT 1
                     """,
                     new MapSqlParameterSource().addValue("productId", providerProductId).addValue("modelId", modelId)
-                            .addValue("tokenType", tokenType.name()).addValue("at", Timestamp.from(at))
+                            .addValue("priceDimension", priceDimension.name()).addValue("at", Timestamp.from(at))
                             .addValue("cumulative", cumulativeTokens),
                     ROW_MAPPER));
         } catch (EmptyResultDataAccessException e) {
@@ -116,8 +118,8 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
 
     @Override
     public List<PriceSnapshot> findAllLatestAt(Instant at) {
-        // Latest effective price per (product, model, token type). "Latest" is ordered
-        // by
+        // Latest effective price per (product, model, price dimension). "Latest" is
+        // ordered by
         // (effective_from, id) — the id tie-break is load-bearing: the previous
         // MAX(effective_from)-join returned *every* row sharing the max timestamp, and
         // the
@@ -136,11 +138,11 @@ public class PriceSnapshotRepositoryImpl implements PriceSnapshotRepository {
                   AND NOT EXISTS (SELECT 1 FROM price_snapshot p2
                                   WHERE p2.provider_product_id = p.provider_product_id
                                     AND p2.model_id = p.model_id
-                                    AND p2.token_type = p.token_type
+                                    AND p2.price_dimension = p.price_dimension
                                     AND p2.effective_from <= :at
                                     AND (p2.effective_from > p.effective_from
                                          OR (p2.effective_from = p.effective_from AND p2.id > p.id)))
-                ORDER BY p.provider_product_id, p.model_id, p.token_type
+                ORDER BY p.provider_product_id, p.model_id, p.price_dimension
                 """, new MapSqlParameterSource("at", Timestamp.from(at)), ROW_MAPPER);
     }
 }

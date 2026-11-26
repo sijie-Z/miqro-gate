@@ -1,5 +1,14 @@
 # 开发进度
 
+## 会话交接点 2026-11-27（ADR-0028 第 1 轮实施：V83 schema + 按种类采集）
+
+- **形态**：实现轮（非 Goal 线），分支 `feat/adr-0028-schema-capture`（基于 `develop d8d0cdbf`），本地提交见 `git log develop..HEAD`，**未 push**。
+- **范围**：ADR-0028 §4 第 1、2 步——V83 migration（`price_unit` / `token_type→price_dimension` / 六维与 5 组 CHECK；两表按种类计数列；`usage_event` 两列按次冻结价）；`PriceTokenType→PriceDimension` 与 `price_dimension` 读路径跟随；网关解析并持久化 `web_search_requests` / `web_fetch_requests`（NULL=未上报、0=明确 0、多帧取末帧）。
+- **验证**：V83 迁移 11 例、持久化读取 3 例、网关生命周期 12 例、控制面价格/回填/配额相关集成用例全绿（详见 `.scratch/logs/`）；红证：删 CHECK → `perCallMustBeManual` 失败；删 `web_fetch` 解析 → 2 例失败，恢复后全绿。
+- **评审**：`.scratch/reports/adr-0028-r1-review.md`；代码/schema 面无未决 blocker。
+- **阻塞（治理）**：仓库内 ADR-0028 正文仍写 `Proposed（待所有者拍板）`，与本轮任务书「已由所有者采纳」不一致；按任务书不改 ADR 正文，待所有者确认后再更新状态/合并。未 push、未开 PR。
+- **未做**：D2 通配取价、回填状态/成本（DIMENSIONS/CostParts/PricingGap）、API JSON `tokenType→priceDimension`、前端、`docs/openapi`、任何费率数字。
+
 > 此文件是跨 Claude Code/Goal 会话的最小交接状态。每个 Goal 开始和结束时必须更新。不要在这里复制完整设计；链接到事实来源。
 
 ## 会话交接点 2026-09-22（PH87 多实例部署一致性：两个控制面副本共用一个 PG，本机实测）

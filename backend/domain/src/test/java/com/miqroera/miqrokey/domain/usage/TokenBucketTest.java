@@ -160,6 +160,68 @@ class TokenBucketTest {
     }
 
     @Nested
+    @DisplayName("Per-kind server-tool counters (ADR-0028)")
+    class PerKindServerToolCounters {
+
+        @Test
+        @DisplayName("is non-empty when only a per-kind counter is set")
+        void nonEmptyWhenOnlyPerKindCounterSet() {
+            assertThat(new TokenBucket(null, null, null, null, null, null, null, null, null, 1L, null).isEmpty())
+                    .isFalse();
+            assertThat(new TokenBucket(null, null, null, null, null, null, null, null, null, null, 1L).isEmpty())
+                    .isFalse();
+        }
+
+        @Test
+        @DisplayName("overlays each kind by replacement, never by summation")
+        void overlaysPerKindByReplacement() {
+            TokenBucket first = new TokenBucket(null, null, null, null, null, null, null, null, 4L, 1L, 3L);
+            TokenBucket second = new TokenBucket(null, null, null, null, null, null, null, null, 8L, 2L, 5L);
+
+            TokenBucket latest = first.overlay(second);
+
+            assertThat(latest.serverToolCalls()).as("cumulative total, not 4 + 8").isEqualTo(8L);
+            assertThat(latest.webSearchCalls()).as("cumulative, not 1 + 2").isEqualTo(2L);
+            assertThat(latest.webFetchCalls()).as("cumulative, not 3 + 5").isEqualTo(5L);
+        }
+
+        @Test
+        @DisplayName("a later literal zero does not erase a positive per-kind count")
+        void laterZeroDoesNotErasePositiveKind() {
+            TokenBucket observed = new TokenBucket(null, null, null, null, null, null, null, null, 3L, 3L, null);
+            TokenBucket placeholder = new TokenBucket(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L);
+
+            TokenBucket latest = observed.overlay(placeholder);
+
+            assertThat(latest.webSearchCalls()).isEqualTo(3L);
+            assertThat(latest.serverToolCalls()).isEqualTo(3L);
+        }
+
+        @Test
+        @DisplayName("a later frame that reports only one kind keeps the other kind")
+        void laterFrameReportingOneKindKeepsTheOther() {
+            TokenBucket first = new TokenBucket(null, null, null, null, null, null, null, null, 5L, 2L, 3L);
+            TokenBucket second = new TokenBucket(null, null, null, null, null, null, null, null, 5L, 5L, null);
+
+            TokenBucket latest = first.overlay(second);
+
+            assertThat(latest.webSearchCalls()).isEqualTo(5L);
+            assertThat(latest.webFetchCalls()).as("null leaves the earlier fact untouched").isEqualTo(3L);
+        }
+
+        @Test
+        @DisplayName("includes the per-kind counters in value equality")
+        void includesPerKindInEquality() {
+            TokenBucket a = new TokenBucket(1L, 2L, null, null, null, null, null, null, 3L, 3L, 0L);
+            TokenBucket b = new TokenBucket(1L, 2L, null, null, null, null, null, null, 3L, 3L, 0L);
+            TokenBucket different = new TokenBucket(1L, 2L, null, null, null, null, null, null, 3L, 1L, 2L);
+
+            assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
+            assertThat(a).isNotEqualTo(different);
+        }
+    }
+
+    @Nested
     @DisplayName("Value semantics")
     class ValueSemantics {
 

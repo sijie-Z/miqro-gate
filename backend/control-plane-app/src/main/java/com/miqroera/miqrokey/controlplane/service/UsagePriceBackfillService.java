@@ -155,7 +155,7 @@ public class UsagePriceBackfillService {
               LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
                                   WHERE ps.provider_product_id = t.provider_product_id
-                                    AND ps.model_id = t.model_id AND ps.token_type = 'INPUT'
+                                    AND ps.model_id = t.model_id AND ps.price_dimension = 'INPUT'
                                     AND ps.effective_from <= t.occurred_at
                                     AND (ps.tier_from_tokens IS NULL
                                          OR (ps.tier_from_tokens <= t.input_cumulative
@@ -168,7 +168,7 @@ public class UsagePriceBackfillService {
               LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
                                   WHERE ps.provider_product_id = t.provider_product_id
-                                    AND ps.model_id = t.model_id AND ps.token_type = 'OUTPUT'
+                                    AND ps.model_id = t.model_id AND ps.price_dimension = 'OUTPUT'
                                     AND ps.effective_from <= t.occurred_at
                                     AND (ps.tier_from_tokens IS NULL
                                          OR (ps.tier_from_tokens <= t.output_cumulative
@@ -181,7 +181,7 @@ public class UsagePriceBackfillService {
               LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
                                   WHERE ps.provider_product_id = t.provider_product_id
-                                    AND ps.model_id = t.model_id AND ps.token_type = 'CACHE_READ'
+                                    AND ps.model_id = t.model_id AND ps.price_dimension = 'CACHE_READ'
                                     AND ps.effective_from <= t.occurred_at
                                     AND (ps.tier_from_tokens IS NULL
                                          OR (ps.tier_from_tokens <= t.cache_read_cumulative
@@ -194,7 +194,7 @@ public class UsagePriceBackfillService {
               LEFT JOIN LATERAL (SELECT ps.unit_price, ps.currency, ps.source, ps.effective_from
                                    FROM price_snapshot ps
                                   WHERE ps.provider_product_id = t.provider_product_id
-                                    AND ps.model_id = t.model_id AND ps.token_type = 'CACHE_CREATION'
+                                    AND ps.model_id = t.model_id AND ps.price_dimension = 'CACHE_CREATION'
                                     AND ps.effective_from <= t.occurred_at
                                     AND (ps.tier_from_tokens IS NULL
                                          OR (ps.tier_from_tokens <= t.cache_creation_cumulative

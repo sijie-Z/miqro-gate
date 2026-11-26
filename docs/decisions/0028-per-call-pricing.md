@@ -1,8 +1,8 @@
 # ADR-0028：服务端工具调用的计价单位（per-call pricing）
 
 - 日期：2026-11-27
-- 状态：**Proposed（待所有者拍板）**——本文只给出设计与迁移计划；**拍板前不实现**：不新增 V83、不改 `price_snapshot` / `usage_event`、不改 `PriceTokenType` / `PriceSnapshotSql`、不改前端。
-- 效力：**无**。Proposed 不修订任何产品决策。采纳后按 §4 的步骤分轮落地，第一步才是写 V83 migration。
+- 状态：**Accepted（2026-11-27，所有者采纳）**——按 §4 分轮实施；第 1 轮（V83 schema + 按种类采集）已实现。
+- 效力：修订计价模型（新增 `PER_CALL` 单位与两个按次维度）。不改变「默认不限流、不因预算阻断」（[ADR-0020](0020-quota-soft-landing.md)），也不改变透明代理边界（[ADR-0002](0002-transparent-proxy.md)）。
 - 关联：V82 / PR #1541（`server_tool_calls` 采集，`develop @ 091e6938`，当时明确「只采集与持久化，不参与计价」）；V64 / #710（`usage_event` 冻结价格基座）；V79 / #1299 / #1498（`price_snapshot` 阶梯档位）；[ADR-0002](0002-transparent-proxy.md)（透明代理：只读上游 `usage` 事实，不改写请求）；[ADR-0020](0020-quota-soft-landing.md)（本 ADR 不引入任何硬限流或预算阻断）；`docs/database-schema.md` §`price_snapshot` / §`usage_event`；`docs/api-contract.md` §5.6c / §5.9。
 - 触发事件：V82 已经把 `usage.server_tool_use` 的总次数留住，但列注释写着「不参与任何计价」，而且只留总和、不留种类。按次计费无法用「每百万 token」的单价表达；如果直接把它塞进 `unit_price`，这一列就开始说谎。这个决策必须在第一次真正按次收费之前定下来。
 - 费率：**本 ADR 不预设任何具体金额**。按次费率由管理员在价格目录中手工录入（D7），后续轮次也不得把任何供应商报价硬编码进代码或文档。

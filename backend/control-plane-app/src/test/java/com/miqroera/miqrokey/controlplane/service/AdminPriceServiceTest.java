@@ -5,7 +5,7 @@ import com.miqroera.miqrokey.domain.repository.PriceSnapshotRepository;
 import com.miqroera.miqrokey.domain.repository.ProviderProductRepository;
 import com.miqroera.miqrokey.domain.service.AuditService;
 import com.miqroera.miqrokey.domain.usage.PriceSnapshot;
-import com.miqroera.miqrokey.domain.usage.PriceTokenType;
+import com.miqroera.miqrokey.domain.usage.PriceDimension;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,7 +51,7 @@ class AdminPriceServiceTest {
         when(priceRepository.insert(any(PriceSnapshot.class))).thenAnswer(inv -> {
             var s = inv.getArgument(0, PriceSnapshot.class);
             return new PriceSnapshot(UUID.fromString("0190-0000-0000-0000-000000000030"), s.providerProductId(),
-                    s.modelId(), s.tokenType(), s.currency(), s.unitPrice(), s.effectiveFrom(), s.source(),
+                    s.modelId(), s.priceDimension(), s.currency(), s.unitPrice(), s.effectiveFrom(), s.source(),
                     s.createdBy(), s.createdAt());
         });
 
@@ -135,7 +135,7 @@ class AdminPriceServiceTest {
     @Test
     void listsLatestSnapshots() {
         var snapshot = new PriceSnapshot(UUID.fromString("0190-0000-0000-0000-000000000030"), PRODUCT_ID, "m",
-                PriceTokenType.INPUT, "CNY", BigDecimal.ONE, Instant.now(), "MANUAL", CREATOR_ID, Instant.now());
+                PriceDimension.INPUT, "CNY", BigDecimal.ONE, Instant.now(), "MANUAL", CREATOR_ID, Instant.now());
         when(priceRepository.findAllLatestAt(any(Instant.class))).thenReturn(List.of(snapshot));
 
         var list = service.listLatest();

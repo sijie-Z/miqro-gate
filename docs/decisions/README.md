@@ -34,14 +34,13 @@
 - [ADR-0024：请求侧可选改造②——错误驱动的整流重试（Accepted（部分）：选项 B 观察档已作为一期交付（#770 / PR #1018）；2026-09-22 进一步限定实现首期只做 thinking/signature 整流、`budget_tokens` 留二期，条件见文件 §0；C/D/E 其余待二期拍板）](0024-request-side-rectification-retry.md)
 - [ADR-0025：Agent 生命周期补齐——删除 / 重新启用 / 改名（Accepted：选项 D，实现见 #1012）](0025-agent-lifecycle.md)
 - [ADR-0027：内容过滤 Phase 2——本地规则 + shadow + 异步 + 不阻断（Accepted，2026-09-20；#740 保持 OPEN 跟踪实现）](0027-content-filtering-phase2.md)
+- [ADR-0028：服务端工具调用的计价单位（per-call pricing）（Accepted，2026-11-27；第 1 轮 V83 + 按种类采集已实现）](0028-per-call-pricing.md)
 
 ## 已被取代
 
 - [ADR-0019：配额硬阻断（超限拒绝）— 草案（Superseded：由 ADR-0020 采纳并落地，正文保留为提案原文）](0019-quota-hard-block-proposal.md)
 
 ## 待拍板（等一句话）
-
-- [ADR-0028：服务端工具调用的计价单位（per-call pricing）（Proposed，待所有者拍板）](0028-per-call-pricing.md)
 
 - [ADR-0026：速率限流（TPM/RPM）评估与决策留档（Proposed，待所有者拍板；选项 D「只告警」已作为观测一期交付：issue #706 / PR #1016，A/B/C 未动）](0026-rate-limiting-evaluation.md)
 

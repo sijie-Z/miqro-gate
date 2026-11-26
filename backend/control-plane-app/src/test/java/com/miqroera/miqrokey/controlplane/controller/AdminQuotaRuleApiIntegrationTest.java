@@ -637,7 +637,7 @@ class AdminQuotaRuleApiIntegrationTest {
         void insertPrices(BigDecimal input, BigDecimal output) {
             for (Map.Entry<String, BigDecimal> e : List.of(Map.entry("INPUT", input), Map.entry("OUTPUT", output))) {
                 jdbc.update("""
-                        INSERT INTO price_snapshot (id, provider_product_id, model_id, token_type, currency,
+                        INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency,
                                                     unit_price, effective_from, source)
                         VALUES (gen_random_uuid(), :productId, 'model-alpha', :type, 'CNY', :price,
                                 now() - interval '1 hour', 'MANUAL')

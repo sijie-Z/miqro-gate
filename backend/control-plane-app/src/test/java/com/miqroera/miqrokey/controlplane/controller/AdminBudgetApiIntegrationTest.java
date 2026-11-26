@@ -355,14 +355,14 @@ class AdminBudgetApiIntegrationTest {
         UUID productId = jdbc.queryForObject("SELECT id FROM provider_products ORDER BY display_name LIMIT 1",
                 new MapSqlParameterSource(), UUID.class);
         jdbc.update("""
-                INSERT INTO price_snapshot (id, provider_product_id, model_id, token_type, currency, unit_price)
+                INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price)
                 VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice)
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)
                         .addValue("modelId", modelId).addValue("tokenType", "INPUT")
                         .addValue("unitPrice", new java.math.BigDecimal("2")));
         jdbc.update("""
-                INSERT INTO price_snapshot (id, provider_product_id, model_id, token_type, currency, unit_price)
+                INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, currency, unit_price)
                 VALUES (:id, :productId, :modelId, :tokenType, 'CNY', :unitPrice)
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("productId", productId)

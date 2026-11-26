@@ -19,7 +19,12 @@ import java.util.Objects;
  * output tokens; kept verbatim, never double-counted by the gateway).</li>
  * <li>{@code serverToolCalls} — provider-side tool invocations (Anthropic
  * {@code usage.server_tool_use}, summed over its numeric counters). Kept for
- * observation and persistence only; it is intentionally not priced.</li>
+ * observation and persistence only; it is intentionally not priced. It is also
+ * the completeness witness for tool kinds the gateway does not recognise.</li>
+ * <li>{@code webSearchCalls} / {@code webFetchCalls} — the same object's named
+ * counters, kept individually (ADR-0028 D4) so different tool kinds can later
+ * be priced differently. Each is {@code null} when that counter was not
+ * reported; an object that reports only one kind leaves the other null.</li>
  * </ul>
  *
  * <p>
@@ -29,19 +34,31 @@ import java.util.Objects;
  * </p>
  */
 public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens, Long cacheReadInputTokens,
-        Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens, Long serverToolCalls) {
+        Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens, Long serverToolCalls,
+        Long webSearchCalls, Long webFetchCalls) {
 
-    public static final TokenBucket EMPTY = new TokenBucket(null, null, null, null, null, null, null, null, null);
+    public static final TokenBucket EMPTY = new TokenBucket(null, null, null, null, null, null, null, null, null, null,
+            null);
 
     /**
-     * Constructor without the server-tool counter. Callers that know only token
-     * counters (aggregations, cache metadata, fixtures) leave the new fact unknown,
+     * Constructor without the per-kind server-tool counters. Callers that know only
+     * the total (aggregations, cache metadata, fixtures) leave the split unknown,
      * which is exactly {@code null}.
+     */
+    public TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens, Long cacheReadInputTokens,
+            Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens, Long serverToolCalls) {
+        this(inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, promptTokens, completionTokens,
+                totalTokens, reasoningTokens, serverToolCalls, null, null);
+    }
+
+    /**
+     * Constructor without any server-tool counter. Callers that know only token
+     * counters leave the new facts unknown, which is exactly {@code null}.
      */
     public TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreationInputTokens, Long cacheReadInputTokens,
             Long promptTokens, Long completionTokens, Long totalTokens, Long reasoningTokens) {
         this(inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, promptTokens, completionTokens,
-                totalTokens, reasoningTokens, null);
+                totalTokens, reasoningTokens, null, null, null);
     }
 
     public TokenBucket {
@@ -51,7 +68,8 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
     public boolean isEmpty() {
         return inputTokens == null && outputTokens == null && cacheCreationInputTokens == null
                 && cacheReadInputTokens == null && promptTokens == null && completionTokens == null
-                && totalTokens == null && reasoningTokens == null && serverToolCalls == null;
+                && totalTokens == null && reasoningTokens == null && serverToolCalls == null && webSearchCalls == null
+                && webFetchCalls == null;
     }
 
     /**
@@ -76,7 +94,8 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
                 coalesce(cacheCreationInputTokens, other.cacheCreationInputTokens),
                 coalesce(cacheReadInputTokens, other.cacheReadInputTokens), coalesce(promptTokens, other.promptTokens),
                 coalesce(completionTokens, other.completionTokens), coalesce(totalTokens, other.totalTokens),
-                coalesce(reasoningTokens, other.reasoningTokens), coalesce(serverToolCalls, other.serverToolCalls));
+                coalesce(reasoningTokens, other.reasoningTokens), coalesce(serverToolCalls, other.serverToolCalls),
+                coalesce(webSearchCalls, other.webSearchCalls), coalesce(webFetchCalls, other.webFetchCalls));
     }
 
     /**
@@ -118,7 +137,8 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
         return "TokenBucket[input=" + inputTokens + ", output=" + outputTokens + ", cacheCreation="
                 + cacheCreationInputTokens + ", cacheRead=" + cacheReadInputTokens + ", prompt=" + promptTokens
                 + ", completion=" + completionTokens + ", total=" + totalTokens + ", reasoning=" + reasoningTokens
-                + ", serverToolCalls=" + serverToolCalls + "]";
+                + ", serverToolCalls=" + serverToolCalls + ", webSearchCalls=" + webSearchCalls + ", webFetchCalls="
+                + webFetchCalls + "]";
     }
 
     @Override
@@ -134,12 +154,14 @@ public record TokenBucket(Long inputTokens, Long outputTokens, Long cacheCreatio
                 && Objects.equals(completionTokens, that.completionTokens)
                 && Objects.equals(totalTokens, that.totalTokens)
                 && Objects.equals(reasoningTokens, that.reasoningTokens)
-                && Objects.equals(serverToolCalls, that.serverToolCalls);
+                && Objects.equals(serverToolCalls, that.serverToolCalls)
+                && Objects.equals(webSearchCalls, that.webSearchCalls)
+                && Objects.equals(webFetchCalls, that.webFetchCalls);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, promptTokens,
-                completionTokens, totalTokens, reasoningTokens, serverToolCalls);
+                completionTokens, totalTokens, reasoningTokens, serverToolCalls, webSearchCalls, webFetchCalls);
     }
 }
