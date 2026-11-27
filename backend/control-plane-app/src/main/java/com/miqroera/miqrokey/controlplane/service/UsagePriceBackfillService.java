@@ -650,10 +650,12 @@ public class UsagePriceBackfillService {
      *
      * <p>
      * Note what this does <em>not</em> do: it never substitutes a zero price. A
-     * dimension with no price row stays NULL no matter which status the row gets.
-     * The residual between the reported tool total and the named kinds takes part
-     * as a dimension that can never be priced, so a row with unknown tool usage is
-     * at most PARTIAL.
+     * dimension with no price row stays NULL no matter which status the row gets. A
+     * price row whose value is 0 is a different fact — the admin-confirmed "free"
+     * price (ADR-0028 revision) — and is treated as priced here. The residual
+     * between the reported tool total and the named kinds takes part as a dimension
+     * that can never be priced, so a row with unknown tool usage is at most
+     * PARTIAL.
      * </p>
      */
     private static String classify(Map<String, Object> row) {
@@ -756,7 +758,9 @@ public class UsagePriceBackfillService {
      * <p>
      * The NULL is load-bearing and is not zero. {@code UNAVAILABLE} means no price
      * was in force when this happened, which is a different fact from "the price
-     * was 0" — and a stored 0 would later read as "free".
+     * was 0" — and a stored 0 would later read as "free". A 0 that came from an
+     * actual price row is different: that is the admin-confirmed free price
+     * (ADR-0028 revision) and is summed as a priced dimension contributing 0.
      * </p>
      *
      * <p>

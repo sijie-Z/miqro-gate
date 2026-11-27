@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -317,6 +318,40 @@ class AdminPriceApiIntegrationTest {
                                 "0.5000", "source", "MANUAL"))))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.priceDimension").value("WEB_SEARCH_CALL"))
                 .andExpect(jsonPath("$.priceUnit").value("PER_CALL")).andExpect(jsonPath("$.modelId").value("*"));
+    }
+
+    @Test
+    @DisplayName("ADR-0028 revision: unitPrice = 0 is explicit free and round-trips as a number")
+    void zeroUnitPriceIsExplicitFree() throws Exception {
+        fx.insertProviderAndProduct();
+        mockMvc.perform(post("/api/v1/admin/prices").contentType(MediaType.APPLICATION_JSON)
+                .cookie(sessionCookie, csrfCookie).header("X-CSRF-Token", csrfToken)
+                .content(objectMapper.writeValueAsString(
+                        Map.of("providerProductId", fx.productId.toString(), "modelId", "*", "priceDimension",
+                                "WEB_SEARCH_CALL", "currency", "CNY", "unitPrice", "0", "source", "MANUAL"))))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.priceDimension").value("WEB_SEARCH_CALL"))
+                .andExpect(jsonPath("$.priceUnit").value("PER_CALL")).andExpect(jsonPath("$.unitPrice").value(0.0));
+
+        mockMvc.perform(get("/api/v1/admin/prices").cookie(sessionCookie)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].unitPrice").value(0.0));
+
+        BigDecimal stored = jdbc.queryForObject(
+                "SELECT unit_price FROM price_snapshot WHERE provider_product_id = :productId",
+                new MapSqlParameterSource("productId", fx.productId), BigDecimal.class);
+        assertThat(stored).as("0 is a stored price fact, not a missing value").isNotNull().isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("ADR-0028 revision: a negative unitPrice is still rejected with 400")
+    void negativeUnitPriceIsRejected() throws Exception {
+        fx.insertProviderAndProduct();
+        createPrice("*", "WEB_SEARCH_CALL", "CNY", "-1", "MANUAL").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        createPrice("test-model", "INPUT", "CNY", "-0.0001", "MANUAL").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        mockMvc.perform(get("/api/v1/admin/prices").cookie(sessionCookie)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test

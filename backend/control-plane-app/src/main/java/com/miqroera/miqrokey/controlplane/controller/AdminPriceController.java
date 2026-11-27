@@ -89,10 +89,18 @@ public class AdminPriceController {
      * upper strictly above lower) are enforced by the service, which owns the
      * {@code PARAM_INVALID} error shape used elsewhere on this endpoint.
      * </p>
+     *
+     * <p>
+     * {@code unitPrice} accepts {@code 0} (ADR-0028 revision): a zero price is the
+     * admin-confirmed fact "this item is free", not a missing price. Missing price
+     * facts are represented by having no snapshot at all ({@code NULL} when read as
+     * of an event), never by a zero. Negative values remain invalid; bean
+     * validation rejects them before the service runs.
+     * </p>
      */
     public record PriceCreateRequest(@NotNull UUID providerProductId, @NotBlank @Size(max = 200) String modelId,
             @NotBlank String priceDimension, @NotBlank @Size(max = 8) String currency,
-            @NotNull @DecimalMin(value = "0", inclusive = false) BigDecimal unitPrice,
+            @NotNull @DecimalMin(value = "0", inclusive = true) BigDecimal unitPrice,
             @NotBlank @Size(max = 32) String source, Long tierFromTokens, Long tierToTokens) {
     }
 }
