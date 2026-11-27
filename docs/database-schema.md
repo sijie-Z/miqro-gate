@@ -239,7 +239,7 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
   - `claim_status varchar(16)`（**V78，#1426**：客户端对自己上下文的**裁定结论** `RESOLVED|AMBIGUOUS|UNATTRIBUTED`，白名单外丢弃。让 `POLICY_ROUTED` 行可分辨「证据打架」（AMBIGUOUS）与「完全无线索」（UNATTRIBUTED）——外评 Q4 要求两类未归属桶可分别计数；与 `claim_source`/`claim_confidence` 同族声明头，`NULL`=未发送该头或行早于 V78）
 - **价格基座列（V64，#710 / F21-A）**，全部可空：
   - `price_input` / `price_output` / `price_cache_read` / `price_cache_creation numeric(24,10)`——**该事件发生时实际生效的单价**（每百万 token，与 `price_snapshot.unit_price` 同量纲）
-  - `price_web_search_call` / `price_web_fetch_call numeric(24,10)`（**V83**，可空）——按次维度（`PER_CALL`）的冻结单价，与次数列配对。**NULL = 未定价，绝不写 0**。**第 2b 轮起由回填盖章并参与成本/状态判定**：参与规则与 token 维度相同（计数非 NULL 且非 0）；金额为 `calls × 单价`，**不除以 100 万**（ADR-0028 D8）
+  - `price_web_search_call` / `price_web_fetch_call numeric(24,10)`（**V83**，可空）——按次维度（`PER_CALL`）的冻结单价，与次数列配对。**NULL = 没有价格事实；0 = 管理员确认免费（V84 修订，ADR-0028）**。两者必须可区分：`0` 是已定价维度，成本贡献 0，行可以为 `COMPLETE`，`base_cost_amount` 可以是 0；无价目行则维度未定价，行至少 `PARTIAL`，金额保持 NULL。**第 2b 轮起由回填盖章并参与成本/状态判定**：参与规则与 token 维度相同（计数非 NULL 且非 0）；金额为 `calls × 单价`，**不除以 100 万**（ADR-0028 D8）
   - `price_currency varchar(3)`、`price_effective_from timestamptz`（所采用价目行的生效时刻，**不是**事件时刻）、`price_source varchar(32)`（`MANUAL|OFFICIAL|ESTIMATED`）。**第 2b 轮起 `price_currency` 由显式校验得出**：参与计价且已定价的维度若出现两个及以上不同非空币种，该行标 `UNAVAILABLE`，所有价格列与币种保持 NULL（不做汇率换算，ADR-0028 D6）
   - `price_status varchar(16)`：`NULL`=尚未评估 ｜ `COMPLETE`=参与维度全部有价 ｜ `PARTIAL`=部分维度有价 ｜ `UNAVAILABLE`=已评估但事件发生时无可查价格（或参与维度混币种）
   - **它是派生列，不是事实**：判据只看"该行**用到**的维度里哪些有冻结价"，因此可由 `price_*` + token 列唯一重算——**标签可纠正，价格与金额不可改写**（#777）。
@@ -477,6 +477,8 @@ alert_rules 类型 CHECK 同步扩展 `CONSUMER_KEY_EXPIRING`（V36 同款模式
 - `ck_price_snapshot_per_call_manual`：`PER_CALL` 行的 `source` 只能是 `MANUAL`（同步与估算都没有按次报价事实）。
 
 迁移前审计：存量 `model_id='*'` 行会被检测并**中止迁移**（不静默改变其含义）。存量行读出 `price_unit = PER_MILLION_TOKENS`，四个 token 维度语义零变化。按次费率由管理员手工录入，代码与文档不硬编码任何金额。
+
+**V84（ADR-0028 修订）显式免费**：`unit_price` **允许为 `0`**，含义是「管理员确认这一项不收费」——这是价格事实，不是缺失值。没有价格事实仍由「没有生效价目行」表达（读取时 `NULL`），**绝不用 0 代表未知**。因此 0 价维度在状态判定中已定价、成本贡献 0、行可以为 `COMPLETE`、`base_cost_amount` 可为 0；无价目行的维度未定价，行至少 `PARTIAL`，金额保持 NULL。负数仍被管理 API 拒绝（`400`）。V84 迁移**只更新列注释**（`price_snapshot.unit_price` 与 `usage_event.price_web_search_call` / `price_web_fetch_call`），不改任何 CHECK、不改数据；现有约束本来就不要求 `unit_price > 0`。
 
 **V79（#1299/#1498）阶梯档位**：`tier_from_tokens bigint`（下界，含）/ `tier_to_tokens bigint`（上界，不含；NULL = 无上界），均可空，两列都 NULL = **平坦价**（存量形态，行为零变化）。CHECK `ck_price_snapshot_tier_range`：下界存在时 `>= 0`，上界存在时 `> 下界`。**档位只由控制面写入路径录入**（`POST /api/v1/admin/prices`，服务层校验「只给上界」拒绝）；官方同步端点不写档位。取价由回填服务按**事件时刻的累计量**选档（`UsagePriceBackfillService`），档位不重叠需写入路径保证（区间 `EXCLUDE` 需 btree_gist，尚未启用）。
 
