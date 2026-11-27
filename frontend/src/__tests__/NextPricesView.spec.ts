@@ -264,6 +264,61 @@ describe('NextPricesView', () => {
     });
   });
 
+  it('allows an explicit zero unit price and submits it unchanged', async () => {
+    mockApi.createPrice.mockResolvedValue(
+      price({
+        id: '0045',
+        modelId: '*',
+        priceDimension: 'WEB_SEARCH_CALL',
+        priceUnit: 'PER_CALL',
+        unitPrice: 0,
+      }),
+    );
+    const wrapper = mountView();
+    await flushPromises();
+    await openFormAndPickProduct(wrapper);
+
+    await selectOptionByText(wrapper, 'price-create-type', '网页搜索（每次）');
+    await flushPromises();
+
+    const unit = wrapper.find('[data-testid="price-create-unit"]');
+    expect(unit.attributes('min')).toBe('0');
+    await unit.setValue('0');
+    await flushPromises();
+
+    const submit = wrapper.find('[data-testid="price-create-submit"]');
+    expect(submit.attributes('disabled')).toBeUndefined();
+    await submit.trigger('click');
+    await flushPromises();
+
+    expect(mockApi.createPrice).toHaveBeenCalledWith({
+      providerProductId: product.id,
+      modelId: '*',
+      priceDimension: 'WEB_SEARCH_CALL',
+      currency: 'CNY',
+      unitPrice: '0',
+      source: 'MANUAL',
+    });
+  });
+
+  it('renders an explicit zero price as ¥0.0000, not a missing-price dash', async () => {
+    mockApi.listPrices.mockResolvedValue([
+      price({
+        id: '0094',
+        modelId: '*',
+        priceDimension: 'WEB_SEARCH_CALL',
+        priceUnit: 'PER_CALL',
+        unitPrice: 0,
+      }),
+    ]);
+    const wrapper = mountView();
+    await flushPromises();
+
+    const cell = wrapper.find('.next-prices__price');
+    expect(cell.text()).toContain('¥0.0000 / 次');
+    expect(cell.text()).not.toContain('—');
+  });
+
   it('refuses the wildcard model for token dimensions', async () => {
     const wrapper = mountView();
     await flushPromises();

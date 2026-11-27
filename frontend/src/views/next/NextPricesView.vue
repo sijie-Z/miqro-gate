@@ -112,7 +112,16 @@ watch(
 
 const canCreate = computed(() => {
   const current = form.value;
-  if (current.providerProductId === '' || Number(current.unitPrice) <= 0) {
+  // 0 is a valid price: the admin-confirmed fact "this item is free" (ADR-0028
+  // revision). An empty string is not 0, and neither is NaN, so they are checked
+  // before Number() can turn them into one; negative values stay invalid.
+  const unitPrice = current.unitPrice.trim();
+  if (
+    current.providerProductId === '' ||
+    unitPrice === '' ||
+    !Number.isFinite(Number(unitPrice)) ||
+    Number(unitPrice) < 0
+  ) {
     return false;
   }
   if (formIsPerCall.value) {
@@ -192,8 +201,8 @@ function resetForm() {
 async function createPrice() {
   if (!canCreate.value) {
     formError.value = formIsPerCall.value
-      ? '产品与大于 0 的单价必填；按次价为产品级人工录入。'
-      : '产品、具体模型与大于 0 的单价必填；token 维度不能用 * 通配。';
+      ? '产品与单价必填（0 表示管理员确认免费）；按次价为产品级人工录入。'
+      : '产品、具体模型与单价必填（0 表示管理员确认免费）；token 维度不能用 * 通配。';
     return;
   }
   submitting.value = true;
@@ -365,6 +374,7 @@ onMounted(load);
             :label="formUnitLabel"
             required
             type="number"
+            min="0"
             step="0.0001"
             placeholder="例如 3.0000"
             data-testid="price-create-unit"
