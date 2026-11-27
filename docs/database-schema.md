@@ -463,7 +463,7 @@ V39（#322）新增 `expires_at timestamptz`（NULL = 永不过期）：到期�
 `findByName` 的 `expires_at > now()` 条件）与网关快照判定（`ConsumerRecord.expiredAt(clock)`）双面静默拒绝；
 alert_rules 类型 CHECK 同步扩展 `CONSUMER_KEY_EXPIRING`（V36 同款模式）。
 
-### `price_snapshot` (V5，当前实现；V79 增阶梯档位；V83 增计价单位与维度改名)
+### `price_snapshot` (V5，当前实现；V79 增阶梯档位；V83 增计价单位与维度改名；V84 只改 `unit_price` 注释)
 
 价格快照，**不租户隔离**（价格属于全局产品目录）：`provider_product_id`、`model_id`、`price_dimension`（**V83** 由 `token_type` 改名；取值 `INPUT|OUTPUT|CACHE_READ|CACHE_CREATION|WEB_SEARCH_CALL|WEB_FETCH_CALL`）、`price_unit`（**V83**，`PER_MILLION_TOKENS|PER_CALL`，默认 `PER_MILLION_TOKENS`）、`currency`（默认 CNY）、`unit_price numeric(24,10)`、`effective_from`、`source`（`MANUAL|OFFICIAL|ESTIMATED`）、`created_by`。查询索引 `(provider_product_id, model_id, price_dimension, effective_from DESC, tier_from_tokens)`——列重命名时 PostgreSQL 自动更新索引定义。控制面用量汇总按此计算成本；无快照的模型成本记 0。
 

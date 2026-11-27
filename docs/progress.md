@@ -1,5 +1,12 @@
 # 开发进度
 
+## 会话交接点 2026-11-27（ADR-0028 修订：显式免费 unit_price = 0）
+
+- **形态**：实现轮（非 Goal 线），分支 `feat/per-call-explicit-free`（基于 `develop fd03dbc8`）。本地提交，**未 push、未开 PR**。
+- **范围**：ADR-0028 修订——`unit_price = 0` 表示「管理员确认这一项不收费」，是价格事实；`NULL`（无价目行）仍表示「没有价格事实」。0 价维度已定价、成本贡献 0、行可为 `COMPLETE`、`base_cost_amount` 可为 0；无价目行则未定价、行至少 `PARTIAL`（全部参与维度都无价则 `UNAVAILABLE`）、金额保持 NULL。V84 **只更新列注释**（`usage_event.price_web_search_call` / `price_web_fetch_call`、`price_snapshot.unit_price`），不改约束/数据；管理 API `@DecimalMin` 改为允许 0、负数仍 `400`；前端表单允许 0（空串/NaN/负数仍拦），0 显示 `¥0.0000`；OpenAPI 与前端类型生成物重新生成。
+- **验证**：后端聚焦 66 例全绿（adversarial 6、admin price 26、回填 34；真 PostgreSQL 17.6，Flyway 实际应用 V84 后 `84 migrations → v84`）；前端 `NextPricesView.spec.ts` 11 例、全量 805 例全绿，`typecheck` / `lint` / `build` 均 exit 0；红证：把 `@DecimalMin` 改回 `inclusive=false` 后 0 价用例返回 400 失败，恢复后全绿。OpenAPI 重新生成并更新基线；`check-openapi-breaking.py` / `check-openapi-schema-names.py` exit 0（guard 修正了 `minimum` / `exclusiveMinimum` 两种拼写的等价比较，回归 52/52）。
+- **评审**：`.scratch/reports/explicit-free-review.md`（内部对抗评审）。
+
 ## 会话交接点 2026-11-27（ADR-0028 全部落地：三轮已合并）
 
 - **状态**：ADR-0028 的六个实施步骤全部实现并合并到 `develop`。下面三条历史交接点里写的「未 push、未开 PR」是**当时的**状态，已过时——以本条为准。

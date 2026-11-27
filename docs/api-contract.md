@@ -732,6 +732,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 - **未知工具种类（ADR-0028 D5）**：`server_tool_calls` 与已命名种类之差 `residual = max(server_tool_calls − web_search_calls − web_fetch_calls, 0)`。`server_tool_calls IS NULL`（未上报）时残差不参与；`residual > 0` 表示出现了本版本不认识的工具种类，**它没有价、也永远不会有价**，因此该行不能 `COMPLETE`，至多 `PARTIAL`。分种类之和大于总和时按 0 截断并记警告日志。
 - **单币种（ADR-0028 D6）**：一行只有一个 `price_currency` 列。回填显式比较**参与计价且已定价**的维度各自的价目币种；出现两个及以上不同的非空币种时，该行标 `UNAVAILABLE`，**所有冻结价格列、`price_currency`、`price_source`、`price_effective_from` 与 `base_cost_amount` 均保持 NULL**，并计入返回的 `mixedCurrency`。**不做任何汇率换算**。未参与计价的维度（例如该行没有 cache token 时的 cache 价目）不参与比较。
 - **`UNAVAILABLE` 的行价格列保持 NULL，不写 0**——「价格未知」与「免费」是不同的审计事实；静默写 0 会低估历史支出。
+- **显式免费（ADR-0028 修订，2026-11-27）**：`price_snapshot.unit_price = 0` 是合法价格事实——管理员确认该项不收费。有 0 价价目行的维度**已定价**：成本贡献 0，该行可以为 `COMPLETE`，`base_cost_amount` 可为 0（不是 NULL）。没有生效价目行的维度才是未定价，行至少 `PARTIAL`，金额保持 NULL。上一条「不写 0」说的是**查不到价格时**不得用 0 冒充未知；不是禁止管理员录入 0。负数价仍被管理 API 拒绝。
 - **按次价不除以 1,000,000（ADR-0028 D8）**：token 维度是 `tokens × 每百万 token 单价 / 1e6`；按次维度是 `calls × 每次单价`，金额本身就是货币值。`base_cost_amount` 先将 token 部分除以 1e6、再与按次部分相加。
 - **盖章幂等**：盖章只处理 `price_status IS NULL`（尚未评估）的行。**价格列与金额永不改写**——对已评估的行，重跑不会重新定价。窗口 ≤ 93 天，大范围可分次覆盖。
 - **同时补写 `base_cost_amount`（#771）**：`baseCostFilled` = 本次为「已盖章但缺冻结金额」的行补上的条数（V66 之前完成回填的库，其历史行金额全为 NULL，而盖章通道不会重选它们）。
@@ -789,7 +790,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | `POST /api/v1/admin/prices` | 追加单价快照：`{ "providerProductId", "modelId", "priceDimension", "currency", "unitPrice", "source", "tierFromTokens"?, "tierToTokens"? }`，返回 `201` |
 | `POST /api/v1/admin/prices/sync` | 从公开价格源同步（#585）：拉取 OpenRouter 模型索引（USD/token），按 `MIQROKEY_PRICE_SYNC_USD_CNY_RATE` 换算为 CNY/1M 写入快照；只写四个 token 维度 |
 
-快照字段：`id`、`providerProductId`、`modelId`（按次行为 `*`，表示「该产品所有模型」）、`priceDimension`（六值之一）、`priceUnit`（`PER_MILLION_TOKENS` / `PER_CALL`，**服务端按维度推导，客户端不填**）、`currency`、`unitPrice`（BigDecimal；单位见 `priceUnit`）、`effectiveFrom`、`source`（`MANUAL`/`OFFICIAL`/`ESTIMATED`）、`createdBy`、`createdAt`、`tierFromTokens` / `tierToTokens`（可空；#1498）。
+快照字段：`id`、`providerProductId`、`modelId`（按次行为 `*`，表示「该产品所有模型」）、`priceDimension`（六值之一）、`priceUnit`（`PER_MILLION_TOKENS` / `PER_CALL`，**服务端按维度推导，客户端不填**）、`currency`、`unitPrice`（BigDecimal；单位见 `priceUnit`；**0 = 管理员确认免费，不是未知**）、`effectiveFrom`、`source`（`MANUAL`/`OFFICIAL`/`ESTIMATED`）、`createdBy`、`createdAt`、`tierFromTokens` / `tierToTokens`（可空；#1498）。
 
 **录入校验（服务层，全部返回 `400 PARAM_INVALID`，不落到数据库 CHECK）**：
 
@@ -797,6 +798,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 - token 四维 ⇒ `priceUnit=PER_MILLION_TOKENS`、`modelId` 必须是具体模型，不允许 `*`。
 - **单币种（ADR-0028 D6）**：新行币种必须与「同一产品当前生效、会与它共同参与计价」的价目行一致——非通配行比较「同产品同 `modelId` 的全部生效维度 + 该产品的生效通配（`model_id='*'`）行」；通配行比较「该产品全部生效行」。出现不同币种即拒绝，错误信息指明冲突币种。整产品换币需批量/迁移操作，不在单行 API 内完成。
 - `priceUnit` 不是请求字段：客户端提交它也不会改变结果，单位永远由 `priceDimension` 决定。
+- **`unitPrice >= 0`（ADR-0028 修订，2026-11-27）**：`0` 合法，含义是「管理员确认这一项不收费」，是价格事实；没有价格事实仍由「没有生效价目行」表达，绝不用 0 代替未知。0 价维度在回填后状态可为 `COMPLETE`、`base_cost_amount` 可为 0。负数被 Bean Validation 拒绝，返回 `400 VALIDATION_FAILED`（发生在请求体校验阶段，不是服务层的 `400 PARAM_INVALID`）。
 
 **阶梯档位（#1498，V79）**：`tierFromTokens` / `tierToTokens` 描述该行覆盖的体量档位——下界含、上界不含（与全仓 `[from, to)` 窗口语义一致），`tierToTokens` 为 null = 该档无上界；两列都为 null = 平坦价（V79 之前全部存量行的形态），行为与今天完全一致。校验（服务层，`400 PARAM_INVALID`）：`tierFromTokens >= 0`；只给上界、不给下界**拒绝**（"0..N" 与 "N..∞" 是不同的定价规则，猜错等价于按错档位收费）；`tierToTokens <= tierFromTokens` 拒绝（`[from, from)` 为空档）。**录入档位只代表价目存在；实际选档发生在价格基座回填（§5.6c）**，按该事件的累计量匹配。同步端点（`source=OFFICIAL`）不写档位，恒为平坦价；按次维度不接受档位。
 
