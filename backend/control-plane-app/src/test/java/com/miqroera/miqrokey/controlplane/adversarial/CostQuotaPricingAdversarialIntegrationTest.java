@@ -149,6 +149,43 @@ class CostQuotaPricingAdversarialIntegrationTest extends AbstractAdversarialInte
         assertThat(summary.get("cost").get("upstreamPaid").decimalValue()).isEqualByComparingTo("2.00");
     }
 
+    @Test
+    @DisplayName("a frozen 0 per-call price is priced: COMPLETE with no unpriced calls")
+    void zeroPerCallPriceIsPricedNotUnpriced() throws Exception {
+        fx.insertPerCallPrice(new BigDecimal("0"));
+        fx.insertToolUsage(fx.keyId, PRICED_MODEL, 2L);
+
+        JsonNode watermark = quotaWatermark(100);
+        assertThat(watermark.get("pricingStatus").asText()).as("0 is a price fact, so the window is complete")
+                .isEqualTo("COMPLETE");
+        JsonNode gap = watermark.get("unpriced");
+        assertThat(gap.get("unpricedEvents").asLong()).isZero();
+        assertThat(gap.get("unpricedWebSearchCalls").asLong()).isZero();
+        assertThat(watermark.get("used").decimalValue()).isEqualByComparingTo("0");
+
+        JsonNode summary = usageSummary();
+        assertThat(summary.get("pricingStatus").asText()).isEqualTo("COMPLETE");
+        assertThat(summary.get("unpriced").get("unpricedEvents").asLong()).isZero();
+        assertThat(summary.get("unpriced").get("unpricedWebSearchCalls").asLong()).isZero();
+        assertThat(summary.get("cost").get("upstreamPaid").decimalValue()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("a missing per-call price is unpriced even though the cost is 0")
+    void missingPerCallPriceIsUnpriced() throws Exception {
+        fx.insertToolUsage(fx.keyId, PRICED_MODEL, 2L);
+
+        JsonNode watermark = quotaWatermark(100);
+        assertThat(watermark.get("pricingStatus").asText()).as("no price row is not free").isEqualTo("UNAVAILABLE");
+        JsonNode gap = watermark.get("unpriced");
+        assertThat(gap.get("unpricedEvents").asLong()).isEqualTo(1L);
+        assertThat(gap.get("unpricedWebSearchCalls").asLong()).isEqualTo(2L);
+
+        JsonNode summary = usageSummary();
+        assertThat(summary.get("pricingStatus").asText()).isEqualTo("UNAVAILABLE");
+        assertThat(summary.get("unpriced").get("unpricedWebSearchCalls").asLong()).isEqualTo(2L);
+    }
+
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
@@ -283,6 +320,36 @@ class CostQuotaPricingAdversarialIntegrationTest extends AbstractAdversarialInte
                             .addValue("projectId", projectId).addValue("productId", productId).addValue("model", model)
                             .addValue("input", input).addValue("output", output).addValue("total", input + output)
                             .addValue("gatewayId", UUID.randomUUID().toString()));
+        }
+
+        /**
+         * A tool-only usage row: {@code webSearchCalls} reported, no token counters.
+         */
+        void insertToolUsage(UUID keyId, String model, long webSearchCalls) {
+            jdbc.update("""
+                    INSERT INTO usage_event
+                        (id, tenant_id, provider_request_id, virtual_key_id, project_id, provider_product_id,
+                         model_id, cache_level, web_search_calls, server_tool_calls, is_complete,
+                         usage_missing, gateway_request_id, occurred_at)
+                    VALUES (:id, :tenantId, :providerRequestId, :keyId, :projectId, :productId, :model, 'UPSTREAM',
+                            :webSearchCalls, :webSearchCalls, TRUE, FALSE, :gatewayId, now())
+                    """, new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", tenantId)
+                    .addValue("providerRequestId", UUID.randomUUID().toString()).addValue("keyId", keyId)
+                    .addValue("projectId", projectId).addValue("productId", productId).addValue("model", model)
+                    .addValue("webSearchCalls", webSearchCalls).addValue("gatewayId", UUID.randomUUID().toString()));
+        }
+
+        /**
+         * A product-level per-call price row. {@code price} may be zero: ADR-0028's
+         * revision makes that the explicit-free fact.
+         */
+        void insertPerCallPrice(BigDecimal price) {
+            jdbc.update("""
+                    INSERT INTO price_snapshot (id, provider_product_id, model_id, price_dimension, price_unit,
+                                                currency, unit_price, effective_from, source)
+                    VALUES (gen_random_uuid(), :productId, '*', 'WEB_SEARCH_CALL', 'PER_CALL', 'CNY', :price,
+                            now() - interval '1 hour', 'MANUAL')
+                    """, new MapSqlParameterSource("productId", productId).addValue("price", price));
         }
     }
 }

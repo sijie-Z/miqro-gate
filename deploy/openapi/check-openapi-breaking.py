@@ -42,8 +42,9 @@ import sys
 
 METHODS = ("get", "put", "post", "patch", "delete", "head", "options")
 
-# Bounds whose accepted set shrinks as the value grows, and vice versa.
-FLOOR_BOUNDS = ("minimum", "exclusiveMinimum", "minLength", "minItems", "minProperties")
+# Bounds whose accepted set shrinks as the value grows. Lower numeric bounds are
+# compared through effective_floor() instead, because `minimum` and
+# `exclusiveMinimum` are two spellings of the same floor.
 CEILING_BOUNDS = ("maximum", "exclusiveMaximum", "maxLength", "maxItems", "maxProperties")
 
 # `minLength: 0` (and its siblings) accepts every value, so a schema that starts
@@ -136,6 +137,28 @@ def numeric(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def effective_floor(node):
+    """The strictest lower numeric bound of a schema node as (value, inclusive).
+
+    OpenAPI 3.1 spells a lower bound with either `minimum` (inclusive) or
+    `exclusiveMinimum` (exclusive), and springdoc switches the spelling whenever
+    an annotation's `inclusive` flips. Comparing the two keys independently
+    reports the switch as "floor removed" plus "floor added" -- and the added
+    half looks like a narrowing even when `> 0` became `>= 0`, which is wider.
+    """
+    candidates = []
+    minimum = numeric(node.get("minimum"))
+    if minimum is not None:
+        candidates.append((minimum, True))
+    exclusive_minimum = numeric(node.get("exclusiveMinimum"))
+    if exclusive_minimum is not None:
+        candidates.append((exclusive_minimum, False))
+    if not candidates:
+        return None
+    # At equal values the exclusive bound is the stricter one.
+    return max(candidates, key=lambda bound: (bound[0], not bound[1]))
+
+
 def compare_schema(prefix: str, label: str, base_node, head_node,
                    base_schemas: dict, head_schemas: dict, breaking: list, additions: list,
                    depth: int = 0) -> None:
@@ -184,7 +207,21 @@ def compare_schema(prefix: str, label: str, base_node, head_node,
             if added:
                 additions.append(f"{prefix} enum value added: {label} added {added}")
 
-    for bound in FLOOR_BOUNDS:
+    base_floor, head_floor = effective_floor(base), effective_floor(head)
+    if head_floor is not None:
+        head_value, head_inclusive = head_floor
+        if base_floor is None:
+            breaking.append(f"{prefix} bound narrowed: {label} minimum {None} -> {head_value}")
+        else:
+            base_value, base_inclusive = base_floor
+            narrower_value = head_value > base_value
+            same_value_more_exclusive = (head_value == base_value and base_inclusive
+                                         and not head_inclusive)
+            if narrower_value or same_value_more_exclusive:
+                breaking.append(
+                    f"{prefix} bound narrowed: {label} minimum {base_value}"
+                    f" (inclusive={base_inclusive}) -> {head_value} (inclusive={head_inclusive})")
+    for bound in ("minLength", "minItems", "minProperties"):
         base_bound, head_bound = numeric(base.get(bound)), numeric(head.get(bound))
         if head_bound is None or head_bound == NO_OP_FLOOR.get(bound):
             continue  # dropping a floor, or a floor that accepts everything

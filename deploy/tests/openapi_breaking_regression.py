@@ -299,6 +299,17 @@ def build_cases() -> list[tuple]:
     cases.append(("constraint loosened: minimum lowered",
                   lambda h: prop(h).update({"minimum": -1}),
                   False, ""))
+    # OpenAPI 3.1 spells a lower bound with either `minimum` (inclusive) or
+    # `exclusiveMinimum` (exclusive); springdoc switches the spelling when an
+    # annotation's `inclusive` flips. `exclusiveMinimum: 0` -> `minimum: 0`
+    # widens (>0 to >=0) and must pass; the reverse narrows and must fail.
+    cases.append(("constraint loosened: exclusiveMinimum 0 re-expressed as inclusive minimum 0",
+                  lambda h: prop(h).update({"minimum": 0, "exclusiveMinimum": None}),
+                  False, "",
+                  lambda b: prop(b).update({"minimum": None, "exclusiveMinimum": 0})))
+    cases.append(("constraint narrowed: inclusive minimum 0 re-expressed as exclusiveMinimum 0",
+                  lambda h: prop(h).update({"minimum": None, "exclusiveMinimum": 0}),
+                  True, SCHEMA + ".used"))
     cases.append(("constraint loosened: pattern dropped",
                   lambda h: prop(h).update({"pattern": None}),
                   False, "", lambda b: prop(b).update({"pattern": "^[0-9]+$"})))

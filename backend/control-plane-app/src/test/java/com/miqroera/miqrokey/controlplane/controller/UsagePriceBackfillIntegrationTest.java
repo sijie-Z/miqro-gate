@@ -352,6 +352,71 @@ class UsagePriceBackfillIntegrationTest {
     }
 
     @Test
+    @DisplayName("a 0 per-call price is explicit free: COMPLETE with a frozen 0, never NULL")
+    void zeroPerCallPriceIsExplicitFree() throws Exception {
+        seedEventWithToolCounts(MODEL, EVENT_AT, null, null, 2L, null, 2L);
+        priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_BEFORE_EVENT, "0");
+
+        Map<String, Object> result = backfill();
+        assertThat(result.get("complete")).isEqualTo(1);
+        assertThat(result.get("unavailable")).isEqualTo(0);
+
+        Map<String, Object> row = priceColumnsOf(MODEL);
+        assertThat(row.get("price_web_search_call")).as("0 is a priced fact, not an absent one").isNotNull();
+        assertThat((BigDecimal) row.get("price_web_search_call")).isEqualByComparingTo("0");
+        assertThat(row.get("price_status")).as("an explicitly free dimension is fully priced").isEqualTo("COMPLETE");
+        assertThat(row.get("base_cost_amount")).as("explicit free is a 0 amount, not NULL").isNotNull();
+        assertThat((BigDecimal) row.get("base_cost_amount")).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("no per-call price row stays unpriced: not COMPLETE, and the amount stays NULL")
+    void absentPerCallPriceIsNotZero() throws Exception {
+        // The same event shape as the explicit-free case, minus the price row. The
+        // only priced-dimension candidate is the unpriced web search, so classify
+        // has nothing to price: UNAVAILABLE, with NULL — not the 0 above.
+        seedEventWithToolCounts(MODEL, EVENT_AT, null, null, 2L, null, 2L);
+
+        Map<String, Object> result = backfill();
+        assertThat(result.get("unavailable")).isEqualTo(1);
+
+        Map<String, Object> row = priceColumnsOf(MODEL);
+        assertThat(row.get("price_web_search_call")).isNull();
+        assertThat(row.get("price_status")).as("missing price is not free").isEqualTo("UNAVAILABLE");
+        assertThat(row.get("base_cost_amount")).isNull();
+    }
+
+    @Test
+    @DisplayName("0 vs no price: COMPLETE vs PARTIAL on a row that also carries priced tokens")
+    void zeroAndMissingPerCallPriceDifferOnTheSameTokenRowShape() throws Exception {
+        // Identical token usage and token prices; the only difference is whether the
+        // product-level 0 per-call row was already in force. The wildcard applies to
+        // every model, so the "missing" event is placed before that row's
+        // effective_from instead of on a second product.
+        Instant tokenPriceFrom = PRICE_BEFORE_EVENT.minusSeconds(3600);
+        seedEventWithToolCounts(MODEL, EVENT_AT, 1000L, 500L, 2L, null, 2L);
+        seedEventWithToolCounts(OTHER_MODEL, tokenPriceFrom, 1000L, 500L, 2L, null, 2L);
+        priceAllDimensions(MODEL, tokenPriceFrom, "1.00", "4.00", "0.10", "0.20");
+        priceAllDimensions(OTHER_MODEL, tokenPriceFrom, "1.00", "4.00", "0.10", "0.20");
+        priceWildcardPerCall("WEB_SEARCH_CALL", PRICE_BEFORE_EVENT, "0");
+
+        backfill();
+
+        Map<String, Object> explicitFree = priceColumnsOf(MODEL);
+        assertThat(explicitFree.get("price_status")).isEqualTo("COMPLETE");
+        assertThat((BigDecimal) explicitFree.get("price_web_search_call")).isEqualByComparingTo("0");
+        // (1000 x 1.00 + 500 x 4.00) / 1e6 + 2 x 0 = 0.003.
+        assertThat((BigDecimal) explicitFree.get("base_cost_amount")).isEqualByComparingTo("0.003");
+
+        Map<String, Object> missingPrice = priceColumnsOf(OTHER_MODEL);
+        assertThat(missingPrice.get("price_status")).as("the unpriced tool dimension keeps it off COMPLETE")
+                .isEqualTo("PARTIAL");
+        assertThat(missingPrice.get("price_web_search_call")).isNull();
+        // The priced token part is still frozen; only the tool part is unknown.
+        assertThat((BigDecimal) missingPrice.get("base_cost_amount")).isEqualByComparingTo("0.003");
+    }
+
+    @Test
     @DisplayName("unknown tool kinds are witnessed and never allow COMPLETE")
     void unknownToolKindsPreventComplete() throws Exception {
         // 4 tool calls in total, only 1 named: the other 3 are kinds this build does
