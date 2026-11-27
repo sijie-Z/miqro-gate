@@ -44,8 +44,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Orphaned export tasks: rendering runs on the control plane's own executor, so
- * a restart between the PENDING insert and the final update leaves the row
- * "in progress" forever. These tests pin the reclaim path — only old unfinished
+ * a restart between the PENDING insert and the final update leaves the row "in
+ * progress" forever. These tests pin the reclaim path — only old unfinished
  * rows are touched, the sweep is idempotent, and a render that finishes after
  * the sweep cannot resurrect the reclaimed row as SUCCEEDED.
  */
@@ -117,7 +117,8 @@ class ExportStaleSweepIntegrationTest {
         assertThat(statusOf(freshPending)).as("a living task is not reaped").isEqualTo("PENDING");
         assertThat(errorOf(freshPending)).isNull();
         assertThat(finishedAtOf(freshPending)).isNull();
-        assertThat(statusOf(finished)).as("finished artifacts are not the stale sweep's business").isEqualTo("SUCCEEDED");
+        assertThat(statusOf(finished)).as("finished artifacts are not the stale sweep's business")
+                .isEqualTo("SUCCEEDED");
     }
 
     @Test
@@ -138,10 +139,10 @@ class ExportStaleSweepIntegrationTest {
     }
 
     /**
-     * The real race, not a copy of the SQL: create a task, hold its renderer at
-     * its first read of {@code usage_event}, sweep it while it is RUNNING, then
-     * let the render finish. Its final SUCCEEDED update must match zero rows
-     * because the row is no longer RUNNING.
+     * The real race, not a copy of the SQL: create a task, hold its renderer at its
+     * first read of {@code usage_event}, sweep it while it is RUNNING, then let the
+     * render finish. Its final SUCCEEDED update must match zero rows because the
+     * row is no longer RUNNING.
      */
     @Test
     @DisplayName("a render that finishes after the sweep cannot turn the reclaimed row SUCCEEDED")
@@ -178,7 +179,8 @@ class ExportStaleSweepIntegrationTest {
         assertThat(shaOf(taskId)).as("no artifact fields from the late renderer").isNull();
         assertThat(fileBytesOf(taskId)).isNull();
         assertThat(rowCountOf(taskId)).isNull();
-        // The row stays visible (and explains itself) rather than being stuck or hidden.
+        // The row stays visible (and explains itself) rather than being stuck or
+        // hidden.
         ExportTaskView visible = exportTaskService.taskMeta(TENANT_ID, taskId);
         assertThat(visible.status()).isEqualTo(ExportStatus.FAILED);
         assertThat(visible.errorMessage()).isNotBlank();
@@ -203,8 +205,7 @@ class ExportStaleSweepIntegrationTest {
                         .addValue("from", java.sql.Timestamp.from(Instant.now().minus(30, ChronoUnit.DAYS)))
                         .addValue("to", java.sql.Timestamp.from(Instant.now().minus(29, ChronoUnit.DAYS)))
                         .addValue("status", status).addValue("createdAt", java.sql.Timestamp.from(createdAt))
-                        .addValue("finishedAt",
-                                finishedAt != null ? java.sql.Timestamp.from(finishedAt) : null));
+                        .addValue("finishedAt", finishedAt != null ? java.sql.Timestamp.from(finishedAt) : null));
         return id;
     }
 
@@ -255,8 +256,8 @@ class ExportStaleSweepIntegrationTest {
     }
 
     private String shaOf(UUID id) {
-        return jdbc.queryForObject("SELECT sha256 FROM export_tasks WHERE id = :id", new MapSqlParameterSource("id", id),
-                String.class);
+        return jdbc.queryForObject("SELECT sha256 FROM export_tasks WHERE id = :id",
+                new MapSqlParameterSource("id", id), String.class);
     }
 
     private byte[] fileBytesOf(UUID id) {

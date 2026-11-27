@@ -50,10 +50,10 @@ public class ExportTaskService {
 
     /**
      * How old an unfinished task must be before it is presumed orphaned. A healthy
-     * render finishes in seconds; a task still {@code PENDING}/{@code RUNNING} after
-     * 30 minutes means the process that accepted it disappeared (restart or crash)
-     * and nothing will ever finish the row. The threshold is deliberately generous
-     * so a slow but living render is not reaped underneath itself.
+     * render finishes in seconds; a task still {@code PENDING}/{@code RUNNING}
+     * after 30 minutes means the process that accepted it disappeared (restart or
+     * crash) and nothing will ever finish the row. The threshold is deliberately
+     * generous so a slow but living render is not reaped underneath itself.
      */
     public static final Duration STALE_AFTER = Duration.ofMinutes(30);
 
@@ -655,7 +655,8 @@ public class ExportTaskService {
      * and tests can inject a short threshold instead of waiting 30 minutes.
      * </p>
      *
-     * @param olderThan how old an unfinished task must be to be presumed orphaned
+     * @param olderThan
+     *            how old an unfinished task must be to be presumed orphaned
      * @return the number of tasks marked {@code FAILED}
      */
     public int sweepStale(Duration olderThan) {
@@ -664,9 +665,10 @@ public class ExportTaskService {
                 UPDATE export_tasks
                 SET status = 'FAILED', error_message = :error, finished_at = :finishedAt
                 WHERE status IN ('PENDING', 'RUNNING') AND created_at < :cutoff
-                """, new MapSqlParameterSource("error", STALE_ERROR_MESSAGE)
-                .addValue("finishedAt", java.sql.Timestamp.from(now))
-                .addValue("cutoff", java.sql.Timestamp.from(now.minus(olderThan))));
+                """,
+                new MapSqlParameterSource("error", STALE_ERROR_MESSAGE)
+                        .addValue("finishedAt", java.sql.Timestamp.from(now))
+                        .addValue("cutoff", java.sql.Timestamp.from(now.minus(olderThan))));
     }
 
     private static final RowMapper<ExportTask> ROW_MAPPER = (rs, rowNum) -> new ExportTask((UUID) rs.getObject("id"),
