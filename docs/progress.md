@@ -1,5 +1,14 @@
 # 开发进度
 
+## 会话交接点 2026-11-28（导出任务孤儿清理：PENDING/RUNNING 超时标 FAILED）
+
+- **形态**：缺陷修复轮，分支 `fix/export-stale-sweep`（基于 `develop b7ab7087`）。本地提交，**未 push、未开 PR**。
+- **缺陷**：`ExportTaskService` 把渲染交给进程内固定线程池（2 线程）；进程在任务提交后、渲染完成前重启，`export_tasks` 行永远停在 `PENDING`/`RUNNING`。既有 GC 只物理删除过期 `SUCCEEDED` 行，没有任何机制回收孤儿任务，管理端表现为永远「处理中」的导出。
+- **修法**：新增 `ExportTaskService.sweepStale(Duration)`——单条幂等 `UPDATE ... WHERE status IN ('PENDING','RUNNING') AND created_at < :cutoff`，标 `FAILED`、写面向用户的中文 `error_message` 与 `finished_at`；阈值 `STALE_AFTER = 30min` 并挂进既有 `ExpiredRecordSweeper.sweep()`（同一 1h fixed-delay，启动先跑一次，日志带清理数量）。成功路径 UPDATE 增加 `AND status = 'RUNNING'` 守卫，被清理任务不会被迟到渲染翻成 `SUCCEEDED`。阈值用 JVM 时钟的 `Timestamp` 参数传入（与 `created_at` 写入时钟一致，测试可注入短阈值）。未改表、未改渲染/限额/审计逻辑。
+- **验证**：`ExportStaleSweepIntegrationTest` 3 例 + `ExpiredRecordSweepIntegrationTest` 3 例全绿（真实 PostgreSQL 17.6，Flyway 84 个迁移）。红证：`sweepStale` 临时恒返回 0 → 3 例断言失败（`expected: 1/2 but was: 0`）；去掉成功 UPDATE 的 `AND status='RUNNING'` → 迟到渲染用例 `expected: "FAILED" but was: "SUCCEEDED"`；均恢复后全绿。
+- **环境说明**：本机 Docker Desktop 引擎需要管理员服务、当次未能启动；集成测试临时跑在 WSL Ubuntu 内的 dockerd（`DOCKER_HOST=tcp://127.0.0.1:2375`），测试结束后关闭。
+- **评审**：`.scratch/reports/export-stale-review.md`（内部对抗评审）。
+
 ## 会话交接点 2026-11-27（ADR-0028 修订：显式免费 unit_price = 0）
 
 - **形态**：实现轮（非 Goal 线），分支 `feat/per-call-explicit-free`（基于 `develop fd03dbc8`）。本地提交，**未 push、未开 PR**。
