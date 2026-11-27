@@ -319,6 +319,22 @@ describe('NextPricesView', () => {
     expect(cell.text()).not.toContain('—');
   });
 
+  it('refuses a negative unit price', async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openFormAndPickProduct(wrapper);
+
+    await wrapper.find('[data-testid="price-create-model"]').setValue('deepseek-chat');
+    await wrapper.find('[data-testid="price-create-unit"]').setValue('-1');
+    await flushPromises();
+
+    const submit = wrapper.find('[data-testid="price-create-submit"]');
+    expect(submit.attributes('disabled')).toBeDefined();
+    await submit.trigger('click');
+    await flushPromises();
+    expect(mockApi.createPrice).not.toHaveBeenCalled();
+  });
+
   it('refuses the wildcard model for token dimensions', async () => {
     const wrapper = mountView();
     await flushPromises();
