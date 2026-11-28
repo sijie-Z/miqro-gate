@@ -175,6 +175,12 @@ const router = createRouter({
           meta: adminMeta('导出任务'),
         },
         {
+          path: 'admin/key-risk',
+          name: 'admin-key-risk',
+          component: () => import('@/views/next/NextAdminKeyRiskView.vue'),
+          meta: adminMeta('密钥风险'),
+        },
+        {
           path: 'reconciliations',
           name: 'reconciliations',
           component: () => import('@/views/next/NextAdminReconciliationsView.vue'),

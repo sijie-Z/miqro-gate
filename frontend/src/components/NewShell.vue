@@ -105,6 +105,7 @@ const modelNav: NavItem[] = [
 
 const accessNav: NavItem[] = [
   { name: 'users', label: '用户', icon: UserIcon },
+  { name: 'admin-key-risk', label: '密钥风险', icon: SecuredIcon },
   { name: 'teams', label: '团队', icon: UsergroupCircleIcon },
   { name: 'projects', label: '项目', icon: FolderOpenIcon },
   { name: 'grants', label: '授权', icon: LockOnIcon },

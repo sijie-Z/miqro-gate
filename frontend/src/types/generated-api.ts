@@ -108,6 +108,10 @@ export type CreateApiConsumerResponse = components['schemas']['CreateApiConsumer
 // `enabled` is optional in the schema, so consumers compare against `false`.
 export type RegistrationStatusResponse = components['schemas']['RegistrationStatusResponse'];
 
+// admin Virtual Key risk inventory (admin session surface, api-contract §5.28)
+export type VirtualKeyRiskView = components['schemas']['VirtualKeyRiskView'];
+export type KeyRisk = components['schemas']['KeyRisk'];
+
 // #1201 model plaza: usable models with prices + the approvable catalog set
 export type MePlazaView = components['schemas']['MePlazaView'];
 export type PlazaModel = components['schemas']['PlazaModel'];
