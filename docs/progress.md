@@ -6,7 +6,7 @@
 - **范围**：新增管理员只读端点 `GET /api/v1/admin/virtual-keys/risk`（`staleDays` 可选，默认 90，范围 1–365，越界 `400 PARAM_INVALID`）与前端页 `/app/admin/key-risk`（导航「访问与授权 / 密钥风险」）。只统计 `status='ACTIVE'`；三个风险码：`NEVER_EXPIRES`（`expires_at IS NULL`）、`STALE`（`last_used_at IS NULL` 或 `last_used_at < generatedAt - staleDays`，**严格早于**）、`EXPIRING_SOON`（`expires_at <= generatedAt + 7 天`，**含边界**）。整份响应共用同一个 `generatedAt`；一条 join SQL（`virtual_keys`/`users`/`projects`），无 N+1；响应只有展示元数据，无任何密钥材料。未改 migration、未做任何写操作/状态变更。
 - **可测性**：新增 `ClockConfig` 注入 UTC `Clock`；集成测试用固定时钟 `2026-11-29T12:00:00Z` 精确验证 `<` / `<=`。
 - **验证**：`AdminVirtualKeyRiskApiIntegrationTest` 6 例全绿（真实 PostgreSQL 17.6 / Testcontainers）；与 `OpenApiSpecIntegrationTest` 组合运行 11 例全绿、`BUILD SUCCESS`。红证：STALE 由 `<` 改为 `<=` → `exactBoundaries` 失败（`$.stale expected:<0> but was:<1>`）；去掉 `status='ACTIVE'` → `onlyActiveKeys` 失败（`$.totalActive expected:<1> but was:<4>`）。前端本页 spec 4 例、全量 88 文件 810 例全绿；OpenAPI 基线与 `generated.ts` 重新生成，`check-openapi-breaking.py` / `check-openapi-schema-names.py` 通过。
-- **评审**：`.scratch/reports/key-risk-review.md`——全新上下文对抗评审 **APPROVE**，0 blocker；3 条 minor 均已处理（`staleDays=1/365` 合法值用例、OpenAPI 参数 `minimum/maximum`、报告命令范围表述）。
+- **评审**：`.scratch/reports/key-risk-review.md`——全新上下文对抗评审 **APPROVE**，0 blocker；3 条 minor 均已关闭（`staleDays=1/365` 合法值用例、OpenAPI 参数 `minimum/maximum`、报告命令范围表述），复审附录对 `8f4a1faa` 仍为 APPROVE、0 blocker。
 - **未做**：批量停用、自动过期策略、Key 级配额、通用跨用户 Key 列表（仍见 #1377）。
 
 ## 会话交接点 2026-11-28（导出任务孤儿清理：PENDING/RUNNING 超时标 FAILED）
