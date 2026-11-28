@@ -32,16 +32,15 @@ public class AdminVirtualKeyRiskController {
     /**
      * {@code staleDays} defaults to 90 and accepts 1–365; anything else is
      * {@code 400 PARAM_INVALID}. Non-numeric values are rejected by the shared
-     * query-parameter handler with the same code. The bounds are published in
-     * the OpenAPI parameter schema via {@link Schema} only — not as bean
-     * validation constraints, which Spring MVC would enforce with its own
+     * query-parameter handler with the same code. The bounds are published in the
+     * OpenAPI parameter schema via {@link Schema} only — not as bean validation
+     * constraints, which Spring MVC would enforce with its own
      * {@code HandlerMethodValidationException} (a 500 here) before the service
      * could answer with the documented error shape.
      */
     @GetMapping("/risk")
-    public VirtualKeyRiskView risk(@RequestParam(name = "staleDays", required = false) @Parameter(
-            description = "STALE window in days (1-365); defaults to 90 when omitted.",
-            schema = @Schema(type = "integer", format = "int32", minimum = "1", maximum = "365")) Integer staleDays) {
+    public VirtualKeyRiskView risk(
+            @RequestParam(name = "staleDays", required = false) @Parameter(description = "STALE window in days (1-365); defaults to 90 when omitted.", schema = @Schema(type = "integer", format = "int32", minimum = "1", maximum = "365")) Integer staleDays) {
         return riskService.inventory(userContext.getUser().tenantId(), staleDays);
     }
 }

@@ -108,8 +108,7 @@ class AdminVirtualKeyRiskApiIntegrationTest {
         Map<?, ?> bootBody = objectMapper.readValue(boot.getResponse().getContentAsString(), Map.class);
         String tempPassword = (String) bootBody.get("temporaryPassword");
         mockMvc.perform(post("/api/v1/auth/password").contentType(MediaType.APPLICATION_JSON)
-                .cookie(adminSession, adminCsrf)
-                .header("X-CSRF-Token", adminCsrf != null ? adminCsrf.getValue() : "")
+                .cookie(adminSession, adminCsrf).header("X-CSRF-Token", adminCsrf != null ? adminCsrf.getValue() : "")
                 .content(objectMapper.writeValueAsString(new PasswordChangeRequest(tempPassword, "NewSecurePass1!"))))
                 .andExpect(status().isOk());
 
@@ -231,12 +230,12 @@ class AdminVirtualKeyRiskApiIntegrationTest {
     void onlyActiveKeys() throws Exception {
         UUID active = fx.insertKey("active-stale", FIXED_NOW.minus(Duration.ofDays(10)),
                 FIXED_NOW.minus(Duration.ofDays(100)), FIXED_NOW.plus(Duration.ofDays(100)), "ACTIVE");
-        fx.insertKey("disabled-stale", FIXED_NOW.minus(Duration.ofDays(20)),
-                FIXED_NOW.minus(Duration.ofDays(100)), FIXED_NOW.plus(Duration.ofDays(100)), "DISABLED");
+        fx.insertKey("disabled-stale", FIXED_NOW.minus(Duration.ofDays(20)), FIXED_NOW.minus(Duration.ofDays(100)),
+                FIXED_NOW.plus(Duration.ofDays(100)), "DISABLED");
         fx.insertKey("revoked-never", FIXED_NOW.minus(Duration.ofDays(30)), FIXED_NOW.minus(Duration.ofDays(1)), null,
                 "REVOKED");
-        fx.insertKey("rotating-stale", FIXED_NOW.minus(Duration.ofDays(40)),
-                FIXED_NOW.minus(Duration.ofDays(100)), FIXED_NOW.plus(Duration.ofDays(100)), "ROTATING");
+        fx.insertKey("rotating-stale", FIXED_NOW.minus(Duration.ofDays(40)), FIXED_NOW.minus(Duration.ofDays(100)),
+                FIXED_NOW.plus(Duration.ofDays(100)), "ROTATING");
 
         mockMvc.perform(get("/api/v1/admin/virtual-keys/risk").cookie(adminSession)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalActive").value(1)).andExpect(jsonPath("$.neverExpires").value(0))
@@ -260,15 +259,15 @@ class AdminVirtualKeyRiskApiIntegrationTest {
         assertThat(fields).containsExactlyInAnyOrder("id", "name", "userId", "username", "projectId", "projectName",
                 "purpose", "createdAt", "lastUsedAt", "expiresAt", "risks");
         String body = result.getResponse().getContentAsString();
-        assertThat(body).doesNotContain("secretDigest", "displayPrefix", "publicKeyId", "lastFour",
-                "mk_leakchk_pre", "Zq9X");
+        assertThat(body).doesNotContain("secretDigest", "displayPrefix", "publicKeyId", "lastFour", "mk_leakchk_pre",
+                "Zq9X");
     }
 
     @Test
     @DisplayName("regular users are forbidden and anonymous requests are unauthorized")
     void permissionBoundary() throws Exception {
-        mockMvc.perform(get("/api/v1/admin/virtual-keys/risk").cookie(userSession))
-                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get("/api/v1/admin/virtual-keys/risk").cookie(userSession)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mockMvc.perform(get("/api/v1/admin/virtual-keys/risk")).andExpect(status().isUnauthorized());
     }
 
@@ -318,8 +317,8 @@ class AdminVirtualKeyRiskApiIntegrationTest {
                     INSERT INTO users (id, tenant_id, username, display_name, password_hash, role, status,
                                        must_change_password, version)
                     VALUES (:id, :tenantId, 'key_owner', 'Key Owner', :hash, 'USER', 'ACTIVE', FALSE, 0)
-                    """, new MapSqlParameterSource("id", ownerId).addValue("tenantId", tenantId)
-                    .addValue("hash", passwordHasher.hash(password)));
+                    """, new MapSqlParameterSource("id", ownerId).addValue("tenantId", tenantId).addValue("hash",
+                    passwordHasher.hash(password)));
         }
 
         void insertCatalogAndGrant() {
@@ -357,18 +356,18 @@ class AdminVirtualKeyRiskApiIntegrationTest {
                          version)
                     VALUES (:grantId, :tenantId, :projectId, :productId, :credentialId, 'ACTIVE',
                             '00000000-0000-0000-0000-000000000000', 0)
-                    """, new MapSqlParameterSource("grantId", grantId).addValue("tenantId", tenantId)
-                    .addValue("projectId", projectId).addValue("productId", productId)
-                    .addValue("credentialId", credentialId));
+                    """,
+                    new MapSqlParameterSource("grantId", grantId).addValue("tenantId", tenantId)
+                            .addValue("projectId", projectId).addValue("productId", productId)
+                            .addValue("credentialId", credentialId));
         }
 
         UUID insertKey(String name, Instant createdAt, Instant lastUsedAt, Instant expiresAt, String status) {
             UUID keyId = UUID.randomUUID();
-            MapSqlParameterSource params = new MapSqlParameterSource("keyId", keyId)
-                    .addValue("tenantId", tenantId).addValue("publicKeyId", "pk-" + keyId)
-                    .addValue("userId", ownerId).addValue("projectId", projectId).addValue("grantId", grantId)
-                    .addValue("credentialId", credentialId).addValue("name", name).addValue("status", status)
-                    .addValue("createdAt", Timestamp.from(createdAt))
+            MapSqlParameterSource params = new MapSqlParameterSource("keyId", keyId).addValue("tenantId", tenantId)
+                    .addValue("publicKeyId", "pk-" + keyId).addValue("userId", ownerId).addValue("projectId", projectId)
+                    .addValue("grantId", grantId).addValue("credentialId", credentialId).addValue("name", name)
+                    .addValue("status", status).addValue("createdAt", Timestamp.from(createdAt))
                     .addValue("lastUsedAt", lastUsedAt == null ? null : Timestamp.from(lastUsedAt), Types.TIMESTAMP)
                     .addValue("expiresAt", expiresAt == null ? null : Timestamp.from(expiresAt), Types.TIMESTAMP);
             jdbc.update("""

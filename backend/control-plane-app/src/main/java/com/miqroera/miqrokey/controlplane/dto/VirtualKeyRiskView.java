@@ -10,12 +10,12 @@ import java.util.List;
  *
  * <p>
  * All three flags are derived from one clock reading ({@code generatedAt}), so
- * a response can never straddle a boundary halfway through. The exact
- * semantics are part of the contract: {@code STALE} means
+ * a response can never straddle a boundary halfway through. The exact semantics
+ * are part of the contract: {@code STALE} means
  * {@code lastUsedAt < generatedAt - staleDays} (strictly before; a key used
- * exactly {@code staleDays} ago is not stale yet), while
- * {@code EXPIRING_SOON} means {@code expiresAt <= generatedAt + 7 days}
- * (inclusive). {@code NEVER_EXPIRES} means {@code expiresAt} is null.
+ * exactly {@code staleDays} ago is not stale yet), while {@code EXPIRING_SOON}
+ * means {@code expiresAt <= generatedAt + 7 days} (inclusive).
+ * {@code NEVER_EXPIRES} means {@code expiresAt} is null.
  * </p>
  */
 public record VirtualKeyRiskView(Instant generatedAt, int staleDays, long totalActive, long neverExpires, long stale,
