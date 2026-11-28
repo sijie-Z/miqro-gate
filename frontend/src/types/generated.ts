@@ -9342,6 +9342,7 @@ export interface operations {
     risk: {
         parameters: {
             query?: {
+                /** @description STALE window in days (1-365); defaults to 90 when omitted. */
                 staleDays?: number;
             };
             header?: never;

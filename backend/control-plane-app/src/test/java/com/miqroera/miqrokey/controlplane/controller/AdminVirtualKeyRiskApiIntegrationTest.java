@@ -211,6 +211,15 @@ class AdminVirtualKeyRiskApiIntegrationTest {
                 .andExpect(jsonPath("$.keys[0].id").value(usedFortyDaysAgo.toString()))
                 .andExpect(jsonPath("$.keys[0].risks", contains("STALE")));
 
+        // The inclusive edges of the accepted range are valid values, not
+        // clamp points: 1 day flags the 40-day-old use, 365 days does not.
+        mockMvc.perform(get("/api/v1/admin/virtual-keys/risk").param("staleDays", "1").cookie(adminSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.staleDays").value(1))
+                .andExpect(jsonPath("$.stale").value(1)).andExpect(jsonPath("$.keys.length()").value(1));
+        mockMvc.perform(get("/api/v1/admin/virtual-keys/risk").param("staleDays", "365").cookie(adminSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.staleDays").value(365))
+                .andExpect(jsonPath("$.stale").value(0)).andExpect(jsonPath("$.keys.length()").value(0));
+
         for (String invalid : List.of("0", "366", "-1", "abc")) {
             mockMvc.perform(get("/api/v1/admin/virtual-keys/risk").param("staleDays", invalid).cookie(adminSession))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PARAM_INVALID"));
