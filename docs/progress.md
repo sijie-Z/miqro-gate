@@ -1,5 +1,14 @@
 # 开发进度
 
+## 会话交接点 2026-11-29（Virtual Key 风险清单：管理员只读视图）
+
+- **形态**：实现轮（#1377 的只读子集），分支 `feat/virtual-key-risk-inventory`（基于 `develop 0646b435`）。本地提交，**未 push、未开 PR**。
+- **范围**：新增管理员只读端点 `GET /api/v1/admin/virtual-keys/risk`（`staleDays` 可选，默认 90，范围 1–365，越界 `400 PARAM_INVALID`）与前端页 `/app/admin/key-risk`（导航「访问与授权 / 密钥风险」）。只统计 `status='ACTIVE'`；三个风险码：`NEVER_EXPIRES`（`expires_at IS NULL`）、`STALE`（`last_used_at IS NULL` 或 `last_used_at < generatedAt - staleDays`，**严格早于**）、`EXPIRING_SOON`（`expires_at <= generatedAt + 7 天`，**含边界**）。整份响应共用同一个 `generatedAt`；一条 join SQL（`virtual_keys`/`users`/`projects`），无 N+1；响应只有展示元数据，无任何密钥材料。未改 migration、未做任何写操作/状态变更。
+- **可测性**：新增 `ClockConfig` 注入 UTC `Clock`；集成测试用固定时钟 `2026-11-29T12:00:00Z` 精确验证 `<` / `<=`。
+- **验证**：`AdminVirtualKeyRiskApiIntegrationTest` 6 例全绿（真实 PostgreSQL 17.6 / Testcontainers）。红证：STALE 由 `<` 改为 `<=` → `exactBoundaries` 失败（`$.stale expected:<0> but was:<1>`）；去掉 `status='ACTIVE'` → `onlyActiveKeys` 失败（`$.totalActive expected:<1> but was:<4>`）。前端本页 spec 4 例、全量 88 文件 810 例全绿；OpenAPI 基线与 `generated.ts` 重新生成，`check-openapi-breaking.py` / `check-openapi-schema-names.py` 通过。
+- **评审**：`.scratch/reports/key-risk-review.md`（内部对抗评审）。
+- **未做**：批量停用、自动过期策略、Key 级配额、通用跨用户 Key 列表（仍见 #1377）。
+
 ## 会话交接点 2026-11-28（导出任务孤儿清理：PENDING/RUNNING 超时标 FAILED）
 
 - **形态**：缺陷修复轮，分支 `fix/export-stale-sweep`（基于 `develop b7ab7087`）。本地提交，**未 push、未开 PR**。
