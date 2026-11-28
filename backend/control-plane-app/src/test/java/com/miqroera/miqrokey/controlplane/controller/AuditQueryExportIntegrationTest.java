@@ -325,6 +325,30 @@ class AuditQueryExportIntegrationTest {
     }
 
     @Test
+    @DisplayName("export: 审计事件记录「导出了哪一段、多少条」，而不只是「导出过」")
+    void exportAuditEventRecordsTheFiltersAndRowCount() throws Exception {
+        seedStandardSet();
+        mockMvc.perform(get("/api/v1/admin/audit-events/export").param("action", "SEED_MCP_SERVICE_CREATE")
+                .param("targetType", "MCP_SERVICE").cookie(sessionCookie).header("X-CSRF-Token", csrfToken))
+                .andExpect(status().isOk());
+
+        String raw = jdbc.queryForObject("""
+                SELECT change_summary FROM admin_audit_events
+                 WHERE action = 'AUDIT_EVENTS_EXPORT'
+                 ORDER BY chain_position DESC LIMIT 1
+                """, new MapSqlParameterSource(), String.class);
+        // change_summary is jsonb: PostgreSQL re-renders it with its own spacing and
+        // key order, so assert on the parsed document rather than on the text.
+        var summary = objectMapper.readTree(raw);
+        // Two of the four seeded rows match the filter; the count is what tells a
+        // later auditor how much was disclosed, and the filters say which slice.
+        assertThat(summary.path("action").asText()).isEqualTo("SEED_MCP_SERVICE_CREATE");
+        assertThat(summary.path("targetType").asText()).isEqualTo("MCP_SERVICE");
+        assertThat(summary.path("rows").asText()).isEqualTo("2");
+        assertThat(summary.path("truncated").asText()).isEqualTo("false");
+    }
+
+    @Test
     @DisplayName("export: machine endpoint shares filters; truncation is declared, not silent")
     void exportMachineFiltersAndTruncation() throws Exception {
         seedStandardSet();

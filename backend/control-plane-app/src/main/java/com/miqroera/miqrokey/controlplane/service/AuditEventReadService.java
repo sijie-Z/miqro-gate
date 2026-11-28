@@ -50,7 +50,7 @@ public class AuditEventReadService {
     }
 
     /** CSV export result: the document and whether it was truncated at the cap. */
-    public record ExportResult(String csv, boolean truncated) {
+    public record ExportResult(String csv, boolean truncated, int rows) {
     }
 
     public List<AuditEventView> list(UUID tenantId, int size, AuditFilters filters, Long beforePosition) {
@@ -201,7 +201,7 @@ public class AuditEventReadService {
             csv.append(quote(boundedSummary(row.changeSummary()))).append(',');
             csv.append(row.chainPosition()).append('\n');
         }
-        return new ExportResult(csv.toString(), truncated);
+        return new ExportResult(csv.toString(), truncated, rows.size());
     }
 
     private String whereClause(MapSqlParameterSource params, AuditFilters filters) {

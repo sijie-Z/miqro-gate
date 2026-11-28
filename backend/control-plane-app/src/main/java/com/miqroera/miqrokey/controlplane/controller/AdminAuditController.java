@@ -6,6 +6,7 @@ import com.miqroera.miqrokey.controlplane.service.AuditEventReadService;
 import com.miqroera.miqrokey.controlplane.service.AuditEventReadService.AuditFilters;
 import com.miqroera.miqrokey.controlplane.service.AuditEventReadService.ExportResult;
 import com.miqroera.miqrokey.controlplane.service.ApiException;
+import com.miqroera.miqrokey.controlplane.service.AuditSummaries;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -66,8 +67,16 @@ public class AdminAuditController {
         // exports (retention log, reconciliation) already record theirs. Written
         // AFTER the read so the event is not itself part of the slice it describes.
         var admin = userContext.getUser();
+        // Record what left the building, not merely that something did: an auditor
+        // must be able to tell which slice of the chain was disclosed and how much of
+        // it. Values go through the shared escaper, so a crafted filter cannot forge
+        // sibling members of the summary document.
         auditService.record(admin.tenantId(), admin.id(), "AUDIT_EVENTS_EXPORT", "AUDIT_EVENT", null,
-                "{\"truncated\":" + result.truncated() + "}", null);
+                AuditSummaries.summary("action", action == null ? "" : action, "targetType",
+                        targetType == null ? "" : targetType, "actorId", actorId == null ? "" : actorId.toString(),
+                        "from", from == null ? "" : from, "to", to == null ? "" : to, "rows", result.rows(),
+                        "truncated", result.truncated()),
+                null);
         writeCsv(response, result);
     }
 
