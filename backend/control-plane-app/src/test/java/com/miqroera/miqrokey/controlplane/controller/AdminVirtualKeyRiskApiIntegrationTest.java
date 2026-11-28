@@ -13,15 +13,13 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
@@ -32,7 +30,6 @@ import java.sql.Types;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,6 +37,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -63,18 +61,19 @@ class AdminVirtualKeyRiskApiIntegrationTest {
 
     static final Instant FIXED_NOW = Instant.parse("2026-11-29T12:00:00Z");
 
-    static {
-        AbstractControlPlaneIntegrationTest.POSTGRES.getJdbcUrl();
-    }
-
-    @TestConfiguration
-    static class FixedClockConfig {
-        @Bean
-        @Primary
-        Clock fixedClock() {
-            return Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
-        }
-    }
+    /**
+     * Replaces the application clock for this context only.
+     *
+     * <p>
+     * Deliberately not a nested {@code @TestConfiguration} bean: a bean definition
+     * inside a component-scanned package is reachable from other contexts that
+     * share the scan (the application smoke test's did), and creating it touched
+     * this class's container-backed static state — which fails wherever Docker is
+     * absent. A bean override affects exactly the contexts that ask for it.
+     * </p>
+     */
+    @MockitoBean
+    Clock clock;
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
@@ -97,6 +96,10 @@ class AdminVirtualKeyRiskApiIntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        // Pinned so the exact day boundaries are decidable: a seeded "exactly 90
+        // days ago" row would otherwise drift past the cutoff between seeding and
+        // the request, and the test could not tell `<` from `<=`.
+        when(clock.instant()).thenReturn(FIXED_NOW);
         fx.reset();
         MvcResult boot = mockMvc
                 .perform(post("/api/v1/auth/bootstrap").contentType(MediaType.APPLICATION_JSON)
