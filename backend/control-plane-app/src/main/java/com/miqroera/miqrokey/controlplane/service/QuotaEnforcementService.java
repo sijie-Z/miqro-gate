@@ -8,7 +8,8 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -70,17 +71,33 @@ public class QuotaEnforcementService {
     private final QuotaWatermarks watermarks;
     private final NamedParameterJdbcTemplate jdbc;
     private final RouteRefreshPublisher routeRefreshPublisher;
+    private final TransactionTemplate transactionTemplate;
 
     public QuotaEnforcementService(QuotaRuleRepository quotaRuleRepository, QuotaWatermarks watermarks,
-            NamedParameterJdbcTemplate jdbc, RouteRefreshPublisher routeRefreshPublisher) {
+            NamedParameterJdbcTemplate jdbc, RouteRefreshPublisher routeRefreshPublisher,
+            PlatformTransactionManager transactionManager) {
         this.quotaRuleRepository = quotaRuleRepository;
         this.watermarks = watermarks;
         this.jdbc = jdbc;
         this.routeRefreshPublisher = routeRefreshPublisher;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
+    /**
+     * One enforcement cycle.
+     *
+     * <p>
+     * Deliberately <b>not</b> wrapped in a single transaction. The per-rule
+     * {@code catch} below promises that one rule's failure does not take the others
+     * down, but on PostgreSQL a failed statement aborts the whole transaction —
+     * every later read in the same transaction would fail with "current transaction
+     * is aborted", so the catch would only be decorative and a single persistently
+     * failing rule would freeze enforcement for all rules. Each rule therefore
+     * evaluates in its own (auto-commit) read, and only the short write phase runs
+     * inside {@link #transactionTemplate}.
+     * </p>
+     */
     @Scheduled(fixedDelayString = "${miqrokey.quota.enforcement-interval-ms:60000}", initialDelayString = "${miqrokey.quota.enforcement-initial-delay-ms:45000}")
-    @Transactional
     public void evaluate() {
         List<QuotaRule> rules = quotaRuleRepository.findAllActiveReject();
         Instant now = Instant.now();
@@ -128,28 +145,32 @@ public class QuotaEnforcementService {
         Map<UUID, Verdict> after = verdicts(exceeded.stream()
                 .map(blocked -> new Verdict(blocked.rule().id(), blocked.windowEnd(), blocked.blockedAt())));
         if (!before.equals(after)) {
-            jdbc.update("DELETE FROM quota_enforcement", Map.of());
-            for (BlockedRule blocked : exceeded) {
-                QuotaRule rule = blocked.rule();
-                jdbc.update("""
-                        INSERT INTO quota_enforcement (rule_id, tenant_id, scope_type, scope_id, metric, period,
-                            window_end, blocked_at, observed_used)
-                        VALUES (:ruleId, :tenantId, :scopeType, :scopeId, :metric, :period, :windowEnd, :blockedAt,
-                            :observedUsed)
-                        """,
-                        new MapSqlParameterSource("ruleId", rule.id()).addValue("tenantId", rule.tenantId())
-                                .addValue("scopeType", rule.scopeType().name()).addValue("scopeId", rule.scopeId())
-                                .addValue("metric", rule.metric().name()).addValue("period", rule.period().name())
-                                .addValue("windowEnd", Timestamp.from(blocked.windowEnd()))
-                                .addValue("blockedAt", Timestamp.from(blocked.blockedAt()))
-                                .addValue("observedUsed", blocked.observedUsed(), Types.NUMERIC));
-            }
+            transactionTemplate.executeWithoutResult(status -> {
+                jdbc.update("DELETE FROM quota_enforcement", Map.of());
+                for (BlockedRule blocked : exceeded) {
+                    QuotaRule rule = blocked.rule();
+                    jdbc.update("""
+                            INSERT INTO quota_enforcement (rule_id, tenant_id, scope_type, scope_id, metric, period,
+                                window_end, blocked_at, observed_used)
+                            VALUES (:ruleId, :tenantId, :scopeType, :scopeId, :metric, :period, :windowEnd, :blockedAt,
+                                :observedUsed)
+                            """,
+                            new MapSqlParameterSource("ruleId", rule.id()).addValue("tenantId", rule.tenantId())
+                                    .addValue("scopeType", rule.scopeType().name()).addValue("scopeId", rule.scopeId())
+                                    .addValue("metric", rule.metric().name()).addValue("period", rule.period().name())
+                                    .addValue("windowEnd", Timestamp.from(blocked.windowEnd()))
+                                    .addValue("blockedAt", Timestamp.from(blocked.blockedAt()))
+                                    .addValue("observedUsed", blocked.observedUsed(), Types.NUMERIC));
+                }
+            });
+            // Published only after the set is committed: a rolled-back write must not
+            // send the gateway looking for a block set that never landed.
             routeRefreshPublisher.publishChanged();
             LOG.info("Quota soft-landing verdict changed: {} blocking rule(s) (was {}); route refresh published",
                     after.size(), before.size());
             return;
         }
-        refreshRecordedReadings(recorded, exceeded);
+        transactionTemplate.executeWithoutResult(status -> refreshRecordedReadings(recorded, exceeded));
     }
 
     /**
