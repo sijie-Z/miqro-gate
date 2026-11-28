@@ -49,6 +49,22 @@ public class ExportTaskService {
     private static final Duration DOWNLOAD_TTL = Duration.ofHours(24);
 
     /**
+     * How old an unfinished task must be before it is presumed orphaned. A healthy
+     * render finishes in seconds; a task still {@code PENDING}/{@code RUNNING}
+     * after 30 minutes means the process that accepted it disappeared (restart or
+     * crash) and nothing will ever finish the row. The threshold is deliberately
+     * generous so a slow but living render is not reaped underneath itself.
+     */
+    public static final Duration STALE_AFTER = Duration.ofMinutes(30);
+
+    /**
+     * User-facing reason written to a reclaimed task. Honest about what the server
+     * knows: it cannot distinguish a crash from a render that outlived the
+     * threshold, and either way no artifact was produced.
+     */
+    private static final String STALE_ERROR_MESSAGE = "任务在执行中被中断（进程重启或执行超时），请重新发起导出。";
+
+    /**
      * Rows a single raw-usage export will render. The same 50000 the three sibling
      * exports cap at ({@code AuditEventReadService.MAX_EXPORT_ROWS},
      * {@code ReconciliationService.EXPORT_MAX_ROWS},
@@ -234,13 +250,19 @@ public class ExportTaskService {
             Rendered rendered = render(task, reconcileLevel, adjustmentLevel);
             byte[] gzip = rendered.gzip();
             String sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(gzip));
+            // The status guard is not decoration: a render that outlived the stale
+            // threshold may have had its row reclaimed as FAILED by the sweeper
+            // while it was still working. Without the guard this late update would
+            // resurrect that row as SUCCEEDED; with it the update matches zero rows
+            // and the reclaimed FAILED row (and its "re-run the export" message)
+            // wins, because the user was already told the task was interrupted.
             jdbc.update("""
                     UPDATE export_tasks
                     SET status = 'SUCCEEDED', sha256 = :sha256, row_count = :rows, byte_count = :bytes,
                         file_bytes = :file, error_message = NULL, finished_at = :finishedAt,
                         expires_at = :expiresAt, reconcile_level = :reconcileLevel,
                         adjustment_level = :adjustmentLevel
-                    WHERE id = :id
+                    WHERE id = :id AND status = 'RUNNING'
                     """,
                     new MapSqlParameterSource("sha256", sha256).addValue("rows", rendered.rowCount())
                             .addValue("bytes", gzip.length).addValue("file", gzip)
@@ -613,6 +635,40 @@ public class ExportTaskService {
                 DELETE FROM export_tasks
                 WHERE status = 'SUCCEEDED' AND expires_at IS NOT NULL AND expires_at < now()
                 """, new MapSqlParameterSource());
+    }
+
+    /**
+     * Reclaims tasks abandoned mid-flight (orphan sweep). Rendering runs on this
+     * process's own bounded executor, so a restart between the {@code PENDING}
+     * insert and the final update leaves the row in {@code PENDING}/{@code RUNNING}
+     * forever: {@link #sweepExpired()} only removes finished artifacts, and nothing
+     * else ever touches the row, so the admin UI would show a permanent "in
+     * progress". Rows older than {@code olderThan} that are still unfinished are
+     * marked {@code FAILED} with a user-facing reason and a {@code finished_at}.
+     *
+     * <p>
+     * One conditional UPDATE makes the sweep idempotent and safe on multiple
+     * replicas: once a row is {@code FAILED} it no longer matches the WHERE clause,
+     * so a second (or concurrent) sweep updates zero rows. The cutoff is passed as
+     * a parameter computed from the JVM clock that also stamped {@code created_at}
+     * on insert, so the comparison does not depend on the database server's clock
+     * and tests can inject a short threshold instead of waiting 30 minutes.
+     * </p>
+     *
+     * @param olderThan
+     *            how old an unfinished task must be to be presumed orphaned
+     * @return the number of tasks marked {@code FAILED}
+     */
+    public int sweepStale(Duration olderThan) {
+        Instant now = Instant.now();
+        return jdbc.update("""
+                UPDATE export_tasks
+                SET status = 'FAILED', error_message = :error, finished_at = :finishedAt
+                WHERE status IN ('PENDING', 'RUNNING') AND created_at < :cutoff
+                """,
+                new MapSqlParameterSource("error", STALE_ERROR_MESSAGE)
+                        .addValue("finishedAt", java.sql.Timestamp.from(now))
+                        .addValue("cutoff", java.sql.Timestamp.from(now.minus(olderThan))));
     }
 
     private static final RowMapper<ExportTask> ROW_MAPPER = (rs, rowNum) -> new ExportTask((UUID) rs.getObject("id"),

@@ -81,17 +81,23 @@ class ExpiredRecordSweepIntegrationTest {
     }
 
     @Test
-    @DisplayName("sweep removes finished exports past their window; keeps future, FAILED and PENDING rows")
+    @DisplayName("sweep removes finished exports past their window; keeps future rows and marks orphaned PENDING ones FAILED")
     void sweepsExpiredExportsOnly() throws Exception {
         UUID expired = seedExport("SUCCEEDED", Instant.now().minus(2, ChronoUnit.HOURS),
                 Instant.now().minus(1, ChronoUnit.HOURS));
         UUID fresh = seedExport("SUCCEEDED", Instant.now().plus(1, ChronoUnit.HOURS), Instant.now());
         UUID failed = seedExport("FAILED", null, Instant.now().minus(40, ChronoUnit.DAYS));
-        UUID pending = seedExport("PENDING", null, Instant.now().minus(40, ChronoUnit.DAYS));
+        UUID orphaned = seedExport("PENDING", null, Instant.now().minus(40, ChronoUnit.DAYS));
+        UUID pending = seedExport("PENDING", null, Instant.now());
 
         sweeper.sweep();
 
-        assertThat(exportIds()).doesNotContain(expired).contains(fresh, failed, pending);
+        assertThat(exportIds()).doesNotContain(expired).contains(fresh, failed, orphaned, pending);
+        // GC never deletes an unfinished row. The stale sweep on the same schedule
+        // only stops an abandoned row from looking unfinished forever; a fresh
+        // task is left alone.
+        assertThat(statusOf(orphaned)).isEqualTo("FAILED");
+        assertThat(statusOf(pending)).isEqualTo("PENDING");
     }
 
     @Test
@@ -198,6 +204,11 @@ class ExpiredRecordSweepIntegrationTest {
     private List<UUID> exportIds() {
         return jdbc.query("SELECT id FROM export_tasks", new MapSqlParameterSource(),
                 (rs, i) -> (UUID) rs.getObject(1));
+    }
+
+    private String statusOf(UUID id) {
+        return jdbc.queryForObject("SELECT status FROM export_tasks WHERE id = :id",
+                new MapSqlParameterSource("id", id), String.class);
     }
 
     private List<UUID> deletionIds() {

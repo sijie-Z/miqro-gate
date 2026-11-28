@@ -680,7 +680,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
   现表头与数据行均由同一份声明的列顺序派生，双份真相已消除；补了**按列名取值**的回归测试
   （旧测试只断言某字符串存在，故长期未发现）。
 - 产物保存 24 小时后 `EXPIRED`，下载返回 `410 EXPORT_EXPIRED`；未完成/不存在 → `404 EXPORT_NOT_FOUND`。
-- **GC（F06）**：定时回收过窗产物（`miqrokey.cleanup.expired-sweep-ms`，默认 1h）——`SUCCEEDED` 且超过 `expires_at` 的行连同 `file_bytes` 物理删除；清理后下载返回 `404 EXPORT_NOT_FOUND`（410 语义仅在清理前可观测）。`FAILED`/`PENDING` 行保留供运维查看。
+- **GC（F06）**：定时回收过窗产物（`miqrokey.cleanup.expired-sweep-ms`，默认 1h）——`SUCCEEDED` 且超过 `expires_at` 的行连同 `file_bytes` 物理删除；清理后下载返回 `404 EXPORT_NOT_FOUND`（410 语义仅在清理前可观测）。`FAILED`/`PENDING` 行保留供运维查看。同一调度还会把创建超过 **30 分钟**仍停在 `PENDING`/`RUNNING` 的孤儿任务标记为 `FAILED`（`error_message` 给出面向用户的中文原因、`finished_at` 记录清理时刻），避免进程重启后任务永远显示「处理中」；用户重新发起导出即可。该标记不会翻回 `SUCCEEDED`：迟到的渲染执行以 `status = 'RUNNING'` 作为成功更新的守卫。
 - **审计（#1051）**：创建与下载各写一个事件——`EXPORT_CREATE`（摘要含 `format`/`from`/`to`）与
   `EXPORT_DOWNLOAD`（摘要含 `format`/`rows`/`bytes`/`sha256`，即"谁取走了哪一份明细、多少行、校验和多少"）。
   会话面 actor=当前用户，开放管理 API 面 actor=发行管理员并附 `via: admin-api:<密钥名>`（机器面归属规则见 §5.0 的 **#324** 条目）。

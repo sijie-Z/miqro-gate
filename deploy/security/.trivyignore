@@ -112,3 +112,22 @@ CVE-2026-97031
 # The fix lands with Go 1.26.11 / 1.27.4 in a rebuilt image.
 # DROP with the next official digest refresh.
 CVE-2026-97054
+#
+# 2026-11-28 libxml2 rows (alpine fix 2.13.9-r2 published; the pinned
+# postgres:17.6-alpine still ships 2.13.9-r0 — same base-lag situation as the
+# blocks above). Advisories sit in libxml2 XML tooling: xmlcatalog (a
+# standalone CLI this image never runs), xmlURIEscapeStr, xmlXPtrEval
+# (XPointer, unused by PostgreSQL) and parser buffer handling. PostgreSQL links
+# libxml2 only for its optional XML functions (xpath(), xmlparse(),
+# xmlelement(), xmlforest()). This codebase calls none of them — grep for
+# those four names across backend/ is empty — and tenants never get SQL
+# access: the database is reachable only by the control plane and gateway over
+# the compose network. No application path feeds external XML into libxml2.
+# DROP these rows with the next official digest refresh, like the blocks above.
+CVE-2026-11979
+CVE-2026-86138
+CVE-2026-86139
+CVE-2026-86140
+CVE-2026-86142
+CVE-2026-86143
+CVE-2026-86144
