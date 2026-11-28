@@ -403,8 +403,8 @@
 - `/api/v1/admin/subscriptions/{id}/seats`：席位、成员 Key 或共享池成员关系（详见 §5.0b）。
 - `/api/v1/admin/credentials`：创建、测试、轮换、禁用真实凭证。
 - `/api/v1/admin/grants`：向用户授予项目、产品、凭证和模型范围。
-- `/api/v1/admin/virtual-keys`：**未实现（#1377）**——该路由在代码中不存在，请求一律 `404 NOT_FOUND`（本机实例实测：四形状 `GET` / `GET ?userId=` / `GET /{id}` / `POST /{id}/revoke` 全部 404）。管理员的密钥运维实际落在 §4 的自助面上：`VirtualKeyService.ownedKey()` 对 `SYSTEM_ADMIN` 豁免归属校验，故管理员可对**任意** Key 调 `GET`/`PATCH /api/v1/me/virtual-keys/{id}` 与 `/{id}/disable|enable|rotate|revoke`（对应 `virtual-key-lifecycle.md` §4/§5「管理员也可以代为轮换」「管理员可以禁用或吊销任意 Key」的要求），代价是必须**已知目标 Key 的 UUID**；非管理员对他人 Key 仍是 `404 KEY_NOT_FOUND`（反枚举口径不变）。该面的**读响应不含明文**（只有 `displayPrefix`/`lastFour`），`revoke` 只回 `{"message":"Virtual key revoked"}`；只有 `create`/`rotate` 会一次性返回明文 Secret（`shownOnce`，§4.2/§4.3）——管理员代为 `rotate` 他人的 Key，也会拿到一次新明文，需按凭证处置。
-  - **跨用户列表在会话面不存在**：`GET /api/v1/me/virtual-keys` 严格只返回调用者自己的 Key（管理员亦然）。按用户查列表目前只有机器密钥面 `GET /api/v1/admin-api/virtual-keys?userId=`（§9；需机器密钥且先知道 `userId`）。`VirtualKeyRepository.findAllByTenantId()` 虽已存在但无生产调用方——即本条承诺的「全局查询」在**任何会话面都没有实现**，是否补一个会话面管理员端点属产品决定，见 #1377。
+- `/api/v1/admin/virtual-keys`：**未实现（#1377）**——该路由在代码中不存在，请求一律 `404 NOT_FOUND`（本机实例实测：四形状 `GET` / `GET ?userId=` / `GET /{id}` / `POST /{id}/revoke` 全部 404）。**例外**：只读风险清单已实现为独立子路径 `GET /api/v1/admin/virtual-keys/risk`（§5.28）；它只提供按风险姿态聚合的清单，不提供按用户/ID 的通用查询。管理员的密钥运维实际落在 §4 的自助面上：`VirtualKeyService.ownedKey()` 对 `SYSTEM_ADMIN` 豁免归属校验，故管理员可对**任意** Key 调 `GET`/`PATCH /api/v1/me/virtual-keys/{id}` 与 `/{id}/disable|enable|rotate|revoke`（对应 `virtual-key-lifecycle.md` §4/§5「管理员也可以代为轮换」「管理员可以禁用或吊销任意 Key」的要求），代价是必须**已知目标 Key 的 UUID**；非管理员对他人 Key 仍是 `404 KEY_NOT_FOUND`（反枚举口径不变）。该面的**读响应不含明文**（只有 `displayPrefix`/`lastFour`），`revoke` 只回 `{"message":"Virtual key revoked"}`；只有 `create`/`rotate` 会一次性返回明文 Secret（`shownOnce`，§4.2/§4.3）——管理员代为 `rotate` 他人的 Key，也会拿到一次新明文，需按凭证处置。
+  - **跨用户列表在会话面不存在**：`GET /api/v1/me/virtual-keys` 严格只返回调用者自己的 Key（管理员亦然）。按用户查列表目前只有机器密钥面 `GET /api/v1/admin-api/virtual-keys?userId=`（§9；需机器密钥且先知道 `userId`）。`VirtualKeyRepository.findAllByTenantId()` 虽已存在但无生产调用方——即本条承诺的「全局查询」仍无会话面实现；§5.28 的风险清单是只读派生视图，不提供任意筛选/分页的通用列表，是否补通用会话面管理员端点仍属产品决定，见 #1377。
 - `/api/v1/admin/usage/**`：全局汇总、差异视图、解析失败队列。
 - `/api/v1/admin/exports`：创建和下载原始记录导出任务。
 - `/api/v1/admin/reconciliations/**`：导入官方账单并生成匹配结果（详见 §5.27）。
@@ -1263,6 +1263,36 @@ detail_currency, detail_occurred_at, detail_status, detail_bucket_key, detail_pr
   detail 是 jsonb，**新增键无 migration**。报告元数据**没有**聚合的超容差计数（`reconciliation_reports`
   无对应列，加列需 migration，本批不做）——端点可见面只有逐行 `detail.amountCheck`。
 - 前端页随 coverage-matrix I2 交付（报告列表 / 上传 / 四态明细，2026-09-10）；导出链路接 #330 reconcile-level。
+
+### 5.28 Virtual Key 风险清单 `GET /api/v1/admin/virtual-keys/risk`（V81 派生读，只读）
+
+管理员跨用户（租户内）的**只读** Key 姿态清单：不做任何写操作、不改变 Key 状态、不写审计事件。只统计
+`status = 'ACTIVE'` 的 Virtual Key（`DISABLED` / `REVOKED` / `ROTATING` 既不出现也不计入 `totalActive`）。
+三个风险码的判定边界是契约的一部分，差一天就改变结论：
+
+- `NEVER_EXPIRES`：`expires_at IS NULL`。
+- `STALE`：`last_used_at IS NULL` 或 `last_used_at < generatedAt - staleDays`（**严格早于**；恰好
+  `staleDays` 天前使用过的 Key 不命中）。
+- `EXPIRING_SOON`：`expires_at IS NOT NULL` 且 `expires_at <= generatedAt + 7 days`（**含边界**；恰好
+  7 天后到期的 Key 命中）。7 天是常量，不是参数。
+
+整份响应共用同一个 `generatedAt`（服务端只取一次时钟），边界不会在响应中途漂移。`keys` 只列至少命中
+一个风险码的行，最老的在前（`created_at ASC, id ASC`）；计数按全量 ACTIVE 逐行统计，`totalActive` 是
+分母，因此 `keys.length <= totalActive`。响应**不含任何密钥材料**（无 Secret、摘要、`publicKeyId`、前缀或
+末四位），只有展示元数据。
+
+| 参数 | 类型 | 缺省 |
+|---|---|---|
+| `staleDays` | int 1–365 | 90 |
+
+非法值（非整数、<1、>365）→ `400 PARAM_INVALID`。权限：SYSTEM_ADMIN-only（deny-by-default）；只读端点
+无审计行。
+
+响应：`VirtualKeyRiskView`（`generatedAt/staleDays/totalActive/neverExpires/stale/expiringSoon/keys`）；
+`keys[]` 元素为 `KeyRisk`（`id/name/userId/username/projectId/projectName/purpose/createdAt/lastUsedAt/
+expiresAt/risks`；`name`、`lastUsedAt`、`expiresAt` 可空，`projectName` 来自项目显示名，`risks` 为
+`NEVER_EXPIRES|STALE|EXPIRING_SOON` 数组，多风险时按该顺序）。该清单不提供按用户/ID 的通用列表——那仍是
+#1377 的产品决定。
 
 ## 6. 导出与对账任务
 

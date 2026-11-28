@@ -2020,6 +2020,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/virtual-keys/risk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["risk"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users/{userId}/project-memberships": {
         parameters: {
             query?: never;
@@ -4643,6 +4659,41 @@ export interface components {
             errorMessage?: string | null;
             /** Format: date-time */
             createdAt?: string | null;
+        };
+        KeyRisk: {
+            /** Format: uuid */
+            id?: string | null;
+            name?: string | null;
+            /** Format: uuid */
+            userId?: string | null;
+            username?: string | null;
+            /** Format: uuid */
+            projectId?: string | null;
+            projectName?: string | null;
+            /** @enum {string|null} */
+            purpose?: "CLAUDE_CODE" | "CLAUDE_DESKTOP" | "CODEX" | "CUSTOM" | null;
+            /** Format: date-time */
+            createdAt?: string | null;
+            /** Format: date-time */
+            lastUsedAt?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
+            risks?: string[] | null;
+        };
+        VirtualKeyRiskView: {
+            /** Format: date-time */
+            generatedAt?: string | null;
+            /** Format: int32 */
+            staleDays?: number | null;
+            /** Format: int64 */
+            totalActive?: number | null;
+            /** Format: int64 */
+            neverExpires?: number | null;
+            /** Format: int64 */
+            stale?: number | null;
+            /** Format: int64 */
+            expiringSoon?: number | null;
+            keys?: components["schemas"]["KeyRisk"][] | null;
         };
         UserProjectMembershipView: {
             /** Format: uuid */
@@ -9284,6 +9335,29 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["DeliveryAttempt"][];
+                };
+            };
+        };
+    };
+    risk: {
+        parameters: {
+            query?: {
+                /** @description STALE window in days (1-365); defaults to 90 when omitted. */
+                staleDays?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["VirtualKeyRiskView"];
                 };
             };
         };

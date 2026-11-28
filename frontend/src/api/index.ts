@@ -65,6 +65,7 @@ import type {
   HourlyUsageReport,
   ModelCallTimeline,
   ValidateCredentialResponse,
+  VirtualKeyRiskView,
   VirtualKeyView,
   WebhookDelivery,
   WebhookEndpointView,
@@ -1241,6 +1242,16 @@ export function exportStatus(id: string): Promise<ExportTask> {
 
 export function exportRecent(): Promise<ExportTask[]> {
   return getList<ExportTask>('/api/v1/admin/exports?limit=20');
+}
+
+/**
+ * Admin Virtual Key risk inventory (api-contract §5.28): ACTIVE keys that never
+ * expire, have not been used within the stale window, or expire within 7 days.
+ * Read-only — the endpoint answers GET and never changes a key's state.
+ */
+export function adminVirtualKeyRisks(staleDays?: number): Promise<VirtualKeyRiskView> {
+  const query = staleDays === undefined ? '' : `?staleDays=${staleDays}`;
+  return get<VirtualKeyRiskView>(`/api/v1/admin/virtual-keys/risk${query}`);
 }
 
 export function deletionPreview(from: string, to: string): Promise<{ count: number }> {

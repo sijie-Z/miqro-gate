@@ -1873,11 +1873,31 @@ export const DICT_1238: Record<string, string> = {
   '填入「我的密钥」创建时展示的 Virtual Key；它只在这个页面内使用，不会被保存。': 'Enter the Virtual Key shown when it was created under "My Keys"; it is used only on this page and never stored.',
   '点「读取可用模型」，网关返回这把 Key 真正能调用的模型清单。': 'Click "Load available models" — the gateway returns the list of models this key can actually call.',
   '选模型、写一句话、点发送——调用与正常流量同规计费、审计并计入配额。': 'Pick a model, write a sentence, click Send — the call is metered, audited and quota-counted like any other traffic.',
+  // admin Virtual Key risk inventory (admin key-risk page)
+  '密钥风险': 'Key Risk',
+  '活跃 Key': 'Active keys',
+  '长期未用': 'Stale',
+  '即将过期': 'Expiring soon',
+  'Key 名': 'Key name',
+  '属主': 'Owner',
+  '最后使用': 'Last used',
+  '到期时间': 'Expires at',
+  '风险标签': 'Risk tags',
+  '未命名': 'Unnamed',
+  '永不过期': 'Never expires',
+  '没有命中风险的 Key': 'No keys hit any risk',
+  '所有活跃 Key 都未命中永不过期、长期未用或即将过期风险。':
+    'No ACTIVE key currently hits the never-expires, stale or expiring-soon risk.',
+  '只读清单：跨用户展示活跃 Virtual Key 中永不过期、长期未用与即将到期的风险项；不会修改或停用任何 Key。':
+    'Read-only inventory across users: ACTIVE Virtual Keys that never expire, sit stale, or expire soon. It never modifies or disables any key.',
 };
 
 Object.assign(DICT, DICT_1238);
 
 export const PATTERNS: Array<[RegExp, string]> = [
+  // admin Virtual Key risk inventory: count line and the echoed stale window
+  [/^共 (.+?) 个风险 Key$/, '$1 risky keys'],
+  [/^判定窗口 (.+?) 天 · 即将过期 = 7 天内到期$/, 'Stale window: $1 days · expiring soon = due within 7 days'],
   [/^基于当前 (.+?) 条记录$/, 'Based on the current $1 records'],
   [/^修改「(.+?)」的显示名。$/, 'Change the display name for "$1".'],
   [/^凭证当前状态为 (.+?)，无需停用。$/, 'The credential is already $1 — nothing to disable.'],
