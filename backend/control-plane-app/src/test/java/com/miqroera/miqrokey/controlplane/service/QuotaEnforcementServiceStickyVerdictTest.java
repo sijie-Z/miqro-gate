@@ -80,7 +80,13 @@ class QuotaEnforcementServiceStickyVerdictTest {
         watermarks = Mockito.mock(QuotaWatermarks.class);
         jdbc = Mockito.mock(NamedParameterJdbcTemplate.class);
         publisher = Mockito.mock(RouteRefreshPublisher.class);
-        service = new QuotaEnforcementService(rules, watermarks, jdbc, publisher);
+        // The cycle runs its write phase through a TransactionTemplate (each rule
+        // evaluates outside a transaction so one failure cannot poison the rest).
+        // A status object that executes the callback inline reproduces that shape.
+        var transactionManager = Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class);
+        Mockito.when(transactionManager.getTransaction(Mockito.any()))
+                .thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
+        service = new QuotaEnforcementService(rules, watermarks, jdbc, publisher, transactionManager);
 
         Mockito.when(rules.findAllActiveReject()).thenReturn(List.of(rule(RULE_UNTOUCHED_SINCE)));
         givenRecorded(RULE, WINDOW_END, BLOCKED_AT);
@@ -378,5 +384,16 @@ class QuotaEnforcementServiceStickyVerdictTest {
     private void assertDropped() {
         Mockito.verify(jdbc).update("DELETE FROM quota_enforcement", Map.of());
         Mockito.verify(publisher).publishChanged();
+    }
+
+    @Test
+    @DisplayName("整轮不得再被包进一个事务：PostgreSQL 里一条规则的 SQL 失败会冻结所有规则")
+    void theCycleMustNotRunInsideOneTransaction() throws Exception {
+        // A failed statement aborts the whole PostgreSQL transaction, so the per-rule
+        // catch in evaluate() can only keep the other rules going if the rules do not
+        // share one. Re-adding @Transactional here would restore the bug silently.
+        assertThat(QuotaEnforcementService.class.getMethod("evaluate")
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class))
+                .as("evaluate() must not be @Transactional (see its Javadoc)").isFalse();
     }
 }
