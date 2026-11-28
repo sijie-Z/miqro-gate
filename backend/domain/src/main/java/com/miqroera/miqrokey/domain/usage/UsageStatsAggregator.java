@@ -233,8 +233,22 @@ public final class UsageStatsAggregator {
     }
 
     /** Group-level aggregate. */
-    public record GroupSummary(String groupKey, String label, Requests requests, Tokens tokens, Cost cost,
-            PricingStatus pricingStatus, PricingGap unpriced, Outcomes outcomes) {
+    /**
+     * One group's numbers.
+     *
+     * <p>
+     * {@code tokens} counts every usage row the gateway observed, including the
+     * waiters a single-flight merge folded onto one upstream call. {@code
+     * upstreamTokens} counts only {@code UPSTREAM} rows — what actually reached the
+     * provider. The two are equal unless coalescing is engaged (ADR-0008, disabled
+     * by default). Quota watermarks read {@code upstreamTokens}, matching {@code
+     * requests.upstream()} and {@code cost.upstreamPaid()}: a merged waiter did not
+     * spend those tokens upstream, and counting it would charge one call N times
+     * against a TOKENS limit while charging it once against COST.
+     * </p>
+     */
+    public record GroupSummary(String groupKey, String label, Requests requests, Tokens tokens, Tokens upstreamTokens,
+            Cost cost, PricingStatus pricingStatus, PricingGap unpriced, Outcomes outcomes) {
     }
 
     /**
@@ -380,6 +394,14 @@ public final class UsageStatsAggregator {
         private long outputTokens;
         private long cacheReadTokens;
         private long cacheCreationTokens;
+        /**
+         * The same four counters restricted to {@code UPSTREAM} rows — the tokens that
+         * actually reached the provider. See {@link GroupSummary#upstreamTokens}.
+         */
+        private long upstreamInputTokens;
+        private long upstreamOutputTokens;
+        private long upstreamCacheReadTokens;
+        private long upstreamCacheCreationTokens;
         private BigDecimal upstreamPaid = BigDecimal.ZERO;
         private BigDecimal gatewayObserved = BigDecimal.ZERO;
         private BigDecimal savedByGatewayCache = BigDecimal.ZERO;
@@ -457,6 +479,14 @@ public final class UsageStatsAggregator {
             outputTokens += output;
             cacheReadTokens += cacheRead;
             cacheCreationTokens += cacheCreation;
+            // A COALESCED row carries the leader's tokens: it was never a second
+            // upstream call, so it must not add to the upstream-only view.
+            if (row.cacheLevel() == CacheLevel.UPSTREAM) {
+                upstreamInputTokens += input;
+                upstreamOutputTokens += output;
+                upstreamCacheReadTokens += cacheRead;
+                upstreamCacheCreationTokens += cacheCreation;
+            }
 
             unpriced = unpriced.plus(row.pricingGap());
             // The row's cost IS the sum of its parts (#1097): building it from
@@ -520,8 +550,11 @@ public final class UsageStatsAggregator {
 
         GroupSummary toSummary() {
             return new GroupSummary(groupKey, label, new Requests(upstream, coalesced, l1Hit, l2Hit),
-                    new Tokens(inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens), new Cost(upstreamPaid,
-                            gatewayObserved, gatewayObserved, savedByGatewayCache, upstreamParts, observedParts),
+                    new Tokens(inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens),
+                    new Tokens(upstreamInputTokens, upstreamOutputTokens, upstreamCacheReadTokens,
+                            upstreamCacheCreationTokens),
+                    new Cost(upstreamPaid, gatewayObserved, gatewayObserved, savedByGatewayCache, upstreamParts,
+                            observedParts),
                     pricingStatus(), unpriced, outcomes());
         }
 
@@ -588,6 +621,10 @@ public final class UsageStatsAggregator {
             outputTokens += other.outputTokens;
             cacheReadTokens += other.cacheReadTokens;
             cacheCreationTokens += other.cacheCreationTokens;
+            upstreamInputTokens += other.upstreamInputTokens;
+            upstreamOutputTokens += other.upstreamOutputTokens;
+            upstreamCacheReadTokens += other.upstreamCacheReadTokens;
+            upstreamCacheCreationTokens += other.upstreamCacheCreationTokens;
             upstreamPaid = upstreamPaid.add(other.upstreamPaid);
             gatewayObserved = gatewayObserved.add(other.gatewayObserved);
             savedByGatewayCache = savedByGatewayCache.add(other.savedByGatewayCache);

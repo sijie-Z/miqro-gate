@@ -4396,6 +4396,7 @@ export interface components {
             label?: string | null;
             requests?: components["schemas"]["Requests"] | null;
             tokens?: components["schemas"]["Tokens"] | null;
+            upstreamTokens?: components["schemas"]["Tokens"] | null;
             cost?: components["schemas"]["Cost"] | null;
             /** @enum {string|null} */
             pricingStatus?: "COMPLETE" | "PARTIAL" | "UNAVAILABLE" | null;

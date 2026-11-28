@@ -42,6 +42,33 @@ class UsageStatsAggregatorTest {
     }
 
     @Nested
+    @DisplayName("upstream-only token view")
+    class UpstreamTokens {
+
+        @Test
+        @DisplayName("a coalesced waiter carries the leader's tokens but is not upstream spend")
+        void coalescedWaitersDoNotCount() {
+            // Same shape the real gateway writes (ProxyController.publishCoalescedUsage):
+            // a COALESCED row repeats the leader's usage. It never reached the provider,
+            // so the quota must not charge it a second time.
+            UsageStatsAggregator.UsageSummary summary = UsageStatsAggregator.aggregate("project",
+                    List.of(row(CacheLevel.UPSTREAM, 1, null), row(CacheLevel.COALESCED, 2, null)), List.of());
+
+            assertThat(summary.totals().tokens().total()).as("observed: both rows").isEqualTo(3_000);
+            assertThat(summary.totals().upstreamTokens().total()).as("upstream: the one UPSTREAM row").isEqualTo(1_500);
+        }
+
+        @Test
+        @DisplayName("without coalescing both views are identical")
+        void identicalWithoutCoalescing() {
+            UsageStatsAggregator.UsageSummary summary = UsageStatsAggregator.aggregate("project",
+                    List.of(row(CacheLevel.UPSTREAM, 1, null), row(CacheLevel.UPSTREAM, 1, null)), List.of());
+
+            assertThat(summary.totals().upstreamTokens()).isEqualTo(summary.totals().tokens());
+        }
+    }
+
+    @Nested
     @DisplayName("Lifecycle outcomes (#758)")
     class Outcomes {
 
