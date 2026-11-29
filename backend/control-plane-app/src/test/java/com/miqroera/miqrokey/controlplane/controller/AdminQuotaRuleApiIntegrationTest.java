@@ -79,6 +79,8 @@ class AdminQuotaRuleApiIntegrationTest {
     private Cookie adminCsrf;
     private String adminCsrfToken;
     private Cookie userSession;
+    private Cookie userCsrf;
+    private String userCsrfToken;
     private UUID adminUserId;
     private final Fixture fx = new Fixture();
 
@@ -107,6 +109,8 @@ class AdminQuotaRuleApiIntegrationTest {
                         .content(objectMapper.writeValueAsString(new LoginRequest("regular_user", "NewSecurePass1!"))))
                 .andExpect(status().isOk()).andReturn();
         userSession = cookie(login, "MIQROKEY_SESSION");
+        userCsrf = cookie(login, "MIQROKEY_CSRF");
+        userCsrfToken = userCsrf != null ? userCsrf.getValue() : "";
     }
 
     @AfterEach
@@ -230,6 +234,41 @@ class AdminQuotaRuleApiIntegrationTest {
                 .andExpect(jsonPath("$.scopeName").value("Project One"));
         // An unknown project scope is a 404.
         putQuota(quotaBody("PROJECT", UUID.randomUUID(), "REQUESTS", "DAILY", 5, 80)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("ADR-0029: a VIRTUAL_KEY rule is stored against the key and renders its key name")
+    void virtualKeyScopeLifecycle() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant();
+        UUID keyId = fx.createKeyViaAdmin();
+
+        // Upsert semantics are the same as every other scope: PUT answers 200 with
+        // the live view (not 201 — the contract has no separate create verb).
+        MvcResult put = putQuota(quotaBody("VIRTUAL_KEY", keyId, "TOKENS", "DAILY", 10_000, 80))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.scopeType").value("VIRTUAL_KEY"))
+                .andExpect(jsonPath("$.scopeId").value(keyId.toString()))
+                .andExpect(jsonPath("$.scopeName").value("claude-code-main"))
+                .andExpect(jsonPath("$.scopeTag").isNotEmpty()).andReturn();
+        String ruleId = (String) objectMapper.readValue(put.getResponse().getContentAsString(), Map.class).get("id");
+
+        mockMvc.perform(get("/api/v1/admin/quota-rules").cookie(adminSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(ruleId)).andExpect(jsonPath("$[0].scopeType").value("VIRTUAL_KEY"))
+                .andExpect(jsonPath("$[0].scopeName").value("claude-code-main"));
+    }
+
+    @Test
+    @DisplayName("ADR-0029: an unknown or foreign-tenant key id is a uniform 404 SCOPE_NOT_FOUND")
+    void virtualKeyScopeRejectsUnknownAndForeignKeys() throws Exception {
+        putQuota(quotaBody("VIRTUAL_KEY", UUID.randomUUID(), "TOKENS", "DAILY", 100, 80))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
+
+        // Same predicate as USER/PROJECT (requireScope): a key of another tenant is
+        // indistinguishable from a missing one — no cross-tenant enumeration.
+        fx.insertProviderCatalog();
+        UUID foreignKeyId = fx.insertForeignTenantKey();
+        putQuota(quotaBody("VIRTUAL_KEY", foreignKeyId, "TOKENS", "DAILY", 100, 80)).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
     }
 
@@ -374,6 +413,12 @@ class AdminQuotaRuleApiIntegrationTest {
         mockMvc.perform(get("/api/v1/admin/quota-rules").cookie(userSession)).andExpect(status().isForbidden());
         mockMvc.perform(get("/api/v1/admin/quota-rules")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/admin/quota-rules").cookie(adminSession)).andExpect(status().isOk());
+        // ADR-0029 D4: VIRTUAL_KEY rules stay a SYSTEM_ADMIN-only surface; a
+        // regular user cannot create one even for a key they own.
+        mockMvc.perform(put("/api/v1/admin/quota-rules").cookie(userSession, userCsrf)
+                .header("X-CSRF-Token", userCsrfToken).contentType(MediaType.APPLICATION_JSON)
+                .content(quotaBody("VIRTUAL_KEY", UUID.randomUUID(), "TOKENS", "DAILY", 100, 80)))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -541,6 +586,7 @@ class AdminQuotaRuleApiIntegrationTest {
     /** Direct JDBC fixtures: catalog, project/grant chain, user, usage rows. */
     private final class Fixture {
         final UUID tenantId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        final UUID foreignTenantId = UUID.fromString("0f000000-0000-4000-8000-00000000e085");
         final UUID providerId = UUID.randomUUID();
         final UUID productId = UUID.randomUUID();
         final UUID subscriptionId = UUID.randomUUID();
@@ -563,6 +609,13 @@ class AdminQuotaRuleApiIntegrationTest {
                 } catch (Exception ignored) {
                     // Child-first order above covers the canonical FK set.
                 }
+            }
+            try {
+                // tenants is not part of the loop above (the bootstrap tenant must
+                // survive); only this fixture's own tenant row is removed here.
+                jdbc.update("DELETE FROM tenants WHERE id = :id", new MapSqlParameterSource("id", foreignTenantId));
+            } catch (Exception ignored) {
+                // A test that never seeded the foreign tenant leaves nothing to delete.
             }
         }
 
@@ -632,6 +685,61 @@ class AdminQuotaRuleApiIntegrationTest {
             keyId = UUID.fromString(
                     (String) objectMapper.readValue(r.getResponse().getContentAsString(), Map.class).get("id"));
             return keyId;
+        }
+
+        /**
+         * A Virtual Key that belongs to another tenant, with its own FK chain (project
+         * / subscription / credential / grant) so the row is legal. Used to prove
+         * requireScope treats a foreign key exactly like a missing one.
+         */
+        UUID insertForeignTenantKey() {
+            UUID userId = UUID.randomUUID();
+            UUID foreignProjectId = UUID.randomUUID();
+            UUID foreignSubscriptionId = UUID.randomUUID();
+            UUID foreignCredentialId = UUID.randomUUID();
+            UUID foreignGrantId = UUID.randomUUID();
+            UUID foreignKeyId = UUID.randomUUID();
+            MapSqlParameterSource p = new MapSqlParameterSource("tenantId", foreignTenantId);
+            jdbc.update("""
+                    INSERT INTO tenants (id, code, name, status, version, created_at, updated_at)
+                    VALUES (:tenantId, 'other-tenant', 'Other Tenant', 'ACTIVE', 0, now(), now())
+                    ON CONFLICT (id) DO NOTHING
+                    """, p);
+            jdbc.update("""
+                    INSERT INTO users (id, tenant_id, username, display_name, password_hash, role, status,
+                                       must_change_password, version)
+                    VALUES (:id, :tenantId, 'foreign_user', 'Foreign', 'x', 'USER', 'ACTIVE', FALSE, 0)
+                    """, p.addValue("id", userId));
+            jdbc.update("""
+                    INSERT INTO projects (id, tenant_id, code, name, status, project_tag, version)
+                    VALUES (:id, :tenantId, 'FP1', 'Foreign Project', 'ACTIVE', 'foreign', 0)
+                    """, p.addValue("id", foreignProjectId));
+            jdbc.update("""
+                    INSERT INTO upstream_subscriptions
+                        (id, tenant_id, provider_product_id, name, billing_mode, status, version)
+                    VALUES (:id, :tenantId, :productId, 'Foreign Sub', 'PAYG', 'ACTIVE', 0)
+                    """, p.addValue("id", foreignSubscriptionId).addValue("productId", productId));
+            jdbc.update("""
+                    INSERT INTO upstream_credentials (id, tenant_id, subscription_id, credential_name, status, version)
+                    VALUES (:id, :tenantId, :subscriptionId, 'Foreign Cred', 'ACTIVE', 0)
+                    """, p.addValue("id", foreignCredentialId).addValue("subscriptionId", foreignSubscriptionId));
+            jdbc.update("""
+                    INSERT INTO project_provider_grants
+                        (id, tenant_id, project_id, provider_product_id, upstream_credential_id, status, created_by,
+                         version)
+                    VALUES (:id, :tenantId, :projectId, :productId, :credentialId, 'ACTIVE', :adminSeedId, 0)
+                    """, p.addValue("id", foreignGrantId).addValue("projectId", foreignProjectId)
+                    .addValue("credentialId", foreignCredentialId).addValue("adminSeedId", adminSeedId));
+            jdbc.update("""
+                    INSERT INTO virtual_keys
+                        (id, tenant_id, public_key_id, secret_digest, display_prefix, last_four, user_id, project_id,
+                         grant_id, upstream_credential_id, purpose, name, cache_policy, status, created_at, version)
+                    VALUES (:id, :tenantId, :publicId, decode('c0ffee', 'hex'), 'mk_foreign', 'F001', :userId,
+                            :projectId, :grantId, :credentialId, 'CLAUDE_CODE', 'foreign-key', 'DISABLED', 'ACTIVE',
+                            now(), 0)
+                    """, p.addValue("id", foreignKeyId).addValue("publicId", "pk-foreign-" + foreignKeyId)
+                    .addValue("userId", userId).addValue("grantId", foreignGrantId));
+            return foreignKeyId;
         }
 
         void insertPrices(BigDecimal input, BigDecimal output) {

@@ -480,12 +480,23 @@ export const DICT: Record<string, string> = {
   '超限拒绝': 'Reject on exceeded',
   '仅预警（不阻断）': 'Alert only (never blocks)',
   '超限拒绝请求（429）': 'Reject requests once exceeded (429)',
-  '用量配额（Token / 请求次数 / 成本 × 日/周/月/年）。「超限拒绝」规则达到 100% 后网关自动拒绝该用户/项目的请求（429），配额重置或提高限额后自动恢复。':
-    'Usage quota (tokens / requests / cost x day / week / month / year). A "reject on exceeded" rule makes the gateway answer 429 for the covered user or project once usage reaches 100%, and traffic resumes when the window resets or the limit is raised.',
-  '先为用户或项目设置用量限额；「超限拒绝」规则达到 100% 后自动拒绝请求。':
-    'Set a usage limit for a user or project first; a "reject on exceeded" rule starts rejecting once usage reaches 100%.',
-  '管理员为你设置的用户级限额；当前窗口用量实时计算。「超限拒绝」的规则达到 100% 后请求会被网关拒绝（429）。':
-    'User-level limits set by an administrator; the current window is computed live. Once a "reject on exceeded" rule reaches 100%, the gateway rejects requests (429).',
+  '用量配额（Token / 请求次数 / 成本 × 日/周/月/年）。「超限拒绝」规则达到 100% 后网关自动拒绝该用户/项目/Key 的请求（429），配额重置或提高限额后自动恢复。':
+    'Usage quota (tokens / requests / cost x day / week / month / year). A "reject on exceeded" rule makes the gateway answer 429 for the covered user, project or Virtual Key once usage reaches 100%, and traffic resumes when the window resets or the limit is raised.',
+  '单把 Key': 'Single key',
+  '所属用户': 'Owner',
+  '选择用户': 'Select a user',
+  '选择 Key': 'Select a key',
+  '请先选择用户': 'Select a user first',
+  '请选择 Key': 'Select a key',
+  '加载 Key 列表失败': 'Failed to load the key list',
+  '当前 Key': 'Current key',
+  'Key 级配额约束的是一把 Key 的用量，不是这个人的总用量；先选「所属用户」，再选他名下的一把 Key。':
+    "A key-level quota limits one Virtual Key's usage, not the person's total; pick the owner first, then one of their keys.",
+  '你的一把 Key': 'one of your keys',
+  '先为用户、项目或单把 Key 设置用量限额；「超限拒绝」规则达到 100% 后自动拒绝请求。':
+    'Set a usage limit for a user, project or single key first; a "reject on exceeded" rule starts rejecting once usage reaches 100%.',
+  '管理员为你设置的限额（用户级或单把 Key）；当前窗口用量实时计算。「超限拒绝」的规则达到 100% 后请求会被网关拒绝（429）。':
+    'Limits set by an administrator (user-level or on a single key); the current window is computed live. Once a "reject on exceeded" rule reaches 100%, the gateway rejects requests (429).',
   '变更摘要': 'Change summary',
   '变量': 'Variable',
   '只写不读': 'Write-only',

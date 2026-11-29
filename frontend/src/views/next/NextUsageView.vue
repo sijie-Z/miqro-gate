@@ -243,6 +243,17 @@ function quotaLevelTone(
   return 'success';
 }
 
+/**
+ * ADR-0029 §4 step 4: VIRTUAL_KEY rules now show up on the self-service panel.
+ * A bare "Token 用量 · 每月" would read as a personal limit, so the row names
+ * the key it governs. The backend falls back to the display prefix; the final
+ * fallback covers a key row that no longer resolves (scopeName is null).
+ */
+function quotaScopeLabel(rule: QuotaRuleView): string {
+  if (rule.scopeType !== 'VIRTUAL_KEY') return '';
+  return rule.scopeName || rule.scopeTag || '你的一把 Key';
+}
+
 const summaryColumns = [
   { key: 'group', title: '分组', minWidth: '160px' },
   { key: 'requests', title: '请求', width: '100px', align: 'right' as const },
@@ -724,8 +735,8 @@ function formatTime(iso?: string | null): string {
         <div>
           <h2 class="ui-panel-title">我的配额</h2>
           <span class="ui-panel-sub"
-            >管理员为你设置的用户级限额；当前窗口用量实时计算。「超限拒绝」的规则达到 100%
-            后请求会被网关拒绝（429）。</span
+            >管理员为你设置的限额（用户级或单把 Key）；当前窗口用量实时计算。「超限拒绝」的规则达到
+            100% 后请求会被网关拒绝（429）。</span
           >
         </div>
       </div>
@@ -752,6 +763,11 @@ function formatTime(iso?: string | null): string {
         >
           <div class="next-usage__quota-head">
             <span class="next-usage__quota-dim"
+              ><span
+                v-if="quotaScopeLabel(rule)"
+                class="next-usage__quota-scope"
+                data-testid="my-quota-scope"
+                >{{ quotaScopeLabel(rule) }} · </span
               >{{ quotaMetricText[rule.metric!] }} · {{ quotaPeriodText[rule.period!] }} ·
               {{ rule.action === 'REJECT' ? '超限拒绝' : '仅预警' }}</span
             >

@@ -35,9 +35,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Self-service quota visibility (F04): the caller sees exactly the USER-scope
- * plans set on their own account with live watermarks — never another user's or
- * project's rules. Watermark arithmetic itself is the shared admin view path
- * already covered by AdminQuotaRuleApiIntegrationTest.
+ * plans set on their own account plus the VIRTUAL_KEY-scope plans on keys they
+ * own (ADR-0029 §4 step 4), with live watermarks — never another user's,
+ * another user's key, or a project's rules. Watermark arithmetic itself is the
+ * shared admin view path already covered by AdminQuotaRuleApiIntegrationTest.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
@@ -146,6 +147,50 @@ class MeQuotaApiIntegrationTest {
     }
 
     @Test
+    @DisplayName("ADR-0029: the list adds the caller's own-key rules, never another user's key or project rules")
+    void userSeesOwnKeyRulesOnly() throws Exception {
+        KeyScopeFixture chain = seedKeyScopeChain();
+        UUID ownKey = insertKey(chain, regularUserId, "regular-key");
+        UUID otherKey = insertKey(chain, otherUserId, "other-key");
+
+        putRule("USER", regularUserId, "TOKENS", "MONTHLY", 1_000_000, 80).andExpect(status().isOk());
+        putRule("VIRTUAL_KEY", ownKey, "TOKENS", "DAILY", 500, 80).andExpect(status().isOk());
+        putRule("VIRTUAL_KEY", otherKey, "TOKENS", "DAILY", 500, 80).andExpect(status().isOk());
+        putRule("PROJECT", chain.projectId, "REQUESTS", "DAILY", 100, 80).andExpect(status().isOk());
+
+        // A rule whose scope_id resolves to no key of this tenant (a foreign key id
+        // is indistinguishable from a missing one) can only arise by direct DB write
+        // today; it must still not leak into any user's self-service slice.
+        UUID strayScopeId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO quota_rules
+                    (id, tenant_id, scope_type, scope_id, metric, period, limit_value, warn_percent, status,
+                     created_by, version, created_at, updated_at, action)
+                VALUES (:id, :tenantId, 'VIRTUAL_KEY', :scopeId, 'TOKENS', 'WEEKLY', 999, 80, 'ACTIVE', :adminId,
+                        0, now(), now(), 'ALERT')
+                """, new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", tenantId())
+                .addValue("scopeId", strayScopeId).addValue("adminId", adminUserId));
+
+        MvcResult mine = mockMvc.perform(get("/api/v1/me/quota-rules").cookie(regularSession))
+                .andExpect(status().isOk()).andReturn();
+        java.util.List<?> items = objectMapper.readValue(mine.getResponse().getContentAsString(), java.util.List.class);
+
+        // Exactly the USER rule on the caller plus the VIRTUAL_KEY rule on the key
+        // the caller owns; the other user's key rule and the project rule must not
+        // leak into the self-service slice.
+        assertThat(items).hasSize(2);
+        assertThat(items).extracting(item -> (String) ((Map<?, ?>) item).get("scopeType"))
+                .containsExactlyInAnyOrder("USER", "VIRTUAL_KEY");
+        Map<?, ?> keyRule = items.stream().map(item -> (Map<?, ?>) item)
+                .filter(view -> "VIRTUAL_KEY".equals(view.get("scopeType"))).findFirst().orElseThrow();
+        assertThat(keyRule.get("scopeId")).isEqualTo(ownKey.toString());
+        assertThat(keyRule.get("scopeName")).isEqualTo("regular-key");
+        assertThat(items).noneMatch(item -> otherKey.toString().equals(((Map<?, ?>) item).get("scopeId")));
+        assertThat(items).noneMatch(item -> chain.projectId.toString().equals(((Map<?, ?>) item).get("scopeId")));
+        assertThat(items).noneMatch(item -> strayScopeId.toString().equals(((Map<?, ?>) item).get("scopeId")));
+    }
+
+    @Test
     @DisplayName("anonymous callers are rejected; empty rules return an empty list")
     void permissionsAndEmptyState() throws Exception {
         mockMvc.perform(get("/api/v1/me/quota-rules")).andExpect(status().isUnauthorized());
@@ -159,6 +204,77 @@ class MeQuotaApiIntegrationTest {
 
     private UUID tenantId() {
         return UUID.fromString("00000000-0000-0000-0000-000000000001");
+    }
+
+    private record KeyScopeFixture(UUID projectId, UUID grantId, UUID credentialId) {
+    }
+
+    /**
+     * Minimal provider → project → grant chain so virtual_keys rows are FK-legal.
+     */
+    private KeyScopeFixture seedKeyScopeChain() {
+        UUID providerId = UUID.randomUUID();
+        UUID productId = UUID.randomUUID();
+        UUID subscriptionId = UUID.randomUUID();
+        UUID credentialId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID grantId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO providers (id, slug, display_name, status, version)
+                VALUES (:id, 'me-quota-provider', 'Me Quota Provider', 'ACTIVE', 0)
+                """, new MapSqlParameterSource("id", providerId));
+        jdbc.update("""
+                INSERT INTO provider_products
+                    (id, provider_id, product_code, display_name, billing_mode, credential_topology,
+                     supported_wire_protocols, base_url_templates, auth_scheme, implementation_status, version)
+                VALUES (:id, :providerId, 'me-quota-product', 'Me Quota Product', 'PAYG', 'SINGLE_SHARED',
+                        '["messages"]', '[{"url":"https://api.test.example"}]', '{"type":"bearer"}', 'VERIFIED', 0)
+                """, new MapSqlParameterSource("id", productId).addValue("providerId", providerId));
+        jdbc.update("""
+                INSERT INTO projects (id, tenant_id, code, name, status, project_tag, version)
+                VALUES (:id, :tenantId, 'SELF-P1', 'Self Service Project', 'ACTIVE', 'self-service', 0)
+                """, new MapSqlParameterSource("id", projectId).addValue("tenantId", tenantId()));
+        jdbc.update("""
+                INSERT INTO upstream_subscriptions
+                    (id, tenant_id, provider_product_id, name, billing_mode, status, version)
+                VALUES (:id, :tenantId, :productId, 'Me Quota Sub', 'PAYG', 'ACTIVE', 0)
+                """, new MapSqlParameterSource("id", subscriptionId).addValue("tenantId", tenantId())
+                .addValue("productId", productId));
+        jdbc.update("""
+                INSERT INTO upstream_credentials (id, tenant_id, subscription_id, credential_name, status, version)
+                VALUES (:id, :tenantId, :subscriptionId, 'Me Quota Cred', 'ACTIVE', 0)
+                """, new MapSqlParameterSource("id", credentialId).addValue("tenantId", tenantId())
+                .addValue("subscriptionId", subscriptionId));
+        jdbc.update("""
+                INSERT INTO project_provider_grants
+                    (id, tenant_id, project_id, provider_product_id, upstream_credential_id, status, created_by,
+                     version)
+                VALUES (:id, :tenantId, :projectId, :productId, :credentialId, 'ACTIVE', :adminId, 0)
+                """,
+                new MapSqlParameterSource("id", grantId).addValue("tenantId", tenantId())
+                        .addValue("projectId", projectId).addValue("productId", productId)
+                        .addValue("credentialId", credentialId).addValue("adminId", adminUserId));
+        return new KeyScopeFixture(projectId, grantId, credentialId);
+    }
+
+    /**
+     * A key owned by {@code ownerId}; direct JDBC keeps the test focused on the
+     * list.
+     */
+    private UUID insertKey(KeyScopeFixture chain, UUID ownerId, String name) {
+        UUID keyId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO virtual_keys
+                    (id, tenant_id, public_key_id, secret_digest, display_prefix, last_four, user_id, project_id,
+                     grant_id, upstream_credential_id, purpose, name, cache_policy, status, created_at, version)
+                VALUES (:id, :tenantId, :publicId, decode('c0ffee', 'hex'), 'mk_self', 'Zq9X', :ownerId,
+                        :projectId, :grantId, :credentialId, 'CLAUDE_CODE', :name, 'DISABLED', 'ACTIVE', now(), 0)
+                """,
+                new MapSqlParameterSource("id", keyId).addValue("tenantId", tenantId())
+                        .addValue("publicId", "pk-self-" + keyId).addValue("ownerId", ownerId)
+                        .addValue("projectId", chain.projectId()).addValue("grantId", chain.grantId())
+                        .addValue("credentialId", chain.credentialId()).addValue("name", name));
+        return keyId;
     }
 
     private org.springframework.test.web.servlet.ResultActions putRule(String scopeType, UUID scopeId, String metric,

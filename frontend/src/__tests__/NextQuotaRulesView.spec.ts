@@ -4,12 +4,17 @@ import { createPinia, setActivePinia } from 'pinia';
 import { defineComponent } from 'vue';
 import NextQuotaRulesView from '@/views/next/NextQuotaRulesView.vue';
 import * as api from '@/api';
-import type { QuotaDefaultTemplateView, QuotaRuleView } from '@/types/generated-api';
+import type {
+  QuotaDefaultTemplateView,
+  QuotaRuleView,
+  VirtualKeyView,
+} from '@/types/generated-api';
 
 vi.mock('@/api', () => ({
   listQuotaRules: vi.fn(),
   listUsers: vi.fn(),
   listProjects: vi.fn(),
+  listVirtualKeysForUser: vi.fn(),
   getQuotaDefaultTemplate: vi.fn(),
   putQuotaRule: vi.fn(),
   deleteQuotaRule: vi.fn(),
@@ -82,6 +87,15 @@ const templateState: QuotaDefaultTemplateView = {
   updatedAt: '2026-09-01T00:00:00Z',
 };
 
+const key = (overrides: Partial<VirtualKeyView> = {}): VirtualKeyView => ({
+  id: 'k1',
+  name: 'claude-code-main',
+  displayPrefix: 'mk_live_pre',
+  status: 'ACTIVE',
+  purpose: 'CLAUDE_CODE',
+  ...overrides,
+});
+
 describe('NextQuotaRulesView', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -134,6 +148,7 @@ describe('NextQuotaRulesView', () => {
       },
     ]);
     mockApi.getQuotaDefaultTemplate.mockResolvedValue(templateState);
+    mockApi.listVirtualKeysForUser.mockResolvedValue([key()]);
   });
 
   function mountView() {
@@ -250,6 +265,163 @@ describe('NextQuotaRulesView', () => {
 
     expect(mockApi.putQuotaRule).toHaveBeenLastCalledWith(
       expect.objectContaining({ action: 'REJECT', limitValue: 500000 }),
+    );
+  });
+
+  it('creates a rule on a single Virtual Key through the two-level picker (ADR-0029)', async () => {
+    mockApi.putQuotaRule.mockResolvedValue(
+      rule({ id: 'r9', scopeType: 'VIRTUAL_KEY', scopeId: 'k1', scopeName: 'claude-code-main' }),
+    );
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('[data-testid="quota-rule-create-open"]').trigger('click');
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text() === '单把 Key')!
+      .trigger('click');
+    await flushPromises();
+
+    // The two levels exist and no key is selected yet: submission stays blocked.
+    expect(wrapper.find('[data-testid="quota-key-owner"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="quota-key-scope"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="quota-rule-save"]').attributes('disabled')).toBeDefined();
+
+    // Level one: the owner. That is what loads the key list, scoped to the user.
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text() === 'alice')!
+      .trigger('click');
+    await flushPromises();
+    expect(mockApi.listVirtualKeysForUser).toHaveBeenCalledWith('u1');
+
+    // Level two: one of that user's keys; the submitted scopeId is the key id.
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text().includes('claude-code-main'))!
+      .trigger('click');
+    await wrapper.find('[data-testid="quota-limit"]').setValue('2000000');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="quota-rule-save"]').attributes('disabled')).toBeUndefined();
+    await wrapper.find('[data-testid="quota-rule-save"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.putQuotaRule).toHaveBeenCalledWith({
+      scopeType: 'VIRTUAL_KEY',
+      scopeId: 'k1',
+      metric: 'TOKENS',
+      period: 'DAILY',
+      action: 'ALERT',
+      limitValue: 2000000,
+      warnPercent: 80,
+      status: 'ACTIVE',
+    });
+  });
+
+  it('clears the chosen Virtual Key when the owner changes (ADR-0029)', async () => {
+    mockApi.listUsers.mockResolvedValue([
+      {
+        id: 'u1',
+        username: 'alice',
+        displayName: 'Alice',
+        role: 'USER',
+        status: 'ACTIVE',
+        mustChangePassword: false,
+        createdAt: '2026-08-01T00:00:00Z',
+      },
+      {
+        id: 'u2',
+        username: 'bob',
+        displayName: 'Bob',
+        role: 'USER',
+        status: 'ACTIVE',
+        mustChangePassword: false,
+        createdAt: '2026-08-01T00:00:00Z',
+      },
+    ]);
+    mockApi.listVirtualKeysForUser.mockImplementation(async (userId: string) =>
+      userId === 'u1' ? [key()] : [key({ id: 'k2', name: 'bob-key', displayPrefix: 'mk_bob_pre' })],
+    );
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('[data-testid="quota-rule-create-open"]').trigger('click');
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text() === '单把 Key')!
+      .trigger('click');
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text() === 'alice')!
+      .trigger('click');
+    await flushPromises();
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text().includes('claude-code-main'))!
+      .trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="quota-rule-save"]').attributes('disabled')).toBeUndefined();
+
+    // Same form, new owner: the old key belongs to someone else and must not survive.
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text() === 'bob')!
+      .trigger('click');
+    await flushPromises();
+    expect(mockApi.listVirtualKeysForUser).toHaveBeenLastCalledWith('u2');
+    expect(wrapper.find('[data-testid="quota-rule-save"]').attributes('disabled')).toBeDefined();
+
+    await wrapper.find('[data-testid="quota-limit"]').setValue('500000');
+    await wrapper.find('[data-testid="quota-rule-save"]').trigger('click');
+    await flushPromises();
+    expect(mockApi.putQuotaRule).not.toHaveBeenCalled();
+  });
+
+  it('renders the backend scopeName/scopeTag for a Virtual Key rule', async () => {
+    mockApi.listQuotaRules.mockResolvedValue([
+      rule({
+        id: 'r5',
+        scopeType: 'VIRTUAL_KEY',
+        scopeId: 'k1',
+        scopeName: 'claude-code-main',
+        scopeTag: 'mk_live_pre',
+      }),
+    ]);
+    const wrapper = mountView();
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="quota-rules-table"]').text()).toContain('claude-code-main');
+    expect(wrapper.find('[data-testid="quota-rules-table"]').text()).toContain('mk_live_pre');
+  });
+
+  it('keeps an existing key editable without re-picking the owner (ADR-0029)', async () => {
+    mockApi.listQuotaRules.mockResolvedValue([
+      rule({
+        id: 'r6',
+        scopeType: 'VIRTUAL_KEY',
+        scopeId: 'k1',
+        scopeName: 'claude-code-main',
+        scopeTag: 'mk_live_pre',
+      }),
+    ]);
+    mockApi.putQuotaRule.mockResolvedValue(
+      rule({ id: 'r6', scopeType: 'VIRTUAL_KEY', scopeId: 'k1' }),
+    );
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('[data-testid="quota-rule-edit"]').trigger('click');
+    await flushPromises();
+
+    // The owner is unknown, but the row's key is shown as the current value and
+    // resubmitting the unchanged rule is valid.
+    expect(wrapper.find('[data-testid="quota-key-owner"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="quota-key-scope"]').text()).toContain('claude-code-main');
+    expect(wrapper.find('[data-testid="quota-rule-save"]').attributes('disabled')).toBeUndefined();
+    await wrapper.find('[data-testid="quota-rule-save"]').trigger('click');
+    await flushPromises();
+    expect(mockApi.putQuotaRule).toHaveBeenCalledWith(
+      expect.objectContaining({ scopeType: 'VIRTUAL_KEY', scopeId: 'k1' }),
     );
   });
 
