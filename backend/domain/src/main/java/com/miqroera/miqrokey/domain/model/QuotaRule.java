@@ -6,12 +6,12 @@ import java.util.UUID;
 /**
  * A usage quota plan (V23, {@code quota_rules}): limit of a metric (TOKENS |
  * REQUESTS | COST) per UTC period (DAILY | WEEKLY | MONTHLY | YEARLY) for one
- * scope (USER | PROJECT), with a warn-threshold percentage and an exceeded
- * action: ALERT (default — the rule only reports its watermark) or REJECT (an
- * exceeded rule blocks the covered user/project at the gateway with 429 until
- * the window resets or the limit is raised; #684/ADR-0020). The current-period
- * watermark is computed at read time from usage events, so the table stores
- * only the plan.
+ * scope (USER | PROJECT | VIRTUAL_KEY, the last added by ADR-0029), with a
+ * warn-threshold percentage and an exceeded action: ALERT (default — the rule
+ * only reports its watermark) or REJECT (an exceeded rule blocks the covered
+ * user/project/key at the gateway with 429 until the window resets or the limit
+ * is raised; #684/ADR-0020). The current-period watermark is computed at read
+ * time from usage events, so the table stores only the plan.
  */
 public record QuotaRule(UUID id, UUID tenantId, QuotaScopeType scopeType, UUID scopeId, QuotaMetric metric,
         QuotaPeriod period, QuotaAction action, long limitValue, int warnPercent, QuotaRuleStatus status,

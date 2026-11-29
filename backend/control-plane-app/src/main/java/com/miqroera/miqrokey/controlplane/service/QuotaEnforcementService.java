@@ -1,6 +1,7 @@
 package com.miqroera.miqrokey.controlplane.service;
 
 import com.miqroera.miqrokey.domain.model.QuotaRule;
+import com.miqroera.miqrokey.domain.model.QuotaScopeType;
 import com.miqroera.miqrokey.domain.repository.QuotaRuleRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -60,6 +62,15 @@ import java.util.stream.Collectors;
  * current limit, and lets go once the admin raises the limit above it. That
  * reading is refreshed on every cycle the rule stays exceeded, so it cannot
  * decay into a stale lower bound that makes a later raise read as a recovery.
+ * </p>
+ *
+ * <p>
+ * VIRTUAL_KEY-scope rules (ADR-0029 D7) whose key is not currently routable are
+ * skipped: they produce no verdict, and because the verdict table is replaced
+ * wholesale any row they recorded earlier is dropped and the snapshot refresh
+ * is published. The routability predicate is deliberately the gateway's own —
+ * ACTIVE owner, unexpired key, and (ACTIVE or ROTATING inside its grace window)
+ * — not a simplification of it; see {@link #routableVirtualKeyIds(Instant)}.
  * </p>
  */
 @Service
@@ -103,7 +114,31 @@ public class QuotaEnforcementService {
         Instant now = Instant.now();
         Map<UUID, RecordedBlock> recorded = recordedBlocks();
         List<BlockedRule> exceeded = new ArrayList<>();
+        Set<UUID> routableKeyIds = null;
+        boolean routabilityKnown = true;
         for (QuotaRule rule : rules) {
+            if (rule.scopeType() == QuotaScopeType.VIRTUAL_KEY) {
+                if (routabilityKnown && routableKeyIds == null) {
+                    try {
+                        routableKeyIds = routableVirtualKeyIds(now);
+                    } catch (RuntimeException e) {
+                        // A failed lookup must not abort the whole cycle (USER/PROJECT
+                        // rules still need evaluating). Without the answer, evaluate the
+                        // key rules normally instead of skipping them: skipping on a
+                        // transient failure would drop every key-scope verdict. The
+                        // per-rule watermark catch below still holds a verdict that
+                        // cannot be derived.
+                        routabilityKnown = false;
+                        LOG.warn("Could not determine routable virtual keys; evaluating VIRTUAL_KEY rules without "
+                                + "the ADR-0029 D7 skip this cycle", e);
+                    }
+                }
+                if (routabilityKnown && !routableKeyIds.contains(rule.scopeId())) {
+                    LOG.info("Quota rule {} targets virtual key {} which is not currently routable; skipping it and "
+                            + "dropping any recorded verdict (ADR-0029 D7)", rule.id(), rule.scopeId());
+                    continue;
+                }
+            }
             RecordedBlock previous = recorded.get(rule.id());
             boolean derived = true;
             try {
@@ -242,6 +277,38 @@ public class QuotaEnforcementService {
         // reading is not, so an equals() here would rewrite the row every cycle.
         return blocked.observedUsed() != null
                 && (previous.observedUsed() == null || previous.observedUsed().compareTo(blocked.observedUsed()) != 0);
+    }
+
+    /**
+     * The virtual keys the gateway can currently route a request for, i.e. the
+     * exact predicate of {@code JdbcRouteSnapshotLoader.loadKeys} plus the
+     * request-time expiry check in {@code VirtualKeyResolver} (ADR-0029 D7):
+     *
+     * <ul>
+     * <li>the owning user is {@code ACTIVE} (the loader INNER JOINs users),</li>
+     * <li>the key is not expired — {@code expires_at} NULL or strictly after
+     * {@code now}; the boundary is inclusive on the expiry side, matching
+     * {@code KeyRecord.expiredAt},</li>
+     * <li>the key is {@code ACTIVE}, or {@code ROTATING} inside its grace window
+     * ({@code revoked_at > now}).</li>
+     * </ul>
+     *
+     * <p>
+     * Not simplified to {@code status != ACTIVE}: that would lift a ROTATING key's
+     * block while it can still serve traffic, and would keep blocking an expired
+     * ACTIVE key that cannot.
+     * </p>
+     */
+    private Set<UUID> routableVirtualKeyIds(Instant now) {
+        List<UUID> ids = jdbc.query("""
+                SELECT vk.id
+                  FROM virtual_keys vk
+                  JOIN users u ON u.id = vk.user_id AND u.tenant_id = vk.tenant_id
+                 WHERE u.status = 'ACTIVE'
+                   AND (vk.expires_at IS NULL OR vk.expires_at > :now)
+                   AND (vk.status = 'ACTIVE' OR (vk.status = 'ROTATING' AND vk.revoked_at > :now))
+                """, new MapSqlParameterSource("now", Timestamp.from(now)), (rs, rowNum) -> (UUID) rs.getObject("id"));
+        return Set.copyOf(ids);
     }
 
     private static Map<UUID, Verdict> verdicts(java.util.stream.Stream<Verdict> verdicts) {

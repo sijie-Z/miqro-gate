@@ -1,7 +1,7 @@
 # ADR-0029：Key 级配额（给单把 Key 一道可审计的上限）
 
 - 日期：2026-11-29
-- 状态：**Proposed（待所有者拍板）**——本文只给出设计与迁移计划；**拍板前不实现**。
+- 状态：**Accepted（2026-11-29，所有者采纳）**。
 - 效力：扩展配额规则的作用域。不改变「默认不限流、不因预算阻断」的默认值（[ADR-0020](0020-quota-soft-landing.md) 仍然成立：只有显式标记 `REJECT` 的规则才阻断）。
 - 关联：ADR-0020（软着陆与 `REJECT` 语义）、V23 / V59（`quota_rules` / `quota_enforcement`）、[ADR-0018](0018-single-key-multi-project.md)（Key×项目多绑定）、`docs/api-contract.md` §5.19（配额契约）与 §4.7（自助可见性）、`docs/database-schema.md` §`quota_rules` / §`quota_enforcement`。
 
@@ -232,7 +232,7 @@
 
 ## 4. 迁移计划（未来实施轮，按顺序）
 
-> 本文是 Proposed，以下步骤**都没有执行**。
+> ADR-0029 已采纳（2026-11-29）。第 1 轮（V85 + 控制面评估 + 快照/网关）已在实施分支实现；第 4、5 步仍待后续轮次。
 
 ### 第 1 步：V85 schema
 

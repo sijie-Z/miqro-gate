@@ -82,29 +82,49 @@ public final class JdbcRouteSnapshotLoader {
         QuotaEnforcement enforcement = loadQuotaEnforcement();
         return new RouteSnapshot(version, loadedAt, keys, bindings, credentials, models, grantModels, upstreamModels,
                 productIds.productCodes(), productIds.providerIds(), consumers, mcpServices, retention,
-                unattributedPolicies, enforcement.users(), enforcement.projects());
+                unattributedPolicies, enforcement.users(), enforcement.projects(), enforcement.keys());
     }
 
     /**
      * Exceeded REJECT quota-rule verdicts per scope (#684, {@code
      * quota_enforcement}): the control-plane evaluator replaces the rows each
      * cycle, so the snapshot only ever carries the current block list — mapped to
-     * the earliest window end among the rules blocking that scope (the moment the
-     * verdict can lift on its own; feeds the 429's Retry-After).
+     * the latest window end among the rules blocking that scope (the moment the
+     * verdict can finally lift; ADR-0029 D2 corrected V59's earliest-wins merge).
+     *
+     * <p>
+     * Scope dispatch is three-way on purpose: any unknown {@code scope_type} is
+     * logged and skipped. The previous binary dispatch sent every non-USER value
+     * into the projects map, which would have read VIRTUAL_KEY rows as project
+     * blocks (ADR-0029 §4 step 3).
+     * </p>
      */
     private QuotaEnforcement loadQuotaEnforcement() {
-        Map<UUID, Instant> users = new java.util.HashMap<>();
-        Map<UUID, Instant> projects = new java.util.HashMap<>();
+        Map<UUID, Instant> users = new HashMap<>();
+        Map<UUID, Instant> projects = new HashMap<>();
+        Map<UUID, Instant> keys = new HashMap<>();
         jdbc.query("SELECT scope_type, scope_id, window_end FROM quota_enforcement", rs -> {
+            String scopeType = rs.getString("scope_type");
             UUID scopeId = (UUID) rs.getObject("scope_id");
             Instant until = rs.getObject("window_end", java.time.OffsetDateTime.class).toInstant();
-            Map<UUID, Instant> target = "USER".equals(rs.getString("scope_type")) ? users : projects;
-            target.merge(scopeId, until, (a, b) -> a.isBefore(b) ? a : b);
+            Map<UUID, Instant> target = switch (scopeType) {
+                case "USER" -> users;
+                case "PROJECT" -> projects;
+                case "VIRTUAL_KEY" -> keys;
+                default -> {
+                    log.warn("quota_enforcement row has unknown scope_type '{}' (scope {}); skipping it", scopeType,
+                            scopeId);
+                    yield null;
+                }
+            };
+            if (target != null) {
+                target.merge(scopeId, until, (a, b) -> a.isAfter(b) ? a : b);
+            }
         });
-        return new QuotaEnforcement(Map.copyOf(users), Map.copyOf(projects));
+        return new QuotaEnforcement(Map.copyOf(users), Map.copyOf(projects), Map.copyOf(keys));
     }
 
-    private record QuotaEnforcement(Map<UUID, Instant> users, Map<UUID, Instant> projects) {
+    private record QuotaEnforcement(Map<UUID, Instant> users, Map<UUID, Instant> projects, Map<UUID, Instant> keys) {
     }
 
     /**

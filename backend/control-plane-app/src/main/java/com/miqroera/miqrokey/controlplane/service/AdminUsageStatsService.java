@@ -159,12 +159,20 @@ public class AdminUsageStatsService {
      * verdict on what the gateway actually counted, so the booking ledger (#709)
      * must not move it. Reporting stays on the adjusted reading.
      * </p>
+     *
+     * <p>
+     * {@code virtualKeyId} is the VIRTUAL_KEY-scope dimension (ADR-0029 D6): it is
+     * passed straight into {@link UsageStatsRepository.UsageFilter}'s
+     * {@code virtualKeyIds} set, so a key's watermark is that key's usage summed
+     * over all of its bound projects (ADR-0018). USER/PROJECT scopes pass null.
+     * </p>
      */
     public UsageSummary summaryObservedUncapped(UUID tenantId, String groupBy, Instant from, Instant to, UUID userId,
-            UUID projectId) {
+            UUID projectId, UUID virtualKeyId) {
         UsageStatsRepository.GroupBy dimension = UsageStatsService.parseGroupBy(groupBy);
-        UsageStatsRepository.UsageFilter filter = new UsageStatsRepository.UsageFilter(tenantId, null, userId,
-                projectId, null, null, null, null, null, null, from, to);
+        UsageStatsRepository.UsageFilter filter = new UsageStatsRepository.UsageFilter(tenantId,
+                virtualKeyId == null ? null : Set.of(virtualKeyId), userId, projectId, null, null, null, null, null,
+                null, from, to);
         List<UsageAggRow> usageRows = usageStatsRepository.aggregateObservedUsage(dimension, filter);
         List<HitAggRow> hitRows = usageStatsRepository.aggregateHits(dimension, filter);
         return UsageStatsAggregator.aggregate(dimension.name().toLowerCase(), usageRows, hitRows);

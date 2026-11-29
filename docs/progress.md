@@ -1,5 +1,14 @@
 # 开发进度
 
+## 会话交接点 2026-11-29（ADR-0029 第 1 轮：V85 + 控制面评估 + 快照/网关，必须同版）
+
+- **形态**：实现轮（ADR-0029 §4 第 1–3 步一次做完）。分支 `feat/adr-0029-key-quota-core`（基于 `develop 927a2c51`）。本地提交，**未 push、未开 PR**。
+- **范围**：V85 只把 `quota_rules` / `quota_enforcement` 两处 `scope_type` CHECK 扩到 `('USER','PROJECT','VIRTUAL_KEY')`（真实约束名从迁移后 schema 读回；V59 等 V1–V84 未改）；`QuotaScopeType` 增 `VIRTUAL_KEY`；`AdminQuotaRuleService.requireScope/scopeInfo` 改穷举分派（Key 存在且同租户，视图显示 Key 名/display prefix）；`summaryObservedUncapped` 增 Key 维度（保持 observed + 不封顶语义，经 `UsageFilter.virtualKeyIds`）；`QuotaWatermarks` 两个三元表达式改为穷举 switch 表达式（`ScopeFilter`，未来枚举新增即编译失败）；评估器按「属主 ACTIVE 且 Key 未过期且（ACTIVE 或宽限期内 ROTATING）」跳过不可路由 Key，已有判定行随判定集整体替换被清除并发布刷新；加载器改 USER/PROJECT/VIRTUAL_KEY 三分派、未知作用域告警跳过、同作用域合并 `min → max`；`RouteSnapshot` 增 keys map 与 `quotaBlockedKeyUntil`，`equals/hashCode` 补齐三个 quota map；`QuotaGate` 三层取最晚并指名作用域，`Retry-After` 仍受 90 秒下限约束。
+- **验证**：V85 迁移 3 例、`QuotaVirtualKeyScopeIntegrationTest` 10 例、`QuotaSnapshotScopeDispatchIntegrationTest` 2 例、新增单测（`RouteSnapshotQuotaMapsEqualsTest` 2、`JdbcRouteSnapshotLoaderQuotaScopeTest` 1、`QuotaGateMultiScopeTest` 4、`AdminQuotaRuleServiceScopeTest` 2、水位单元/既有配额单测 23）全绿；`domain` 169、`persistence-postgres` 168（5 skipped）、`route-snapshot` 11、`gateway-app` 全量 549（0 失败/0 错误）`BUILD SUCCESS`；`spotless:check` 与 `check-adr-index.py` 通过，OpenAPI breaking check 仅 enum 新增、`no breaking`。control-plane 全模块**单测** 551 例 0 失败；完整 `-Pintegration verify` 本地未跑完（`-DforkCount=0` 触发 JVM 原生内存 OOM、崩溃前无测试失败；默认 fork/`-Xmx2g` 跑到 29 个测试类 0 失败后为控制时长停止），由 CI backend-integration 全量覆盖；对抗评审见下。
+- **红证**：① `QuotaWatermarks` 改回三元 → Key 口径用例失败（`expected: 0L but was: 1L`，租户 10000 被当成 Key 用量）；② 加载器改回二分 → Key 行进入 projects、`quotaBlockedKeyUntil` 为 null（`expected: … but was: null`）；③ 合并改回 `min` → DAILY+MONTHLY 用例取到较早者（`expected: 15:46… but was: 13:56…`）。均恢复后全绿。
+- **评审**：`.scratch/reports/adr-0029-r1-review.md`——全新上下文对抗评审 **APPROVE**、0 blocker、0 major、14 minor；其中 12 条已关闭（穷举 switch 表达式、宽限期外用例、name 回退用例、索引断言、UTC 午夜抖动、文档措辞等），2 条保留为既有缺口/时间源差异（`RouteSnapshot` 另三张非 quota map 未进 equals；评估器 Java 时钟 vs 加载器 DB now()）。增量复审 `a7f92f16` 同样 APPROVE、无新 blocker。报告 `.scratch/reports/adr-0029-r1-report.md`。
+- **未做**：管理 API 的 Key 选择器、前端与 OpenAPI/生成类型重生成（第 4 步，下一轮）；Key 级默认预算/豁免/轮换复制（ADR §5）；handover 手册中残留的 earliest 表述（第 5 步）。`RouteSnapshot.equals/hashCode` 仍不覆盖 consumers/MCP/unattributed 三张地图（本轮按任务书只补三个 quota map，报告已说明）。
+
 ## 会话交接点 2026-11-29（Virtual Key 风险清单：管理员只读视图）
 
 - **形态**：实现轮（#1377 的只读子集），分支 `feat/virtual-key-risk-inventory`（基于 `develop 0646b435`）。本地提交，**未 push、未开 PR**。
