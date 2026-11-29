@@ -1,5 +1,14 @@
 # 开发进度
 
+## 会话交接点 2026-11-30（ADR-0029 第 4 步：管理 API 与前端，用户可见自己 Key 的规则）
+
+- **形态**：实现轮（ADR-0029 §4 第 4 步）。分支 `feat/adr-0029-admin-ui`（基于 `develop 73c90fd9`）。本地提交，**未 push、未开 PR**。
+- **范围**：后端只改 `AdminQuotaRuleService.listForUser`——在既有 USER 规则之外追加「调用者自己名下 Key」的 VIRTUAL_KEY 规则（先取 `virtualKeyRepository.findAllByTenantIdAndUserId` 的 Key id 集合，再按 `scopeType == VIRTUAL_KEY && scopeId ∈ 集合` 过滤；其他用户、项目、他人 Key 的规则仍绝不返回），Javadoc 同步；`requireScope` 的 VIRTUAL_KEY 分支与 `scopeInfo` 的 Key 名回退为第 1 轮既有实现，未改。前端 `QuotaScopeType` 手写联合类型加 `VIRTUAL_KEY`；`NextQuotaRulesView.vue` 作用域加「单把 Key」，两级选择（先选用户，再调 `GET /api/v1/admin-api/virtual-keys?userId=` 取该用户 Key），切换用户清空已选 Key、未选 Key 不可提交（按钮禁用 + `save()` 兜底）；编辑既有 Key 规则时把原 Key 作为合成选项保留（没有 key→owner 反查端点）以便原样重提；列表作用域列继续只渲染后端 `scopeName`/`scopeTag`。自助页 `NextUsageView` 的「我的配额」为 VIRTUAL_KEY 行标注 Key 名（空名回退 display prefix，再回退「你的一把 Key」）。
+- **验证**：后端 `AdminQuotaRuleApiIntegrationTest` 16/16、`MeQuotaApiIntegrationTest` 3/3 全绿（Testcontainers PostgreSQL 17.6，Flyway 85 个迁移）；前端全量 88 文件 815 例全绿，`typecheck` / `lint` exit 0。OpenAPI 基线由 `OpenApiSpecIntegrationTest` 重新生成（本地 `-DforkCount=0` 时测试 cwd 为 `backend`，fresh spec 落在 `backend/target/openapi-spec.json`），`check-openapi-breaking.py` 仅报 7 条 `VIRTUAL_KEY` enum 新增、`no breaking OpenAPI changes`；`check-openapi-schema-names.py` 通过；`frontend/src/types/generated.ts` 由 `npm run gen:types` 重建（仅两处 `scopeType` 枚举）。
+- **红证**：① `listForUser` 改回只筛 USER → `MeQuotaApiIntegrationTest.userSeesOwnKeyRulesOnly` 失败（`Expected size: 2 but was: 1`，只剩 USER 行）；② 作用域选项改回 USER/PROJECT 二分 → `NextQuotaRulesView.spec.ts` 两条 Key 用例失败（`TypeError: Cannot read properties of undefined (reading 'trigger')`）。均恢复后重新全绿。
+- **评审**：`.scratch/reports/adr-0029-r2-review.md`——全新上下文对抗评审首轮 **APPROVE WITH MINORS**（0 blocker / 0 major；4 minor：注释漂移、切换用户瞬间旧 Key 列表、文案口径、外租户 Key 的防御性用例），已在 `525107e5` 关闭 M1/M3/M4 并实质关闭 M2；增量复审 **APPROVE WITH MINORS**、无新 blocker，仅余一个装饰性 `keysLoading` nit（不影响功能，未再开一轮）。
+- **未做**：管理端「作用域已失效」标记（ADR-0029 D7 仍未实现）；默认 Key 预算/豁免/轮换复制（ADR §5）；push/PR。
+
 ## 会话交接点 2026-11-29（ADR-0029 第 1 轮：V85 + 控制面评估 + 快照/网关，必须同版）
 
 - **形态**：实现轮（ADR-0029 §4 第 1–3 步一次做完）。分支 `feat/adr-0029-key-quota-core`（基于 `develop 927a2c51`）。本地提交，**未 push、未开 PR**。

@@ -360,9 +360,9 @@
 
 ### 4.7 我的配额 `GET /api/v1/me/quota-rules`（F04）
 
-用户自助配额可见性：调用者名下的 **USER 作用域**配额规则 + 当前窗口实时水位（只读）。管理员设置的规则（含默认配额模板自动复制）对用户透明展示；停用规则仍可见。
+用户自助配额可见性：调用者名下的 **USER 作用域**配额规则，以及**自己名下 Virtual Key 的 VIRTUAL_KEY 作用域**配额规则（ADR-0029 §4 第 4 步；被 Key 规则拦住的用户必须先能看到这条规则）+ 当前窗口实时水位（只读）。管理员设置的规则（含默认配额模板自动复制）对用户透明展示；停用规则仍可见。
 
-- 响应 = `QuotaRuleView[]`（同 `5.19` 管理端视图字段：metric/period/limitValue/warnPercent/status/used/usedPct/level/windowFrom/windowTo 等；COST 规则同样带 `pricingStatus`/`unpriced`——见 `5.19` 的定价口径）——仅含 `scopeId == 当前用户` 的行，其他人/项目规则绝不出现。
+- 响应 = `QuotaRuleView[]`（同 `5.19` 管理端视图字段：metric/period/limitValue/warnPercent/status/used/usedPct/level/windowFrom/windowTo 等；COST 规则同样带 `pricingStatus`/`unpriced`——见 `5.19` 的定价口径）——仅含 `scopeId == 当前用户`（USER）或 `scopeId ∈ 当前用户名下 Key`（VIRTUAL_KEY）的行，其他人、项目、他人 Key 的规则绝不出现。Key 规则的 `scopeName` 为 Key 名（未命名时回退 display prefix）。
 - 口径与审计同 `5.19`（水位读时计算、NORMAL/WARNING/EXCEEDED）；本端点不触发审计（只读）。
 - 会话鉴权（任意角色，含普通用户）；匿名 `401`。无规则时返回空数组。
 
@@ -1080,7 +1080,8 @@ MCP Server 注册、手动上下线与健康检查（对齐腾讯「MCP 上下�
 | `DELETE /api/v1/admin/quota-rules/{id}` | 删除规则（`404 QUOTA_RULE_NOT_FOUND`）。**I21 删除前置依赖检查**：仍被 `QUOTA_THRESHOLD` 告警规则引用的规则返回 `409 RESOURCE_IN_USE` + problem 体附 `dependencies: [{type:"ALERT_RULE", id, name, detail:"已启用\|已停用"}]`；先删除或改配这些规则后再删。该引用藏在 `alert_rules.scope_json->>'quotaRuleId'`（jsonb，无外键），原有「经 FK 梳理无引用面」的结论对它不适用 |
 
 - 请求体 `{ "scopeType": USER\|PROJECT\|VIRTUAL_KEY, "scopeId", "metric": TOKENS\|REQUESTS\|COST, "period": DAILY\|WEEKLY\|MONTHLY\|YEARLY, "limitValue"（正整数；COST 口径为整数 CNY）, "warnPercent"?（1–99，默认 80）, "status"?（默认 ACTIVE）, "action"?（ALERT\|REJECT，默认 ALERT）}`；scope 不存在 → `404 SCOPE_NOT_FOUND`（防枚举）。COST 指标与 YEARLY 周期为 #683 增（对标腾讯配额管理）；`action` 为 #684 增（ADR-0020）；`VIRTUAL_KEY` 为 ADR-0029 增。
-- **VIRTUAL_KEY 作用域（ADR-0029）**：`scopeId` 为 `virtual_keys.id`，仍只由系统管理员创建（`AdminQuotaRuleController` 为 SYSTEM_ADMIN-only）。水位是该 Key 在**所有绑定项目**上的用量之和（ADR-0018 的 key×project 多绑定不拆分这个数），TOKENS/REQUESTS/COST 口径与其他作用域一致。规则按 key id 定向：轮换产生的新 Key **不继承**旧 Key 的规则；普通用户自助新建 Key 也不会自动带规则（ADR-0029 D5/D9）。Key 级配额约束的是**一把 Key 的用量**，是失控客户端的护栏，不是防有意绕过用户的安全边界——要约束一个人请用 USER 级规则。当前不可路由的 Key（吊销/停用/已过期/宽限期外/属主停用）不产生新的 429 判定，规则保留；管理端「作用域已失效」标记属第 4 步，本轮尚未实现（D7）。
+- **VIRTUAL_KEY 作用域（ADR-0029）**：`scopeId` 为 `virtual_keys.id`，仍只由系统管理员创建（`AdminQuotaRuleController` 为 SYSTEM_ADMIN-only）。水位是该 Key 在**所有绑定项目**上的用量之和（ADR-0018 的 key×project 多绑定不拆分这个数），TOKENS/REQUESTS/COST 口径与其他作用域一致。规则按 key id 定向：轮换产生的新 Key **不继承**旧 Key 的规则；普通用户自助新建 Key 也不会自动带规则（ADR-0029 D5/D9）。Key 级配额约束的是**一把 Key 的用量**，是失控客户端的护栏，不是防有意绕过用户的安全边界——要约束一个人请用 USER 级规则。当前不可路由的 Key（吊销/停用/已过期/宽限期外/属主停用）不产生新的 429 判定，规则保留；管理端「作用域已失效」标记尚未实现（D7）。
+- **管理端「单把 Key」选择器（ADR-0029 §4 第 4 步）**：前端配额页选 `VIRTUAL_KEY` 时是**两级选择**——先选用户（复用 `GET /api/v1/admin/users`），再选该用户的 Key（`GET /api/v1/admin-api/virtual-keys?userId=`，SYSTEM_ADMIN 门户会话可直连）。切换用户会清空已选 Key；未选 Key 时不可提交。列表的作用域列只渲染后端返回的 `scopeName`/`scopeTag`（Key 名 / display prefix），前端不自行拼接。
 - **水位口径（读时计算，非预聚合）**：TOKENS = 当期窗口 usage 事件全部 token（input+output+cacheRead+cacheCreation，与个人用量 TotalTokens 同口径）；REQUESTS = 当期到达上游的请求数（缓存命中不达上游、不计入，与腾讯「不计入缓存命中」档语义一致）；COST = 当期窗口按价格快照估算的上游实付（与成本报表同口径，缺价记 0）。窗口为 UTC 切片：DAILY=当日 / WEEKLY=周一起 / MONTHLY=当月（与月度预算同约定）/ YEARLY=自然年（1 月 1 日起）。水位计算走内部无上限窗口路径，不受公开查询 93 天窗口约束。
 - `level`：`NORMAL` → `WARNING`（≥ warnPercent）→ `NEAR_LIMIT`（≥ 90%，固定提示档，对标腾讯「即将超限」）→ `EXCEEDED`（≥ 100%），按严重度判定。
 - **COST 水位的定价口径（#943 / ADR-0028 D5）**：`used` 是**已定价部分之和**——窗口内若有用量在发生时没有生效价目，它对 `used` 的贡献是 0。为免「未定价的窗口」与「确实没花钱」读成同一个数，**COST 规则**的响应额外带 `pricingStatus`（`COMPLETE`/`PARTIAL`/`UNAVAILABLE`）与 `unpriced`（同 `usage/summary` 的 `PricingGap`：`unpricedEvents`/`unavailableEvents`/`unpricedHitEvents`、各维度 token 数，以及 ADR-0028 的 `unpricedWebSearchCalls`/`unpricedWebFetchCalls`/`unknownToolCalls`）——字段名与口径都取自用量 API（#766），两页对同一个窗口的说法因此一致；`pricingStatus != COMPLETE` 时 `used` 是**下界**，管理端配额页与「我的配额」都在数字旁标「未定价」（hover 说明缺口）。TOKENS/REQUESTS 规则的这两个字段为 `null`：token 与请求数与定价无关。**执法语义不变**——`level`/`EXCEEDED` 仍只按 `used` 判定，「未定价窗口该不该拒绝 `REJECT` 规则」属 #943 待决问题②，本版未动。
