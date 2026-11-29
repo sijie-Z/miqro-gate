@@ -76,23 +76,20 @@ public class AdminQuotaRuleService {
     }
 
     /**
-     * Rules that apply to the given user — the self-service visibility slice of
-     * the admin list (F04): the plans set on their own account plus, since
-     * ADR-0029 §4 step 4, the VIRTUAL_KEY-scope plans on keys they own (a key
-     * rule the user cannot see would 429 them with no visible reason). Watermarks
-     * and all; never another user's, another project's or another tenant key's
-     * rules.
+     * Rules that apply to the given user — the self-service visibility slice of the
+     * admin list (F04): the plans set on their own account plus, since ADR-0029 §4
+     * step 4, the VIRTUAL_KEY-scope plans on keys they own (a key rule the user
+     * cannot see would 429 them with no visible reason). Watermarks and all; never
+     * another user's, another project's or another tenant key's rules.
      */
     public List<QuotaRuleView> listForUser(UUID tenantId, UUID userId) {
         Set<UUID> ownKeyIds = virtualKeyRepository.findAllByTenantIdAndUserId(tenantId, userId).stream()
                 .map(VirtualKey::id).collect(Collectors.toSet());
-        return quotaRuleRepository.findAllByTenant(tenantId).stream()
-                .filter(rule -> switch (rule.scopeType()) {
-                    case USER -> rule.scopeId().equals(userId);
-                    case VIRTUAL_KEY -> ownKeyIds.contains(rule.scopeId());
-                    case PROJECT -> false;
-                })
-                .map(rule -> view(tenantId, rule)).toList();
+        return quotaRuleRepository.findAllByTenant(tenantId).stream().filter(rule -> switch (rule.scopeType()) {
+            case USER -> rule.scopeId().equals(userId);
+            case VIRTUAL_KEY -> ownKeyIds.contains(rule.scopeId());
+            case PROJECT -> false;
+        }).map(rule -> view(tenantId, rule)).toList();
     }
 
     /**

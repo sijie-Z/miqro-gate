@@ -12,8 +12,9 @@ import java.util.List;
 
 /**
  * Self-service quota visibility (F04): the caller's own USER-scope quota rules
- * with their live watermarks — read-only, never another scope's rules. The
- * endpoint mirrors the admin quota-rules list for the single user slice.
+ * and the VIRTUAL_KEY-scope rules on keys they own (ADR-0029 §4 step 4), with
+ * their live watermarks — read-only, never another scope's rules. The endpoint
+ * mirrors the admin quota-rules list for the single user slice.
  */
 @RestController
 @RequestMapping("/api/v1/me/quota-rules")
@@ -28,7 +29,8 @@ public class MeQuotaController {
     }
 
     /**
-     * Quota plans set on the caller's own account, with current-window watermarks.
+     * Quota plans that apply to the caller (their account and their keys), with
+     * current-window watermarks.
      */
     @GetMapping
     public List<QuotaRuleView> listMine() {

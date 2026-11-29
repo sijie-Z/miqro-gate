@@ -232,6 +232,10 @@ function onScopeTypeChange() {
 function onKeyOwnerChange() {
   form.value.scopeId = '';
   editScopeLabel.value = null;
+  // Drop the previous owner's list immediately: it must not be clickable or
+  // shown as this owner's while the new request is in flight.
+  userKeys.value = [];
+  keysError.value = '';
   void loadUserKeys();
 }
 
@@ -728,7 +732,7 @@ onMounted(load);
         :loading="loading"
         row-key="id"
         empty-title="暂无配额规则"
-        empty-description="先为用户或项目设置用量限额；「超限拒绝」规则达到 100% 后自动拒绝请求。"
+        empty-description="先为用户、项目或单把 Key 设置用量限额；「超限拒绝」规则达到 100% 后自动拒绝请求。"
         data-testid="quota-rules-table"
         :error="loadError"
         @retry="load"

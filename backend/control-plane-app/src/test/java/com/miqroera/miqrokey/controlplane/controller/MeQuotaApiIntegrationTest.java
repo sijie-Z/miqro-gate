@@ -35,9 +35,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Self-service quota visibility (F04): the caller sees exactly the USER-scope
- * plans set on their own account with live watermarks — never another user's or
- * project's rules. Watermark arithmetic itself is the shared admin view path
- * already covered by AdminQuotaRuleApiIntegrationTest.
+ * plans set on their own account plus the VIRTUAL_KEY-scope plans on keys they
+ * own (ADR-0029 §4 step 4), with live watermarks — never another user's,
+ * another user's key, or a project's rules. Watermark arithmetic itself is the
+ * shared admin view path already covered by AdminQuotaRuleApiIntegrationTest.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
@@ -157,10 +158,22 @@ class MeQuotaApiIntegrationTest {
         putRule("VIRTUAL_KEY", otherKey, "TOKENS", "DAILY", 500, 80).andExpect(status().isOk());
         putRule("PROJECT", chain.projectId, "REQUESTS", "DAILY", 100, 80).andExpect(status().isOk());
 
+        // A rule whose scope_id resolves to no key of this tenant (a foreign key id
+        // is indistinguishable from a missing one) can only arise by direct DB write
+        // today; it must still not leak into any user's self-service slice.
+        UUID strayScopeId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO quota_rules
+                    (id, tenant_id, scope_type, scope_id, metric, period, limit_value, warn_percent, status,
+                     created_by, version, created_at, updated_at, action)
+                VALUES (:id, :tenantId, 'VIRTUAL_KEY', :scopeId, 'TOKENS', 'WEEKLY', 999, 80, 'ACTIVE', :adminId,
+                        0, now(), now(), 'ALERT')
+                """, new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", tenantId())
+                .addValue("scopeId", strayScopeId).addValue("adminId", adminUserId));
+
         MvcResult mine = mockMvc.perform(get("/api/v1/me/quota-rules").cookie(regularSession))
                 .andExpect(status().isOk()).andReturn();
-        java.util.List<?> items = objectMapper.readValue(mine.getResponse().getContentAsString(),
-                java.util.List.class);
+        java.util.List<?> items = objectMapper.readValue(mine.getResponse().getContentAsString(), java.util.List.class);
 
         // Exactly the USER rule on the caller plus the VIRTUAL_KEY rule on the key
         // the caller owns; the other user's key rule and the project rule must not
@@ -174,6 +187,7 @@ class MeQuotaApiIntegrationTest {
         assertThat(keyRule.get("scopeName")).isEqualTo("regular-key");
         assertThat(items).noneMatch(item -> otherKey.toString().equals(((Map<?, ?>) item).get("scopeId")));
         assertThat(items).noneMatch(item -> chain.projectId.toString().equals(((Map<?, ?>) item).get("scopeId")));
+        assertThat(items).noneMatch(item -> strayScopeId.toString().equals(((Map<?, ?>) item).get("scopeId")));
     }
 
     @Test
@@ -195,7 +209,9 @@ class MeQuotaApiIntegrationTest {
     private record KeyScopeFixture(UUID projectId, UUID grantId, UUID credentialId) {
     }
 
-    /** Minimal provider → project → grant chain so virtual_keys rows are FK-legal. */
+    /**
+     * Minimal provider → project → grant chain so virtual_keys rows are FK-legal.
+     */
     private KeyScopeFixture seedKeyScopeChain() {
         UUID providerId = UUID.randomUUID();
         UUID productId = UUID.randomUUID();
@@ -234,13 +250,17 @@ class MeQuotaApiIntegrationTest {
                     (id, tenant_id, project_id, provider_product_id, upstream_credential_id, status, created_by,
                      version)
                 VALUES (:id, :tenantId, :projectId, :productId, :credentialId, 'ACTIVE', :adminId, 0)
-                """, new MapSqlParameterSource("id", grantId).addValue("tenantId", tenantId())
-                .addValue("projectId", projectId).addValue("productId", productId)
-                .addValue("credentialId", credentialId).addValue("adminId", adminUserId));
+                """,
+                new MapSqlParameterSource("id", grantId).addValue("tenantId", tenantId())
+                        .addValue("projectId", projectId).addValue("productId", productId)
+                        .addValue("credentialId", credentialId).addValue("adminId", adminUserId));
         return new KeyScopeFixture(projectId, grantId, credentialId);
     }
 
-    /** A key owned by {@code ownerId}; direct JDBC keeps the test focused on the list. */
+    /**
+     * A key owned by {@code ownerId}; direct JDBC keeps the test focused on the
+     * list.
+     */
     private UUID insertKey(KeyScopeFixture chain, UUID ownerId, String name) {
         UUID keyId = UUID.randomUUID();
         jdbc.update("""
@@ -249,10 +269,11 @@ class MeQuotaApiIntegrationTest {
                      grant_id, upstream_credential_id, purpose, name, cache_policy, status, created_at, version)
                 VALUES (:id, :tenantId, :publicId, decode('c0ffee', 'hex'), 'mk_self', 'Zq9X', :ownerId,
                         :projectId, :grantId, :credentialId, 'CLAUDE_CODE', :name, 'DISABLED', 'ACTIVE', now(), 0)
-                """, new MapSqlParameterSource("id", keyId).addValue("tenantId", tenantId())
-                .addValue("publicId", "pk-self-" + keyId).addValue("ownerId", ownerId)
-                .addValue("projectId", chain.projectId()).addValue("grantId", chain.grantId())
-                .addValue("credentialId", chain.credentialId()).addValue("name", name));
+                """,
+                new MapSqlParameterSource("id", keyId).addValue("tenantId", tenantId())
+                        .addValue("publicId", "pk-self-" + keyId).addValue("ownerId", ownerId)
+                        .addValue("projectId", chain.projectId()).addValue("grantId", chain.grantId())
+                        .addValue("credentialId", chain.credentialId()).addValue("name", name));
         return keyId;
     }
 

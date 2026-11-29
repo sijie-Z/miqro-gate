@@ -254,8 +254,7 @@ class AdminQuotaRuleApiIntegrationTest {
         String ruleId = (String) objectMapper.readValue(put.getResponse().getContentAsString(), Map.class).get("id");
 
         mockMvc.perform(get("/api/v1/admin/quota-rules").cookie(adminSession)).andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].id").value(ruleId))
-                .andExpect(jsonPath("$[0].scopeType").value("VIRTUAL_KEY"))
+                .andExpect(jsonPath("$[0].id").value(ruleId)).andExpect(jsonPath("$[0].scopeType").value("VIRTUAL_KEY"))
                 .andExpect(jsonPath("$[0].scopeName").value("claude-code-main"));
     }
 
@@ -269,8 +268,8 @@ class AdminQuotaRuleApiIntegrationTest {
         // indistinguishable from a missing one — no cross-tenant enumeration.
         fx.insertProviderCatalog();
         UUID foreignKeyId = fx.insertForeignTenantKey();
-        putQuota(quotaBody("VIRTUAL_KEY", foreignKeyId, "TOKENS", "DAILY", 100, 80))
-                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
+        putQuota(quotaBody("VIRTUAL_KEY", foreignKeyId, "TOKENS", "DAILY", 100, 80)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SCOPE_NOT_FOUND"));
     }
 
     @Test
@@ -614,8 +613,7 @@ class AdminQuotaRuleApiIntegrationTest {
             try {
                 // tenants is not part of the loop above (the bootstrap tenant must
                 // survive); only this fixture's own tenant row is removed here.
-                jdbc.update("DELETE FROM tenants WHERE id = :id",
-                        new MapSqlParameterSource("id", foreignTenantId));
+                jdbc.update("DELETE FROM tenants WHERE id = :id", new MapSqlParameterSource("id", foreignTenantId));
             } catch (Exception ignored) {
                 // A test that never seeded the foreign tenant leaves nothing to delete.
             }
@@ -690,9 +688,9 @@ class AdminQuotaRuleApiIntegrationTest {
         }
 
         /**
-         * A Virtual Key that belongs to another tenant, with its own FK chain
-         * (project / subscription / credential / grant) so the row is legal. Used to
-         * prove requireScope treats a foreign key exactly like a missing one.
+         * A Virtual Key that belongs to another tenant, with its own FK chain (project
+         * / subscription / credential / grant) so the row is legal. Used to prove
+         * requireScope treats a foreign key exactly like a missing one.
          */
         UUID insertForeignTenantKey() {
             UUID userId = UUID.randomUUID();

@@ -735,8 +735,8 @@ function formatTime(iso?: string | null): string {
         <div>
           <h2 class="ui-panel-title">我的配额</h2>
           <span class="ui-panel-sub"
-            >管理员为你设置的用户级限额；当前窗口用量实时计算。「超限拒绝」的规则达到 100%
-            后请求会被网关拒绝（429）。</span
+            >管理员为你设置的限额（用户级或单把 Key）；当前窗口用量实时计算。「超限拒绝」的规则达到
+            100% 后请求会被网关拒绝（429）。</span
           >
         </div>
       </div>
