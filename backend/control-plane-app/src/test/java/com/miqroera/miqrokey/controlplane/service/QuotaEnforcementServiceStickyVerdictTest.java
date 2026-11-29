@@ -286,7 +286,7 @@ class QuotaEnforcementServiceStickyVerdictTest {
     }
 
     @Test
-    @DisplayName("可路由性查询失败不得中断整轮：Key 规则照常评估，USER/PROJECT 也不被拖垮")
+    @DisplayName("可路由性查询失败不得中断整轮：Key 规则照常评估，不因 D7 查询失败被跳过")
     void routabilityLookupFailureDoesNotAbortTheCycle() throws Exception {
         QuotaRule keyRule = keyRule();
         Mockito.when(rules.findAllActiveReject()).thenReturn(List.of(keyRule));

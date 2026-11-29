@@ -8,6 +8,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import javax.sql.DataSource;
@@ -98,6 +99,10 @@ class V85QuotaScopeMigrationTest extends AbstractPostgresTest {
                  WHERE conrelid = 'quota_rules'::regclass AND contype = 'u' AND conname = 'uq_quota_rule'
                 """, new MapSqlParameterSource(), String.class);
         assertThat(unique).contains("tenant_id", "scope_type", "scope_id", "metric", "period");
+
+        // The migration must not touch the existing indexes either.
+        assertThat(indexNames("quota_rules")).contains("idx_quota_rule_scope");
+        assertThat(indexNames("quota_enforcement")).contains("idx_quota_enforcement_scope");
     }
 
     @Test
@@ -178,6 +183,11 @@ class V85QuotaScopeMigrationTest extends AbstractPostgresTest {
                 SELECT pg_get_constraintdef(oid) FROM pg_constraint
                  WHERE conrelid = CAST(:table AS regclass) AND conname = :constraint
                 """, new MapSqlParameterSource("table", table).addValue("constraint", constraint), String.class);
+    }
+
+    private List<String> indexNames(String table) {
+        return jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = :table",
+                Map.of("table", table), String.class);
     }
 
     private void insertRule(String schema, UUID tenant, UUID admin, UUID rule, String scopeType, UUID scopeId) {

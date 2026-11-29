@@ -43,24 +43,22 @@ class QuotaWatermarks {
 
     Watermark evaluate(UUID tenantId, QuotaRule rule) {
         AdminQuotaRuleService.Window window = AdminQuotaRuleService.window(rule.period());
-        // Exhaustive dispatch (ADR-0029 D6): the old pair of ternary expressions
-        // silently mapped every non-USER scope id to null, which would make a
-        // VIRTUAL_KEY rule watermark the whole tenant without a compile error.
-        UUID userId = null;
-        UUID projectId = null;
-        UUID virtualKeyId = null;
-        switch (rule.scopeType()) {
-            case USER -> userId = rule.scopeId();
-            case PROJECT -> projectId = rule.scopeId();
-            case VIRTUAL_KEY -> virtualKeyId = rule.scopeId();
-        }
+        // Exhaustive dispatch (ADR-0029 D6): a switch EXPRESSION makes a future
+        // QuotaScopeType constant a compile error here. The old pair of ternary
+        // expressions silently mapped every non-USER scope id to null, which would
+        // make a VIRTUAL_KEY rule watermark the whole tenant with no compile error.
+        ScopeFilter filter = switch (rule.scopeType()) {
+            case USER -> new ScopeFilter(rule.scopeId(), null, null);
+            case PROJECT -> new ScopeFilter(null, rule.scopeId(), null);
+            case VIRTUAL_KEY -> new ScopeFilter(null, null, rule.scopeId());
+        };
         // Uncapped variant (#683): a YEARLY window spans 365 days, beyond the
         // 93-day guard on the public usage API. Observed reading (#1002): a
         // watermark is a verdict on what the gateway measured, so a usage
         // adjustment booked afterwards must not raise or lower it — the ledger
         // (#709) belongs to the reporting/billing numbers, not to this one.
         UsageSummary summary = usageStatsService.summaryObservedUncapped(tenantId, "project", window.from(),
-                window.to(), userId, projectId, virtualKeyId);
+                window.to(), filter.userId(), filter.projectId(), filter.virtualKeyId());
         BigDecimal used = switch (rule.metric()) {
             // Upstream-only, like REQUESTS (requests.upstream()) and COST
             // (cost.upstreamPaid()): a coalesced waiter carries the leader's tokens but
@@ -107,6 +105,10 @@ class QuotaWatermarks {
 
     private static BigDecimal percentage(BigDecimal used, long limitValue) {
         return used.multiply(HUNDRED).divide(BigDecimal.valueOf(limitValue), 2, RoundingMode.HALF_UP);
+    }
+
+    /** Exactly one of the three scope dimensions is non-null. */
+    private record ScopeFilter(UUID userId, UUID projectId, UUID virtualKeyId) {
     }
 
     record Watermark(BigDecimal used, BigDecimal usedPct, String level, PricingStatus pricingStatus,

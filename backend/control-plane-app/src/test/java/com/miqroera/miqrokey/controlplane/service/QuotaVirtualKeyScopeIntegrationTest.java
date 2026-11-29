@@ -141,6 +141,20 @@ class QuotaVirtualKeyScopeIntegrationTest {
     }
 
     @Test
+    @DisplayName("宽限期已过的 ROTATING Key（revoked_at <= now）→ 不产生执行行")
+    void rotatingKeyOutsideGraceProducesNoVerdict() {
+        UUID rule = UUID.randomUUID();
+        UUID key = UUID.randomUUID();
+        insertKey(key, "ROTATING", Instant.now().minusSeconds(60), null, OWNER);
+        insertRejectRule(rule, key, 500L);
+        insertUsage(key, 1_000L);
+
+        quotaEnforcement.evaluate();
+
+        assertThat(blockedRows(rule)).as("加载器只取宽限期内的 ROTATING（revoked_at > now），宽限期外不可路由").isZero();
+    }
+
+    @Test
     @DisplayName("宽限期内但已过期的 ROTATING Key → 不产生执行行，且旧执行行被清除并发布刷新")
     void rotatingKeyExpiredInsideGraceProducesNoVerdictAndClearsRecordedRow() {
         UUID rule = UUID.randomUUID();
@@ -226,6 +240,21 @@ class QuotaVirtualKeyScopeIntegrationTest {
         assertThat(view.scopeId()).isEqualTo(key);
         assertThat(view.scopeName()).isEqualTo("claude-code-main");
         assertThat(view.scopeTag()).isEqualTo("mk_live_pre");
+    }
+
+    @Test
+    @DisplayName("Key 没有 name 时 scopeName 回退到 display prefix")
+    void adminScopeFallsBackToDisplayPrefixWithoutAName() {
+        UUID key = UUID.randomUUID();
+        insertKey(key, "ACTIVE", null, null, OWNER, null, "mk_noname_pre");
+
+        QuotaRuleView view = adminQuotaRules.put(
+                TENANT, ADMIN, new UpsertQuotaRuleRequest(QuotaScopeType.VIRTUAL_KEY, key, QuotaMetric.TOKENS,
+                        QuotaPeriod.DAILY, 500L, 80, QuotaRuleStatus.ACTIVE, QuotaAction.REJECT),
+                "adr0029-scope-noname");
+
+        assertThat(view.scopeName()).isEqualTo("mk_noname_pre");
+        assertThat(view.scopeTag()).isEqualTo("mk_noname_pre");
     }
 
     @Test
@@ -332,7 +361,7 @@ class QuotaVirtualKeyScopeIntegrationTest {
                     provider_product_id, model_id, cache_level, input_tokens, output_tokens, total_tokens,
                     latency_ms, upstream_status_code, is_complete, usage_missing, gateway_request_id, occurred_at)
                 VALUES (:id, :tenant, :requestId, :key, :project, :product, 'adr0029-model', 'UPSTREAM', :tokens, 0,
-                        :tokens, 42, 200, TRUE, FALSE, :gatewayId, now() - interval '1 minute')
+                        :tokens, 42, 200, TRUE, FALSE, :gatewayId, now())
                 """,
                 new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenant", TENANT)
                         .addValue("requestId", UUID.randomUUID().toString()).addValue("key", keyId)
