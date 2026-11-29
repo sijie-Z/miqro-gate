@@ -18,6 +18,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -71,12 +72,12 @@ class QuotaSnapshotScopeDispatchIntegrationTest {
         UUID keyId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
-        Instant keyUntil = Instant.now().plusSeconds(3_600);
+        Instant keyUntil = Instant.now().plusSeconds(3_600).truncatedTo(ChronoUnit.MICROS);
         // A USER and a PROJECT row as well: the key must not leak into either map,
         // and the other scopes must keep their own maps.
-        insertRow(UUID.randomUUID(), "USER", userId, Instant.now().plusSeconds(1_800));
-        insertRow(UUID.randomUUID(), "PROJECT", projectId, Instant.now().plusSeconds(2_400));
-        insertRow(UUID.randomUUID(), "VIRTUAL_KEY", keyId, keyUntil);
+        insertRow(UUID.randomUUID(), "USER", userId, "DAILY", Instant.now().plusSeconds(1_800));
+        insertRow(UUID.randomUUID(), "PROJECT", projectId, "DAILY", Instant.now().plusSeconds(2_400));
+        insertRow(UUID.randomUUID(), "VIRTUAL_KEY", keyId, "DAILY", keyUntil);
 
         RouteSnapshot snapshot = load();
 
@@ -91,26 +92,27 @@ class QuotaSnapshotScopeDispatchIntegrationTest {
     @DisplayName("同一作用域多条规则 → window_end 取较晚者（ADR-0029 D2 修正 V59 的 earliest）")
     void sameScopeMergeKeepsTheLatestWindowEnd() {
         UUID userId = UUID.randomUUID();
-        Instant dailyEnd = Instant.now().plusSeconds(600);
-        Instant monthlyEnd = Instant.now().plusSeconds(7_200);
+        Instant dailyEnd = Instant.now().plusSeconds(600).truncatedTo(ChronoUnit.MICROS);
+        Instant monthlyEnd = Instant.now().plusSeconds(7_200).truncatedTo(ChronoUnit.MICROS);
         // Inserted in chronological-inverse order on purpose: the merge must not
         // depend on row order.
-        insertRow(UUID.randomUUID(), "USER", userId, monthlyEnd);
-        insertRow(UUID.randomUUID(), "USER", userId, dailyEnd);
+        insertRow(UUID.randomUUID(), "USER", userId, "MONTHLY", monthlyEnd);
+        insertRow(UUID.randomUUID(), "USER", userId, "DAILY", dailyEnd);
 
         RouteSnapshot snapshot = load();
 
         assertThat(snapshot.quotaBlockedUserUntil(userId)).as("作用域要所有超限规则都解除才放行：取较晚的 window_end").isEqualTo(monthlyEnd);
     }
 
-    private void insertRow(UUID ruleId, String scopeType, UUID scopeId, Instant windowEnd) {
+    private void insertRow(UUID ruleId, String scopeType, UUID scopeId, String period, Instant windowEnd) {
         jdbc.update("""
                 INSERT INTO quota_enforcement (rule_id, tenant_id, scope_type, scope_id, metric, period, window_end,
                     blocked_at)
-                VALUES (:rule, :tenant, :scopeType, :scopeId, 'TOKENS', 'DAILY', :windowEnd, now())
+                VALUES (:rule, :tenant, :scopeType, :scopeId, 'TOKENS', :period, :windowEnd, now())
                 """,
                 new MapSqlParameterSource("rule", ruleId).addValue("tenant", TENANT).addValue("scopeType", scopeType)
-                        .addValue("scopeId", scopeId).addValue("windowEnd", Timestamp.from(windowEnd)));
+                        .addValue("scopeId", scopeId).addValue("period", period)
+                        .addValue("windowEnd", Timestamp.from(windowEnd)));
     }
 
     private RouteSnapshot load() {
