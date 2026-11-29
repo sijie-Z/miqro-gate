@@ -57,6 +57,21 @@ class RouteRefreshPublisherAfterCommitTest {
     }
 
     @Test
+    @DisplayName("publishes immediately when there is no transaction to wait for")
+    void publishesImmediatelyWithoutATransaction() {
+        // Callers that are not @Transactional commit each statement as it runs, so
+        // by the time they publish there is nothing pending. Returning silently here
+        // turned those publishes into no-ops: the write landed, the gateway was never
+        // told, and routing stayed on the old snapshot until the next periodic reload.
+        RouteSnapshotRefreshNotifier notifier = mock(RouteSnapshotRefreshNotifier.class);
+        RouteRefreshPublisher publisher = new RouteRefreshPublisherAfterCommit(provider(notifier));
+
+        publisher.publishChanged();
+
+        verify(notifier, times(1)).notifyChanged();
+    }
+
+    @Test
     @DisplayName("publishes without a notifier bean (no-op)")
     void noNotifierBeanIsSafe() {
         RouteRefreshPublisher publisher = new RouteRefreshPublisherAfterCommit(provider(null));

@@ -23,18 +23,30 @@ public class RouteRefreshPublisherAfterCommit implements RouteRefreshPublisher {
     @Override
     public void publishChanged() {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            // No active transaction (should not happen: callers are
-            // @Transactional); nothing to commit, nothing to publish.
+            // No transaction to wait for: the caller's writes are already committed
+            // (auto-commit) or there were none, so the gateway can be told now.
+            // Returning silently here used to turn "publish" into a no-op for any
+            // caller that is not @Transactional — the write landed and no refresh
+            // was ever sent, leaving the gateway on its previous snapshot until the
+            // next periodic reload.
+            notifyNow();
             return;
         }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                RouteSnapshotRefreshNotifier n = notifier.getIfAvailable();
-                if (n != null) {
-                    n.notifyChanged();
-                }
+                notifyNow();
             }
         });
+    }
+
+    /**
+     * Never throws: a refresh signal must not fail the transaction that sent it.
+     */
+    private void notifyNow() {
+        RouteSnapshotRefreshNotifier n = notifier.getIfAvailable();
+        if (n != null) {
+            n.notifyChanged();
+        }
     }
 }
