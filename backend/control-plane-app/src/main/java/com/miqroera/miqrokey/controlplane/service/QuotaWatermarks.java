@@ -2,7 +2,6 @@ package com.miqroera.miqrokey.controlplane.service;
 
 import com.miqroera.miqrokey.domain.model.QuotaMetric;
 import com.miqroera.miqrokey.domain.model.QuotaRule;
-import com.miqroera.miqrokey.domain.model.QuotaScopeType;
 import com.miqroera.miqrokey.domain.usage.UsageStatsAggregator.PricingGap;
 import com.miqroera.miqrokey.domain.usage.UsageStatsAggregator.PricingStatus;
 import com.miqroera.miqrokey.domain.usage.UsageStatsAggregator.UsageSummary;
@@ -44,14 +43,24 @@ class QuotaWatermarks {
 
     Watermark evaluate(UUID tenantId, QuotaRule rule) {
         AdminQuotaRuleService.Window window = AdminQuotaRuleService.window(rule.period());
+        // Exhaustive dispatch (ADR-0029 D6): the old pair of ternary expressions
+        // silently mapped every non-USER scope id to null, which would make a
+        // VIRTUAL_KEY rule watermark the whole tenant without a compile error.
+        UUID userId = null;
+        UUID projectId = null;
+        UUID virtualKeyId = null;
+        switch (rule.scopeType()) {
+            case USER -> userId = rule.scopeId();
+            case PROJECT -> projectId = rule.scopeId();
+            case VIRTUAL_KEY -> virtualKeyId = rule.scopeId();
+        }
         // Uncapped variant (#683): a YEARLY window spans 365 days, beyond the
         // 93-day guard on the public usage API. Observed reading (#1002): a
         // watermark is a verdict on what the gateway measured, so a usage
         // adjustment booked afterwards must not raise or lower it — the ledger
         // (#709) belongs to the reporting/billing numbers, not to this one.
         UsageSummary summary = usageStatsService.summaryObservedUncapped(tenantId, "project", window.from(),
-                window.to(), rule.scopeType() == QuotaScopeType.USER ? rule.scopeId() : null,
-                rule.scopeType() == QuotaScopeType.PROJECT ? rule.scopeId() : null);
+                window.to(), userId, projectId, virtualKeyId);
         BigDecimal used = switch (rule.metric()) {
             // Upstream-only, like REQUESTS (requests.upstream()) and COST
             // (cost.upstreamPaid()): a coalesced waiter carries the leader's tokens but

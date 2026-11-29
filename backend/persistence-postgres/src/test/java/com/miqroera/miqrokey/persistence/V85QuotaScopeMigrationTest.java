@@ -76,21 +76,21 @@ class V85QuotaScopeMigrationTest extends AbstractPostgresTest {
 
     // ------------------------------------------------------------------
     // 1. Current schema: V85 applied, both CHECKs widened, everything else
-    //    unchanged.
+    // unchanged.
     // ------------------------------------------------------------------
 
     @Test
     @DisplayName("empty database: V85 applied and both scope CHECKs accept VIRTUAL_KEY")
     void emptyDatabaseHasWidenedChecks() {
         Integer applied = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '85' AND success = true", new MapSqlParameterSource(),
-                Integer.class);
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '85' AND success = true",
+                new MapSqlParameterSource(), Integer.class);
         assertThat(applied).as("V85 must be recorded as successful").isEqualTo(1);
 
-        assertThat(constraintDefinition("quota_rules", "quota_rules_scope_type_check"))
-                .contains("'USER'", "'PROJECT'", "'VIRTUAL_KEY'");
-        assertThat(constraintDefinition("quota_enforcement", "quota_enforcement_scope_type_check"))
-                .contains("'USER'", "'PROJECT'", "'VIRTUAL_KEY'");
+        assertThat(constraintDefinition("quota_rules", "quota_rules_scope_type_check")).contains("'USER'", "'PROJECT'",
+                "'VIRTUAL_KEY'");
+        assertThat(constraintDefinition("quota_enforcement", "quota_enforcement_scope_type_check")).contains("'USER'",
+                "'PROJECT'", "'VIRTUAL_KEY'");
 
         // Only the enum widened: the natural key (V23) still exists unchanged.
         String unique = jdbc.queryForObject("""
@@ -115,8 +115,7 @@ class V85QuotaScopeMigrationTest extends AbstractPostgresTest {
         assertThatThrownBy(() -> insertRule("public", tenant, admin, UUID.randomUUID(), "TEAM", UUID.randomUUID()))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("quota_rules_scope_type_check");
-        assertThatThrownBy(
-                () -> insertEnforcement("public", tenant, UUID.randomUUID(), "TEAM", UUID.randomUUID()))
+        assertThatThrownBy(() -> insertEnforcement("public", tenant, UUID.randomUUID(), "TEAM", UUID.randomUUID()))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("quota_enforcement_scope_type_check");
 
@@ -161,12 +160,10 @@ class V85QuotaScopeMigrationTest extends AbstractPostgresTest {
             assertThat(ruleScope(schema, keyRule)).isEqualTo("VIRTUAL_KEY");
             assertThat(count(schema, "quota_enforcement")).isEqualTo(3);
 
-            assertThatThrownBy(
-                    () -> insertRule(schema, TENANT, ADMIN, UUID.randomUUID(), "TEAM", UUID.randomUUID()))
+            assertThatThrownBy(() -> insertRule(schema, TENANT, ADMIN, UUID.randomUUID(), "TEAM", UUID.randomUUID()))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("quota_rules_scope_type_check");
-            assertThatThrownBy(
-                    () -> insertEnforcement(schema, TENANT, UUID.randomUUID(), "TEAM", UUID.randomUUID()))
+            assertThatThrownBy(() -> insertEnforcement(schema, TENANT, UUID.randomUUID(), "TEAM", UUID.randomUUID()))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("quota_enforcement_scope_type_check");
         }
@@ -184,35 +181,39 @@ class V85QuotaScopeMigrationTest extends AbstractPostgresTest {
     }
 
     private void insertRule(String schema, UUID tenant, UUID admin, UUID rule, String scopeType, UUID scopeId) {
-        jdbc.update("INSERT INTO " + schema + ".quota_rules "
-                + "(id, tenant_id, scope_type, scope_id, metric, period, limit_value, warn_percent, status, "
-                + "created_by, version, created_at, updated_at, action) "
-                + "VALUES (:id, :tenant, :scopeType, :scopeId, 'TOKENS', 'DAILY', 500, 80, 'ACTIVE', :admin, "
-                + "0, now(), now(), 'REJECT')",
+        jdbc.update(
+                "INSERT INTO " + schema + ".quota_rules "
+                        + "(id, tenant_id, scope_type, scope_id, metric, period, limit_value, warn_percent, status, "
+                        + "created_by, version, created_at, updated_at, action) "
+                        + "VALUES (:id, :tenant, :scopeType, :scopeId, 'TOKENS', 'DAILY', 500, 80, 'ACTIVE', :admin, "
+                        + "0, now(), now(), 'REJECT')",
                 new MapSqlParameterSource("id", rule).addValue("tenant", tenant).addValue("scopeType", scopeType)
                         .addValue("scopeId", scopeId).addValue("admin", admin));
     }
 
     private void insertEnforcement(String schema, UUID tenant, UUID rule, String scopeType, UUID scopeId) {
-        jdbc.update("INSERT INTO " + schema + ".quota_enforcement "
-                + "(rule_id, tenant_id, scope_type, scope_id, metric, period, window_end, blocked_at) "
-                + "VALUES (:rule, :tenant, :scopeType, :scopeId, 'TOKENS', 'DAILY', :windowEnd, now())",
+        jdbc.update(
+                "INSERT INTO " + schema + ".quota_enforcement "
+                        + "(rule_id, tenant_id, scope_type, scope_id, metric, period, window_end, blocked_at) "
+                        + "VALUES (:rule, :tenant, :scopeType, :scopeId, 'TOKENS', 'DAILY', :windowEnd, now())",
                 new MapSqlParameterSource("rule", rule).addValue("tenant", tenant).addValue("scopeType", scopeType)
-                        .addValue("scopeId", scopeId).addValue("windowEnd", Timestamp.from(Instant.now().plusSeconds(3600))));
+                        .addValue("scopeId", scopeId)
+                        .addValue("windowEnd", Timestamp.from(Instant.now().plusSeconds(3600))));
     }
 
     private void seedTenantAndUser(String schema, UUID tenant, UUID user) {
-        jdbc.update("INSERT INTO " + schema + ".tenants "
-                + "(id, code, name, status, version, created_at, updated_at) "
-                + "VALUES (:id, :code, 'V85 Tenant', 'ACTIVE', 0, now(), now())",
+        jdbc.update(
+                "INSERT INTO " + schema + ".tenants " + "(id, code, name, status, version, created_at, updated_at) "
+                        + "VALUES (:id, :code, 'V85 Tenant', 'ACTIVE', 0, now(), now())",
                 new MapSqlParameterSource("id", tenant).addValue("code", "v85-" + tenant));
-        jdbc.update("INSERT INTO " + schema + ".users "
-                + "(id, tenant_id, username, display_name, password_hash, role, status, must_change_password, "
-                + "failed_login_count, version, created_at, updated_at) "
-                + "VALUES (:id, :tenant, :username, 'V85 Admin', 'x', 'SYSTEM_ADMIN', 'ACTIVE', false, 0, 0, "
-                + "now(), now())",
-                new MapSqlParameterSource("id", user).addValue("tenant", tenant)
-                        .addValue("username", "v85-admin-" + user));
+        jdbc.update(
+                "INSERT INTO " + schema + ".users "
+                        + "(id, tenant_id, username, display_name, password_hash, role, status, must_change_password, "
+                        + "failed_login_count, version, created_at, updated_at) "
+                        + "VALUES (:id, :tenant, :username, 'V85 Admin', 'x', 'SYSTEM_ADMIN', 'ACTIVE', false, 0, 0, "
+                        + "now(), now())",
+                new MapSqlParameterSource("id", user).addValue("tenant", tenant).addValue("username",
+                        "v85-admin-" + user));
     }
 
     private String ruleScope(String schema, UUID rule) {
@@ -221,14 +222,15 @@ class V85QuotaScopeMigrationTest extends AbstractPostgresTest {
     }
 
     private int count(String schema, String table) {
-        Integer count = jdbc.queryForObject("SELECT count(*) FROM " + schema + "." + table,
-                new MapSqlParameterSource(), Integer.class);
+        Integer count = jdbc.queryForObject("SELECT count(*) FROM " + schema + "." + table, new MapSqlParameterSource(),
+                Integer.class);
         return count == null ? 0 : count;
     }
 
     /** Removes the public-schema rows this class's direct-insert test created. */
     private void cleanPublic(UUID tenant) {
-        jdbc.update("DELETE FROM quota_enforcement WHERE tenant_id = :tenant", new MapSqlParameterSource("tenant", tenant));
+        jdbc.update("DELETE FROM quota_enforcement WHERE tenant_id = :tenant",
+                new MapSqlParameterSource("tenant", tenant));
         jdbc.update("DELETE FROM quota_rules WHERE tenant_id = :tenant", new MapSqlParameterSource("tenant", tenant));
         jdbc.update("DELETE FROM users WHERE tenant_id = :tenant", new MapSqlParameterSource("tenant", tenant));
         jdbc.update("DELETE FROM tenants WHERE id = :tenant", new MapSqlParameterSource("tenant", tenant));

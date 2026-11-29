@@ -63,8 +63,9 @@ class QuotaWatermarkBoundaryTest {
         // view is 100. A limit of 150 sits between them, so the two 口径 give
         // opposite verdicts — which is exactly why the metric must pick one.
         AdminUsageStatsService stats = org.mockito.Mockito.mock(AdminUsageStatsService.class);
-        org.mockito.Mockito.when(
-                stats.summaryObservedUncapped(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+        org.mockito.Mockito
+                .when(stats.summaryObservedUncapped(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(summaryWithTokens(200, 100));
@@ -76,12 +77,37 @@ class QuotaWatermarkBoundaryTest {
                 .as("upstream 100 >= 100 reaches the limit").isTrue();
     }
 
+    @Test
+    @DisplayName("VIRTUAL_KEY 规则把 key id 传给水位聚合，而不是用户/项目维度（ADR-0029 D6）")
+    void virtualKeyScopePassesTheKeyDimension() {
+        AdminUsageStatsService stats = org.mockito.Mockito.mock(AdminUsageStatsService.class);
+        org.mockito.Mockito
+                .when(stats.summaryObservedUncapped(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(summaryWithTokens(0, 0));
+        QuotaWatermarks watermarks = new QuotaWatermarks(stats);
+        java.util.UUID keyId = java.util.UUID.randomUUID();
+
+        watermarks.evaluate(TENANT, rule(QuotaScopeType.VIRTUAL_KEY, keyId, QuotaMetric.TOKENS, 500));
+
+        org.mockito.Mockito.verify(stats).summaryObservedUncapped(org.mockito.ArgumentMatchers.eq(TENANT),
+                org.mockito.ArgumentMatchers.eq("project"), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(keyId));
+    }
+
     private static final UUID TENANT = java.util.UUID.randomUUID();
     private static final UUID SCOPE = java.util.UUID.randomUUID();
 
     private static QuotaRule rule(QuotaMetric metric, long limit) {
+        return rule(QuotaScopeType.USER, SCOPE, metric, limit);
+    }
+
+    private static QuotaRule rule(QuotaScopeType scopeType, java.util.UUID scopeId, QuotaMetric metric, long limit) {
         java.time.Instant now = java.time.Instant.now();
-        return new QuotaRule(java.util.UUID.randomUUID(), TENANT, QuotaScopeType.USER, SCOPE, metric, QuotaPeriod.DAILY,
+        return new QuotaRule(java.util.UUID.randomUUID(), TENANT, scopeType, scopeId, metric, QuotaPeriod.DAILY,
                 QuotaAction.REJECT, limit, 90, QuotaRuleStatus.ACTIVE, java.util.UUID.randomUUID(), 0L, now, now);
     }
 

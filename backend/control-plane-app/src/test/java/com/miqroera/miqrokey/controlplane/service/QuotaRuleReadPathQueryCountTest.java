@@ -11,6 +11,7 @@ import com.miqroera.miqrokey.domain.model.QuotaScopeType;
 import com.miqroera.miqrokey.domain.repository.ProjectRepository;
 import com.miqroera.miqrokey.domain.repository.QuotaRuleRepository;
 import com.miqroera.miqrokey.domain.repository.UserRepository;
+import com.miqroera.miqrokey.domain.repository.VirtualKeyRepository;
 import com.miqroera.miqrokey.domain.service.AuditService;
 import com.miqroera.miqrokey.domain.usage.UsageStatsAggregator.PricingGap;
 import com.miqroera.miqrokey.domain.usage.UsageStatsAggregator.PricingStatus;
@@ -96,7 +97,7 @@ class QuotaRuleReadPathQueryCountTest {
         QuotaRuleRepository rules = mock(QuotaRuleRepository.class);
         when(rules.findAllByTenant(TENANT)).thenReturn(tenantRules(otherRules));
         AdminQuotaRuleService service = new AdminQuotaRuleService(rules, mock(UserRepository.class),
-                mock(ProjectRepository.class), watermarks, mock(AuditService.class),
+                mock(ProjectRepository.class), mock(VirtualKeyRepository.class), watermarks, mock(AuditService.class),
                 mock(NamedParameterJdbcTemplate.class));
 
         long before = Mockito.mockingDetails(watermarks).getInvocations().size();
@@ -121,7 +122,7 @@ class QuotaRuleReadPathQueryCountTest {
         when(rules.findById(TENANT, targetId)).thenReturn(target(targetId));
         QuotaWatermarks watermarks = watermarksMock();
         AdminQuotaRuleService quotaRules = new AdminQuotaRuleService(rules, mock(UserRepository.class),
-                mock(ProjectRepository.class), watermarks, mock(AuditService.class),
+                mock(ProjectRepository.class), mock(VirtualKeyRepository.class), watermarks, mock(AuditService.class),
                 mock(NamedParameterJdbcTemplate.class));
 
         NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);

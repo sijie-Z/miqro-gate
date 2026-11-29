@@ -10,9 +10,11 @@ import com.miqroera.miqrokey.domain.model.QuotaRule;
 import com.miqroera.miqrokey.domain.model.QuotaRuleStatus;
 import com.miqroera.miqrokey.domain.model.QuotaScopeType;
 import com.miqroera.miqrokey.domain.model.User;
+import com.miqroera.miqrokey.domain.model.VirtualKey;
 import com.miqroera.miqrokey.domain.repository.ProjectRepository;
 import com.miqroera.miqrokey.domain.repository.QuotaRuleRepository;
 import com.miqroera.miqrokey.domain.repository.UserRepository;
+import com.miqroera.miqrokey.domain.repository.VirtualKeyRepository;
 import com.miqroera.miqrokey.domain.service.AuditService;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -30,14 +32,16 @@ import java.util.UUID;
 
 /**
  * Usage quota plans (V23/V58, {@code quota_rules}, platform-middleware roadmap
- * "quota management" step): per scope (USER | PROJECT) limits of a metric
- * (TOKENS | REQUESTS | COST) per UTC period (DAILY | WEEKLY | MONTHLY | YEARLY)
- * with a warn threshold. The current-period watermark is computed at read time
- * from usage events through the shared aggregator; the derived level follows
- * the Tencent consumer-quota states (NORMAL / WARNING / NEAR_LIMIT / EXCEEDED)
- * and comes from the shared {@link QuotaWatermarks}. An exceeded rule acts
- * according to its {@code action}: ALERT only reports (default), REJECT blocks
- * the covered scope at the gateway (#684/ADR-0020).
+ * "quota management" step): per scope (USER | PROJECT | VIRTUAL_KEY) limits of
+ * a metric (TOKENS | REQUESTS | COST) per UTC period (DAILY | WEEKLY | MONTHLY
+ * | YEARLY) with a warn threshold. The current-period watermark is computed at
+ * read time from usage events through the shared aggregator; the derived level
+ * follows the Tencent consumer-quota states (NORMAL / WARNING / NEAR_LIMIT /
+ * EXCEEDED) and comes from the shared {@link QuotaWatermarks}. An exceeded rule
+ * acts according to its {@code action}: ALERT only reports (default), REJECT
+ * blocks the covered scope at the gateway (#684/ADR-0020). VIRTUAL_KEY rules
+ * (ADR-0029) target one Virtual Key: the watermark is that key's usage across
+ * all of its bound projects, and the gateway blocks that key alone.
  */
 @Service
 public class AdminQuotaRuleService {
@@ -47,16 +51,18 @@ public class AdminQuotaRuleService {
     private final QuotaRuleRepository quotaRuleRepository;
     private final UserRepository userRepository;
     private final ProjectRepository projectRepository;
+    private final VirtualKeyRepository virtualKeyRepository;
     private final QuotaWatermarks watermarks;
     private final AuditService auditService;
     private final NamedParameterJdbcTemplate jdbc;
 
     public AdminQuotaRuleService(QuotaRuleRepository quotaRuleRepository, UserRepository userRepository,
-            ProjectRepository projectRepository, QuotaWatermarks watermarks, AuditService auditService,
-            NamedParameterJdbcTemplate jdbc) {
+            ProjectRepository projectRepository, VirtualKeyRepository virtualKeyRepository, QuotaWatermarks watermarks,
+            AuditService auditService, NamedParameterJdbcTemplate jdbc) {
         this.quotaRuleRepository = quotaRuleRepository;
         this.userRepository = userRepository;
         this.projectRepository = projectRepository;
+        this.virtualKeyRepository = virtualKeyRepository;
         this.watermarks = watermarks;
         this.auditService = auditService;
         this.jdbc = jdbc;
@@ -158,6 +164,10 @@ public class AdminQuotaRuleService {
         boolean exists = switch (scopeType) {
             case USER -> userRepository.findById(scopeId).filter(u -> u.tenantId().equals(tenantId)).isPresent();
             case PROJECT -> projectRepository.findById(scopeId).filter(p -> p.tenantId().equals(tenantId)).isPresent();
+            // ADR-0029 D7: an existing-but-unroutable key is still a valid scope
+            // (the rule is an audit fact); routability is the evaluator's concern.
+            case VIRTUAL_KEY ->
+                virtualKeyRepository.findById(scopeId).filter(k -> k.tenantId().equals(tenantId)).isPresent();
         };
         if (!exists) {
             throw new ApiException(HttpStatus.NOT_FOUND, "SCOPE_NOT_FOUND",
@@ -180,12 +190,25 @@ public class AdminQuotaRuleService {
     }
 
     private ScopeInfo scopeInfo(UUID tenantId, QuotaScopeType scopeType, UUID scopeId) {
-        if (scopeType == QuotaScopeType.USER) {
-            User user = userRepository.findById(scopeId).filter(u -> u.tenantId().equals(tenantId)).orElse(null);
-            return new ScopeInfo(user == null ? null : user.displayName(), user == null ? null : user.username());
-        }
-        Project project = projectRepository.findById(scopeId).filter(p -> p.tenantId().equals(tenantId)).orElse(null);
-        return new ScopeInfo(project == null ? null : project.name(), project == null ? null : project.code());
+        return switch (scopeType) {
+            case USER -> {
+                User user = userRepository.findById(scopeId).filter(u -> u.tenantId().equals(tenantId)).orElse(null);
+                yield new ScopeInfo(user == null ? null : user.displayName(), user == null ? null : user.username());
+            }
+            case PROJECT -> {
+                Project project = projectRepository.findById(scopeId).filter(p -> p.tenantId().equals(tenantId))
+                        .orElse(null);
+                yield new ScopeInfo(project == null ? null : project.name(), project == null ? null : project.code());
+            }
+            case VIRTUAL_KEY -> {
+                VirtualKey key = virtualKeyRepository.findById(scopeId).filter(k -> k.tenantId().equals(tenantId))
+                        .orElse(null);
+                // name is nullable on virtual_keys; the display prefix is always
+                // present and is what the console uses to identify a key.
+                yield new ScopeInfo(key == null ? null : key.name() == null ? key.displayPrefix() : key.name(),
+                        key == null ? null : key.displayPrefix());
+            }
+        };
     }
 
     private record ScopeInfo(String name, String tag) {
