@@ -7,10 +7,18 @@ import java.time.Instant;
 
 /**
  * Quota soft-landing gate (#684, ADR-0020): when an exceeded REJECT quota rule
- * covers the request's user or project, the gateway answers {@code 429
- * quota_exceeded} until the window rolls over or the admin raises the limit.
- * The verdict comes from the route snapshot (control-plane evaluated) — the hot
- * path only reads an in-memory set, never a database.
+ * covers the request's user, project or Virtual Key, the gateway answers {@code
+ * 429 quota_exceeded} until the latest blocking window rolls over or the admin
+ * raises the limit. The verdict comes from the route snapshot (control-plane
+ * evaluated) — the hot path only reads an in-memory set, never a database.
+ *
+ * <p>
+ * All three scopes are checked and the <b>latest</b> window end wins (ADR-0029
+ * D2/D8): the earliest one lifting does not release the request, because the
+ * other layers still block it. The scope named in the error is the one that
+ * lifts last. With a single scope hit the behaviour is unchanged from the
+ * two-scope implementation.
+ * </p>
  */
 public final class QuotaGate {
 
@@ -25,13 +33,25 @@ public final class QuotaGate {
     }
 
     public static void requireNotExceeded(AuthContext ctx) {
+        Instant latest = null;
+        String scope = null;
         Instant userUntil = ctx.snapshot().quotaBlockedUserUntil(ctx.key().userId());
         if (userUntil != null) {
-            throw blocked("user", userUntil);
+            latest = userUntil;
+            scope = "user";
         }
         Instant projectUntil = ctx.snapshot().quotaBlockedProjectUntil(ctx.binding().projectId());
-        if (projectUntil != null) {
-            throw blocked("project", projectUntil);
+        if (projectUntil != null && (latest == null || projectUntil.isAfter(latest))) {
+            latest = projectUntil;
+            scope = "project";
+        }
+        Instant keyUntil = ctx.snapshot().quotaBlockedKeyUntil(ctx.key().keyId());
+        if (keyUntil != null && (latest == null || keyUntil.isAfter(latest))) {
+            latest = keyUntil;
+            scope = "key";
+        }
+        if (latest != null) {
+            throw blocked(scope, latest);
         }
     }
 

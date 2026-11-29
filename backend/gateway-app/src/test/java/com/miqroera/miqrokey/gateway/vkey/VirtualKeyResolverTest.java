@@ -144,7 +144,7 @@ class VirtualKeyResolverTest {
         RouteSnapshot snapshot = new RouteSnapshot(1, Instant.EPOCH, Map.of(material.publicKeyId(), key),
                 Map.of(KEY_ID, Map.of("tag-a", binding)), Map.of(CRED_A, credential(CRED_A)), Map.of(), Map.of(),
                 Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), java.util.Map.of(),
-                java.util.Map.of());
+                java.util.Map.of(), java.util.Map.of());
         return new VirtualKeyResolver(() -> snapshot, providerOf(crypto), new RequestContextResolver(),
                 java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));
     }
@@ -163,7 +163,7 @@ class VirtualKeyResolverTest {
         return new RouteSnapshot(1, Instant.EPOCH, Map.of(material.publicKeyId(), key),
                 Map.of(KEY_ID, Map.of("tag-a", bindingA, "tag-b", bindingB)), Map.of(CRED_A, credA, CRED_B, credB),
                 Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                java.util.Map.of(), java.util.Map.of());
+                java.util.Map.of(), java.util.Map.of(), java.util.Map.of());
     }
 
     private static RouteSnapshot.CredentialRecord credential(UUID id) {

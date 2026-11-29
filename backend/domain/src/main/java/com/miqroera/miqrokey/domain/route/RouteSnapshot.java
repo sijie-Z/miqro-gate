@@ -55,7 +55,7 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
         Map<UUID, UUID> providerIdsByProductId, Map<String, ConsumerRecord> consumersByDigest,
         Map<String, McpServerRecord> mcpServicesByName, Map<UUID, RetentionConfig> retentionByTenant,
         Map<UUID, UnattributedPolicyRecord> unattributedPoliciesByTenant, Map<UUID, Instant> quotaBlockedUsers,
-        Map<UUID, Instant> quotaBlockedProjects) {
+        Map<UUID, Instant> quotaBlockedProjects, Map<UUID, Instant> quotaBlockedKeys) {
 
     /**
      * Tenant-level fallback for requests that cannot be attributed (Spec v1.1 §7.3,
@@ -78,6 +78,7 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
         upstreamModelsByProductId = immutableSets(upstreamModelsByProductId);
         quotaBlockedUsers = Map.copyOf(quotaBlockedUsers);
         quotaBlockedProjects = Map.copyOf(quotaBlockedProjects);
+        quotaBlockedKeys = Map.copyOf(quotaBlockedKeys);
         productCodesByProductId = Map.copyOf(productCodesByProductId);
         providerIdsByProductId = Map.copyOf(providerIdsByProductId);
         consumersByDigest = Map.copyOf(consumersByDigest);
@@ -93,7 +94,7 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
 
     public static RouteSnapshot empty(long version, Instant loadedAt) {
         return new RouteSnapshot(version, loadedAt, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+                Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     /**
@@ -105,8 +106,9 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
     }
 
     /**
-     * When the user's block lifts: the earliest current-window end among the
-     * blocking rules (the 429's Retry-After), or null when not blocked.
+     * When the user's block lifts: the <b>latest</b> current-window end among the
+     * blocking rules (the 429's Retry-After). Latest, not earliest: the scope is
+     * released only when every blocking rule has lifted (ADR-0029 D2).
      */
     public Instant quotaBlockedUserUntil(UUID userId) {
         return userId == null ? null : quotaBlockedUsers.get(userId);
@@ -120,6 +122,19 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
     /** Same as {@link #quotaBlockedUserUntil(UUID)} for PROJECT-scope rules. */
     public Instant quotaBlockedProjectUntil(UUID projectId) {
         return projectId == null ? null : quotaBlockedProjects.get(projectId);
+    }
+
+    /**
+     * Same as {@link #quotaBlockedUser(UUID)} for VIRTUAL_KEY-scope rules
+     * (ADR-0029).
+     */
+    public boolean quotaBlockedKey(UUID keyId) {
+        return keyId != null && quotaBlockedKeys.containsKey(keyId);
+    }
+
+    /** Same as {@link #quotaBlockedUserUntil(UUID)} for VIRTUAL_KEY-scope rules. */
+    public Instant quotaBlockedKeyUntil(UUID keyId) {
+        return keyId == null ? null : quotaBlockedKeys.get(keyId);
     }
 
     /** The tenant's unattributed-request policy, or null when unconfigured. */
@@ -347,14 +362,16 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
                 && upstreamModelsByProductId.equals(that.upstreamModelsByProductId)
                 && productCodesByProductId.equals(that.productCodesByProductId)
                 && providerIdsByProductId.equals(that.providerIdsByProductId)
-                && retentionByTenant.equals(that.retentionByTenant);
+                && retentionByTenant.equals(that.retentionByTenant) && quotaBlockedUsers.equals(that.quotaBlockedUsers)
+                && quotaBlockedProjects.equals(that.quotaBlockedProjects)
+                && quotaBlockedKeys.equals(that.quotaBlockedKeys);
     }
 
     @Override
     public int hashCode() {
         return java.util.Objects.hash(version, loadedAt, keys, bindings, credentials, modelsByKeyId,
                 grantModelsByGrantId, upstreamModelsByProductId, productCodesByProductId, providerIdsByProductId,
-                retentionByTenant);
+                retentionByTenant, quotaBlockedUsers, quotaBlockedProjects, quotaBlockedKeys);
     }
 
     /** Finds an ACTIVE consumer by its API-key digest (small set, linear scan). */
