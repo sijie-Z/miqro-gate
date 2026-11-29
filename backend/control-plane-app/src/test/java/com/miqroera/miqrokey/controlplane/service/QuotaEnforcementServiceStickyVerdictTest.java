@@ -54,6 +54,9 @@ class QuotaEnforcementServiceStickyVerdictTest {
     private static final UUID OTHER_RULE = UUID.fromString("1e000000-0000-4000-8000-00000000c069");
     private static final UUID PROJECT = UUID.fromString("1e000000-0000-4000-8000-0000000000f2");
 
+    /** The key scope used by the routability-failure test (ADR-0029). */
+    private static final UUID KEY_ID = UUID.fromString("1e000000-0000-4000-8000-00000000c070");
+
     /** The limit the recorded verdict was reached under. */
     private static final long LIMIT_TOKENS = 1_000L;
     /** The usage the last still-exceeded cycle saw, i.e. what the table holds. */
@@ -282,6 +285,25 @@ class QuotaEnforcementServiceStickyVerdictTest {
         Mockito.verify(publisher).publishChanged();
     }
 
+    @Test
+    @DisplayName("可路由性查询失败不得中断整轮：Key 规则照常评估，USER/PROJECT 也不被拖垮")
+    void routabilityLookupFailureDoesNotAbortTheCycle() throws Exception {
+        QuotaRule keyRule = keyRule();
+        Mockito.when(rules.findAllActiveReject()).thenReturn(List.of(keyRule));
+        givenNoRecordedRow();
+        Mockito.when(jdbc.query(Mockito.contains("FROM virtual_keys"),
+                Mockito.any(org.springframework.jdbc.core.namedparam.SqlParameterSource.class),
+                Mockito.<RowMapper<Object>>any())).thenThrow(new IllegalStateException("virtual_keys unavailable"));
+        Mockito.when(watermarks.evaluate(Mockito.any(), Mockito.eq(keyRule))).thenReturn(exceededReading());
+
+        service.evaluate();
+
+        ArgumentCaptor<MapSqlParameterSource> params = ArgumentCaptor.forClass(MapSqlParameterSource.class);
+        Mockito.verify(jdbc).update(Mockito.contains("INSERT INTO quota_enforcement"), params.capture());
+        assertThat(params.getValue().getValue("scopeType")).as("查询失败时不得把 Key 规则当成不可路由而跳过").isEqualTo("VIRTUAL_KEY");
+        Mockito.verify(publisher).publishChanged();
+    }
+
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
@@ -299,6 +321,13 @@ class QuotaEnforcementServiceStickyVerdictTest {
         return new QuotaRule(RULE, TENANT, QuotaScopeType.PROJECT, PROJECT, QuotaMetric.TOKENS, QuotaPeriod.DAILY,
                 QuotaAction.REJECT, limitValue, 80, QuotaRuleStatus.ACTIVE, ADMIN, 1,
                 Instant.now().minusSeconds(86_400), updatedAt);
+    }
+
+    /** A VIRTUAL_KEY-scope rule for the routability-failure path (ADR-0029). */
+    private QuotaRule keyRule() {
+        return new QuotaRule(RULE, TENANT, QuotaScopeType.VIRTUAL_KEY, KEY_ID, QuotaMetric.TOKENS, QuotaPeriod.DAILY,
+                QuotaAction.REJECT, LIMIT_TOKENS, 80, QuotaRuleStatus.ACTIVE, ADMIN, 1,
+                Instant.now().minusSeconds(86_400), RULE_UNTOUCHED_SINCE);
     }
 
     /** A live watermark reading that is not EXCEEDED. */

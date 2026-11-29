@@ -115,12 +115,25 @@ public class QuotaEnforcementService {
         Map<UUID, RecordedBlock> recorded = recordedBlocks();
         List<BlockedRule> exceeded = new ArrayList<>();
         Set<UUID> routableKeyIds = null;
+        boolean routabilityKnown = true;
         for (QuotaRule rule : rules) {
             if (rule.scopeType() == QuotaScopeType.VIRTUAL_KEY) {
-                if (routableKeyIds == null) {
-                    routableKeyIds = routableVirtualKeyIds(now);
+                if (routabilityKnown && routableKeyIds == null) {
+                    try {
+                        routableKeyIds = routableVirtualKeyIds(now);
+                    } catch (RuntimeException e) {
+                        // A failed lookup must not abort the whole cycle (USER/PROJECT
+                        // rules still need evaluating). Without the answer, evaluate the
+                        // key rules normally instead of skipping them: skipping on a
+                        // transient failure would drop every key-scope verdict. The
+                        // per-rule watermark catch below still holds a verdict that
+                        // cannot be derived.
+                        routabilityKnown = false;
+                        LOG.warn("Could not determine routable virtual keys; evaluating VIRTUAL_KEY rules without "
+                                + "the ADR-0029 D7 skip this cycle", e);
+                    }
                 }
-                if (!routableKeyIds.contains(rule.scopeId())) {
+                if (routabilityKnown && !routableKeyIds.contains(rule.scopeId())) {
                     LOG.info("Quota rule {} targets virtual key {} which is not currently routable; skipping it and "
                             + "dropping any recorded verdict (ADR-0029 D7)", rule.id(), rule.scopeId());
                     continue;
