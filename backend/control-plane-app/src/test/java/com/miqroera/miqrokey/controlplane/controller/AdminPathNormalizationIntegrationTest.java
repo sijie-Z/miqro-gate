@@ -76,8 +76,34 @@ class AdminPathNormalizationIntegrationTest {
     private Cookie userCsrf;
     private String userCsrfToken;
 
+    /**
+     * Child-first delete of everything a bootstrap would trip over. A table this
+     * schema slice does not have must not stop the reset, hence the per-table
+     * catch.
+     */
+    private void resetSeedTenant() {
+        for (String table : java.util.List.of("webhook_delivery_attempts", "alert_events", "alert_rules", "usage_event",
+                "price_snapshot", "quota_enforcement", "quota_rules", "virtual_key_models", "key_project_binding",
+                "model_approval", "virtual_keys", "project_provider_grant_models", "project_provider_grants",
+                "unattributed_policy", "upstream_credential_versions", "upstream_credentials", "plan_seats",
+                "upstream_subscriptions", "project_memberships", "project_repositories", "projects",
+                "provider_products", "providers", "admin_audit_events", "user_sessions", "users")) {
+            try {
+                jdbc.update("DELETE FROM " + table, new MapSqlParameterSource());
+            } catch (RuntimeException ignored) {
+                // table absent in this slice
+            }
+        }
+    }
+
     @BeforeAll
     void bootstrapAdmin() throws Exception {
+        // Bootstrap answers 401 once the seed tenant already has a user, and this
+        // class shares one container with every other integration test. Without a
+        // reset it only passed when it happened to run before any class that
+        // bootstraps — adding test classes changes that order and turns the luck
+        // into a failure. Clean child-first, like the other suites do per test.
+        resetSeedTenant();
         MvcResult boot = mockMvc
                 .perform(post("/api/v1/auth/bootstrap").contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
