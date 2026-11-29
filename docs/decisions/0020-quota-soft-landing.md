@@ -126,3 +126,11 @@ QuotaEnforcementService（@Scheduled 固定延迟 60s，initialDelay 45s）
 2. 拒绝的**准入日志**（当前 429 只进网关日志与保留日志的错误路径，不写 usage_event——被拒请求不产生用量事件是既有口径）；
 3. ADR-0019 §决策点 2 提及的 `quota_counters` 表与数据面增量计数（见 §3-D）；
 4. 评估器停滞的健康探测/自监控。
+
+---
+
+## 修订说明（2026-11-29，ADR-0029）
+
+- **同作用域合并方向由 earliest（最早）修正为 latest（最晚）**：一个作用域要它**所有**超限规则都解除才放行，按最早的 `window_end` 给出的 `Retry-After` 会让客户端在另一条规则仍拦截时重试。本文 §D2 与 §4 中「取最早」的表述保留为当时的结论，以本修订为准；V59 迁移文件不修改（Flyway checksum），修正落在 `JdbcRouteSnapshotLoader` 代码与相关文档（ADR-0029 D2）。
+- **跨作用域同样取最后解除者**：网关 429 在 USER / PROJECT / VIRTUAL_KEY 同时命中时报告 `window_end` 最晚的作用域；`Retry-After` 仍受既有 90 秒下限约束（ADR-0029 D8）。
+- **新增 VIRTUAL_KEY 作用域**：由 V85 扩两处 CHECK 枚举，评估器对不可路由的 Key 跳过并清除其已有判定（ADR-0029 D1/D7）。
