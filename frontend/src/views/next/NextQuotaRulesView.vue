@@ -21,12 +21,19 @@ import {
   toast,
 } from '@/ui';
 import type { UiSelectOption } from '@/ui';
-import type { QuotaAction, QuotaLevel, QuotaMetric, QuotaPeriod } from '@/types/api';
+import type {
+  QuotaAction,
+  QuotaLevel,
+  QuotaMetric,
+  QuotaPeriod,
+  QuotaScopeType,
+} from '@/types/api';
 import type {
   AdminUser,
   Project,
   QuotaDefaultTemplateView,
   QuotaRuleView,
+  VirtualKeyView,
 } from '@/types/generated-api';
 
 const rules = ref<QuotaRuleView[]>([]);
@@ -41,7 +48,7 @@ const editError = ref('');
 const saving = ref(false);
 const editId = ref<string | undefined>(undefined);
 const form = ref({
-  scopeType: 'USER' as 'USER' | 'PROJECT',
+  scopeType: 'USER' as QuotaScopeType,
   scopeId: '',
   metric: 'TOKENS' as QuotaMetric,
   period: 'DAILY' as QuotaPeriod,
@@ -50,6 +57,26 @@ const form = ref({
   warnPercent: '80',
   status: 'ACTIVE' as 'ACTIVE' | 'DISABLED',
 });
+
+// ---- Virtual Key scope (ADR-0029 §4 step 4): a key belongs to a user, so the
+// picker is two levels — owner first, then that owner's keys. ----
+const keyOwnerId = ref('');
+const userKeys = ref<VirtualKeyView[]>([]);
+const keysLoading = ref(false);
+const keysError = ref('');
+/**
+ * Editing a VIRTUAL_KEY rule: the row carries the key id and its rendered scope
+ * name but not its owner, and no endpoint resolves key → owner. The existing key
+ * therefore stays selectable — and resubmittable unchanged — as a synthetic
+ * option until the admin picks an owner and loads that user's keys.
+ */
+const editScopeLabel = ref<{ value: string; label: string } | null>(null);
+
+const scopeTypeOptions: UiSelectOption[] = [
+  { value: 'USER', label: '用户' },
+  { value: 'PROJECT', label: '项目' },
+  { value: 'VIRTUAL_KEY', label: '单把 Key' },
+];
 
 const configuring = ref(false);
 const templateError = ref('');
@@ -131,14 +158,82 @@ function costGap(row: QuotaRuleView): string {
   return costGapNote(row) ?? '';
 }
 
-const scopeOptions = computed<UiSelectOption[]>(() =>
-  form.value.scopeType === 'USER'
-    ? users.value.map((u) => ({ value: u.id ?? '', label: u.username ?? '' }))
-    : projects.value.map((p) => ({
-        value: p.id ?? '',
-        label: `${p.code ?? ''} · ${p.name ?? ''}`,
-      })),
+const ownerOptions = computed<UiSelectOption[]>(() =>
+  users.value.map((u) => ({ value: u.id ?? '', label: u.username ?? '' })),
 );
+
+/** "name · prefix" — the same identifier pair the quota list renders. */
+function keyLabel(key: VirtualKeyView): string {
+  const name = key.name || key.displayPrefix || key.lastFour || '';
+  const tag = key.displayPrefix && key.displayPrefix !== name ? ` · ${key.displayPrefix}` : '';
+  return name ? `${name}${tag}` : (key.id ?? '');
+}
+
+const userKeyOptions = computed<UiSelectOption[]>(() => {
+  const options = userKeys.value
+    .filter((key) => key.id)
+    .map((key) => ({ value: key.id!, label: keyLabel(key) }));
+  const current = editScopeLabel.value;
+  if (current && !options.some((option) => option.value === current.value)) {
+    options.unshift(current);
+  }
+  return options;
+});
+
+const scopeOptions = computed<UiSelectOption[]>(() => {
+  if (form.value.scopeType === 'USER') {
+    return ownerOptions.value;
+  }
+  if (form.value.scopeType === 'PROJECT') {
+    return projects.value.map((p) => ({
+      value: p.id ?? '',
+      label: `${p.code ?? ''} · ${p.name ?? ''}`,
+    }));
+  }
+  return userKeyOptions.value;
+});
+
+async function loadUserKeys() {
+  const ownerId = keyOwnerId.value;
+  if (!ownerId) {
+    userKeys.value = [];
+    return;
+  }
+  keysLoading.value = true;
+  keysError.value = '';
+  try {
+    const list = await api.listVirtualKeysForUser(ownerId);
+    // A slow response for a previous owner must not overwrite the current one.
+    if (keyOwnerId.value === ownerId) {
+      userKeys.value = list;
+    }
+  } catch (err) {
+    if (keyOwnerId.value === ownerId) {
+      userKeys.value = [];
+      keysError.value = err instanceof Error ? err.message : '加载 Key 列表失败';
+    }
+  } finally {
+    if (keyOwnerId.value === ownerId) {
+      keysLoading.value = false;
+    }
+  }
+}
+
+/** Switching the scope kind invalidates every level below it. */
+function onScopeTypeChange() {
+  form.value.scopeId = '';
+  keyOwnerId.value = '';
+  userKeys.value = [];
+  keysError.value = '';
+  editScopeLabel.value = null;
+}
+
+/** A key belongs to exactly one user: a new owner must not inherit the old key. */
+function onKeyOwnerChange() {
+  form.value.scopeId = '';
+  editScopeLabel.value = null;
+  void loadUserKeys();
+}
 
 const templateConfigured = computed(
   () =>
@@ -218,6 +313,10 @@ function openCreate() {
     warnPercent: '80',
     status: 'ACTIVE',
   };
+  keyOwnerId.value = '';
+  userKeys.value = [];
+  keysError.value = '';
+  editScopeLabel.value = null;
   editError.value = '';
   editing.value = true;
 }
@@ -236,6 +335,16 @@ function openEdit(row: QuotaRuleView) {
     warnPercent: String(row.warnPercent!),
     status: row.status!,
   };
+  // The owner of an existing key rule is not part of the row; keep the key
+  // itself selectable (resubmitting unchanged is valid) until an owner is
+  // picked and their key list replaces the synthetic label.
+  keyOwnerId.value = '';
+  userKeys.value = [];
+  keysError.value = '';
+  editScopeLabel.value =
+    row.scopeType === 'VIRTUAL_KEY' && row.scopeId
+      ? { value: row.scopeId, label: row.scopeName || row.scopeTag || '当前 Key' }
+      : null;
   editError.value = '';
   editing.value = true;
 }
@@ -249,7 +358,7 @@ async function save() {
   const limitValue = Number(form.value.limitValue);
   const warnPercent = Number(form.value.warnPercent);
   if (!form.value.scopeId) {
-    editError.value = '请选择配额对象';
+    editError.value = form.value.scopeType === 'VIRTUAL_KEY' ? '请选择 Key' : '请选择配额对象';
     return;
   }
   if (!Number.isInteger(limitValue) || limitValue <= 0) {
@@ -394,7 +503,7 @@ onMounted(load);
         <h1 class="ui-page-title">配额规则</h1>
         <p class="ui-page-desc">
           用量配额（Token / 请求次数 / 成本 × 日/周/月/年）。「超限拒绝」规则达到 100%
-          后网关自动拒绝该用户/项目的请求（429），配额重置或提高限额后自动恢复。
+          后网关自动拒绝该用户/项目/Key 的请求（429），配额重置或提高限额后自动恢复。
         </p>
       </div>
       <div class="ui-page-actions">
@@ -502,14 +611,38 @@ onMounted(load);
           <UiSelect
             v-model="form.scopeType"
             label="对象类型"
-            :options="[
-              { value: 'USER', label: '用户' },
-              { value: 'PROJECT', label: '项目' },
-            ]"
+            :options="scopeTypeOptions"
             data-testid="quota-scope-type"
-            @change="form.scopeId = ''"
+            @change="onScopeTypeChange"
           />
+          <template v-if="form.scopeType === 'VIRTUAL_KEY'">
+            <UiSelect
+              v-model="keyOwnerId"
+              label="所属用户"
+              required
+              placeholder="选择用户"
+              :options="ownerOptions"
+              data-testid="quota-key-owner"
+              @change="onKeyOwnerChange"
+            />
+            <UiSelect
+              v-model="form.scopeId"
+              label="单把 Key"
+              required
+              :placeholder="keyOwnerId ? '选择 Key' : '请先选择用户'"
+              :options="scopeOptions"
+              :loading="keysLoading"
+              :disabled="!keyOwnerId"
+              :error="keysError"
+              data-testid="quota-key-scope"
+            />
+            <p class="next-quota__key-hint" data-testid="quota-key-hint">
+              Key 级配额约束的是一把 Key
+              的用量，不是这个人的总用量；先选「所属用户」，再选他名下的一把 Key。
+            </p>
+          </template>
           <UiSelect
+            v-else
             v-model="form.scopeId"
             label="配额对象"
             required
@@ -573,6 +706,7 @@ onMounted(load);
             <UiButton
               variant="primary"
               :loading="saving"
+              :disabled="form.scopeType === 'VIRTUAL_KEY' && !form.scopeId"
               data-testid="quota-rule-save"
               @click="save"
             >
@@ -746,6 +880,13 @@ onMounted(load);
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--ui-space-4) var(--ui-space-5);
+}
+
+.next-quota__key-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--ui-font-size-sm);
+  color: var(--ui-foreground-secondary);
 }
 
 .next-quota__actions {

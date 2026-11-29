@@ -2897,7 +2897,7 @@ export interface components {
         };
         UpsertQuotaRuleRequest: {
             /** @enum {string} */
-            scopeType: "USER" | "PROJECT";
+            scopeType: "USER" | "PROJECT" | "VIRTUAL_KEY";
             /** Format: uuid */
             scopeId: string;
             /** @enum {string} */
@@ -2940,7 +2940,7 @@ export interface components {
             /** Format: uuid */
             id?: string | null;
             /** @enum {string|null} */
-            scopeType?: "USER" | "PROJECT" | null;
+            scopeType?: "USER" | "PROJECT" | "VIRTUAL_KEY" | null;
             /** Format: uuid */
             scopeId?: string | null;
             scopeName?: string | null;

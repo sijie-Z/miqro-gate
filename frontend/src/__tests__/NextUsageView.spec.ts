@@ -166,6 +166,35 @@ describe('NextUsageView', () => {
     expect(wrapper.find('[data-testid="my-quota-cost-unpriced"]').exists()).toBe(false);
   });
 
+  it('names the governed key on a VIRTUAL_KEY quota row (ADR-0029)', async () => {
+    mockApi.listMyQuotaRules.mockResolvedValue([
+      quotaRule({
+        id: 'qr-k1',
+        scopeType: 'VIRTUAL_KEY',
+        scopeId: 'k1',
+        scopeName: 'claude-code-main',
+        scopeTag: 'mk_live_pre',
+      }),
+      // A key row that no longer resolves renders the honest fallback rather
+      // than an empty label or a crash.
+      quotaRule({
+        id: 'qr-k2',
+        scopeType: 'VIRTUAL_KEY',
+        scopeId: 'k2',
+        scopeName: null,
+        scopeTag: null,
+      }),
+    ]);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const rows = wrapper.findAll('[data-testid="my-quota-row"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.find('[data-testid="my-quota-scope"]').text()).toContain('claude-code-main');
+    expect(rows[1]!.find('[data-testid="my-quota-scope"]').text()).toContain('你的一把 Key');
+  });
+
   it('#943: marks a COST quota row as a lower bound when its window could not be fully priced', async () => {
     mockApi.listMyQuotaRules.mockResolvedValue([
       quotaRule({

@@ -29,7 +29,7 @@ export type BudgetLevel = 'NORMAL' | 'WARNING' | 'EXCEEDED';
 
 export type ModelApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
-export type QuotaScopeType = 'USER' | 'PROJECT';
+export type QuotaScopeType = 'USER' | 'PROJECT' | 'VIRTUAL_KEY';
 export type QuotaMetric = 'TOKENS' | 'REQUESTS' | 'COST';
 export type QuotaPeriod = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
 export type QuotaRuleStatus = 'ACTIVE' | 'DISABLED';

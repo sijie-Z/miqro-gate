@@ -149,6 +149,15 @@ export function listVirtualKeys(): Promise<VirtualKeyView[]> {
   return getList<VirtualKeyView>('/api/v1/me/virtual-keys');
 }
 
+/**
+ * ADR-0029 §4 step 4: one user's Virtual Keys (safe metadata), for the admin
+ * quota form's "single key" picker. The open admin-api listing requires a
+ * `userId`; `AdminApiKeyAuthFilter` also admits a SYSTEM_ADMIN portal session.
+ */
+export function listVirtualKeysForUser(userId: string): Promise<VirtualKeyView[]> {
+  return getList<VirtualKeyView>('/api/v1/admin-api/virtual-keys', { userId });
+}
+
 export function createVirtualKey(
   request: CreateVirtualKeyRequest,
 ): Promise<CreateVirtualKeyResponse> {
