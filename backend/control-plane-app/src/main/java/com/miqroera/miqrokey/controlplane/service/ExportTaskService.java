@@ -197,19 +197,17 @@ public class ExportTaskService {
         return task;
     }
 
-    /** Recent tasks for the admin UI (metadata only). */
-    public List<ExportTask> recent(UUID tenantId, int limit) {
-        return jdbc.query("""
-                SELECT * FROM export_tasks WHERE tenant_id = :tenantId
-                ORDER BY created_at DESC LIMIT :limit
-                """, new MapSqlParameterSource("tenantId", tenantId).addValue("limit", Math.min(limit, 50)),
-                ROW_MAPPER);
-    }
-
     /**
      * Recent tasks for the open admin API (ADR-0015): metadata only, and the query
      * never reads {@code file_bytes} so artifact payloads stay off the machine
      * surface entirely.
+     *
+     * <p>
+     * This replaced an earlier {@code recent(...)} that returned whole rows and
+     * clamped the page size with {@code Math.min(limit, 50)} — no floor, so a
+     * negative {@code limit} reached SQL as {@code LIMIT -1} and the endpoint
+     * answered 500. The surviving clamp below bounds both ends.
+     * </p>
      */
     public List<ExportTaskView> recentMeta(UUID tenantId, int limit) {
         return jdbc.query("""
