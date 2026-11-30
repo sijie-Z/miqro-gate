@@ -111,8 +111,14 @@ public class WebhookEndpointService {
                 endpoint.updatedAt());
     }
 
-    @Transactional
-    public WebhookEndpoint update(UUID tenantId, UUID endpointId, String name, Boolean enabled, Integer timeoutMs,
+    /**
+     * The write itself. Deliberately private and <b>not</b> {@code @Transactional}:
+     * the only caller is {@link #updateView}, which owns the transaction. A public
+     * transactional method here was reachable only through a self-call, where the
+     * annotation is silently inert — removing the outer annotation later would have
+     * dropped the transaction with no compile error and no failing test.
+     */
+    private WebhookEndpoint update(UUID tenantId, UUID endpointId, String name, Boolean enabled, Integer timeoutMs,
             AuditContext context) {
         if (name != null) {
             validateName(name);
@@ -145,7 +151,11 @@ public class WebhookEndpointService {
         return updated;
     }
 
-    /** Update returning the safe view. */
+    /**
+     * Update returning the safe view. This is the only transactional entry point
+     * for a webhook edit; the write it calls is private, so the boundary is decided
+     * here and nowhere else.
+     */
     @Transactional
     public WebhookEndpointView updateView(UUID tenantId, UUID endpointId, String name, Boolean enabled,
             Integer timeoutMs, AuditContext context) {
