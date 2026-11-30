@@ -32,6 +32,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -256,6 +257,17 @@ class ExportTaskBoundedReadIntegrationTest {
                 "user_sessions", "users")) {
             jdbc.update("DELETE FROM " + table, new MapSqlParameterSource());
         }
+    }
+
+    @Test
+    @DisplayName("a negative or oversized limit is clamped, not passed to SQL as LIMIT -1")
+    void limitIsClampedAtBothEnds() throws Exception {
+        // The page size reaches the query as a bound parameter: `LIMIT -1` is a
+        // PostgreSQL error, so an unclamped floor turned ?limit=-1 into a 500.
+        mockMvc.perform(get("/api/v1/admin/exports").param("limit", "-1").cookie(sessionCookie))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/admin/exports").param("limit", "10000").cookie(sessionCookie))
+                .andExpect(status().isOk());
     }
 
     private static Cookie cookie(MvcResult r, String name) {
