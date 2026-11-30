@@ -261,6 +261,34 @@ describe('NextAdminUsageView', () => {
     });
   }
 
+  it('upstream token line appears only when coalescing actually saved usage', async () => {
+    const base = summaryFor('project');
+    // A response without the field is "unknown", not "upstream used zero" — the line
+    // must stay hidden rather than print a fabricated 0.
+    mockApi.adminUsageSummary.mockResolvedValue(base);
+    const withoutField = mountView();
+    await flushPromises();
+    expect(withoutField.find('[data-testid="usage-upstream-tokens"]').exists()).toBe(false);
+
+    // totals: 20000 + 5000 + 300 + 800 = 26100 observed; 10000 + 2000 + 300 + 800 =
+    // 13100 upstream, so the merge saved 13000.
+    const withUpstream = {
+      ...base,
+      totals: {
+        ...base.totals,
+        upstreamTokens: { input: 10_000, output: 2_000, cacheRead: 300, cacheCreation: 800 },
+      },
+    } as UsageSummary;
+    mockApi.adminUsageSummary.mockResolvedValue(withUpstream);
+    const view = mountView();
+    await flushPromises();
+    const line = view.find('[data-testid="usage-upstream-tokens"]');
+    expect(line.exists()).toBe(true);
+    expect(line.text()).toContain('上游实发');
+    expect(line.text()).toMatch(/13[\s,.]?100/);
+    expect(line.text()).toMatch(/13[\s,.]?000/);
+  });
+
   it('#1114: the breakdown CSV quotes cells and neutralizes formula starts', async () => {
     // jsdom's Blob has no .text(); capture the source string at construction.
     const parts: string[] = [];

@@ -116,7 +116,25 @@ const seriesOptions: Array<{ value: 'day' | 'month'; label: string }> = [
 ];
 
 function tokenTotal(g: UsageGroup | null | undefined): number {
-  const t = g?.tokens;
+  return tokensSum(g?.tokens);
+}
+
+/**
+ * Sums one token breakdown. `upstreamTokens` has the same shape as `tokens`, and
+ * the two are equal unless single-flight coalescing is enabled (ADR-0008): a
+ * coalesced waiter repeats the leader's usage without spending it upstream.
+ */
+function tokensSum(
+  t:
+    | {
+        input?: number | null;
+        output?: number | null;
+        cacheRead?: number | null;
+        cacheCreation?: number | null;
+      }
+    | null
+    | undefined,
+): number {
   return (t?.input ?? 0) + (t?.output ?? 0) + (t?.cacheRead ?? 0) + (t?.cacheCreation ?? 0);
 }
 
@@ -211,6 +229,20 @@ const totalTokensCn = computed(() => {
   if (v >= 100_000_000) return `${(v / 100_000_000).toFixed(2)} 亿`;
   if (v >= 10_000) return `${(v / 10_000).toFixed(1)} 万`;
   return String(v);
+});
+/**
+ * 上游实发 token。配额判定用的就是这个数（`QuotaWatermarks` 读 `upstreamTokens`），
+ * 它与上面的观察值只在开启单飞合并时不同 —— 合并等待者重复了发起者的用量，却没有
+ * 真的打到上游。两者相等时下面那行不渲染，所以默认部署完全看不到这一行。
+ */
+const upstreamTokensAll = computed(() => tokensSum(summary.value?.totals?.upstreamTokens));
+/**
+ * 只有 `upstreamTokens` 真的存在时才比较：字段缺失（旧响应）不等于「上游用量为 0」，
+ * 把它当 0 会显示一行「上游实发 0」的假信息。这和整个仓库「未知不是零」的纪律一致。
+ */
+const coalescedTokenGap = computed(() => {
+  const upstream = summary.value?.totals?.upstreamTokens;
+  return upstream == null ? 0 : Math.max(0, totalTokensAll.value - upstreamTokensAll.value);
 });
 /**
  * 缓存命中率（Token 口径）= 缓存读取 ÷（缓存读取 + 新增输入）—— the prompt-cache
@@ -1199,6 +1231,14 @@ onMounted(() => {
           <span class="next-admin-usage__hero-label">真实消耗 Tokens</span>
           <span class="next-admin-usage__hero-value ui-num">{{ fmtNum(totalTokensAll) }}</span>
           <span class="next-admin-usage__hero-cn">≈ {{ totalTokensCn }}</span>
+          <span
+            v-if="coalescedTokenGap > 0"
+            class="next-admin-usage__hero-cn"
+            data-testid="usage-upstream-tokens"
+          >
+            上游实发 {{ fmtNum(upstreamTokensAll) }}（合并请求未实发
+            {{ fmtNum(coalescedTokenGap) }}，配额按上游计）
+          </span>
         </div>
         <div class="next-admin-usage__hero-aside">
           <div class="next-admin-usage__hero-mini">
