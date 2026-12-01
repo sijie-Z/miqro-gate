@@ -60,9 +60,11 @@ class UsageStatsGroupBySqlTest {
     @DisplayName("every other hits dimension keeps its fragment joined to the four key columns by ', '")
     void everyHitsDimensionKeepsItsFragment() {
         for (GroupBy dimension : GroupBy.values()) {
-            if (dimension == GroupBy.CACHE_LEVEL) {
-                // Pinned exactly by cacheLevelHitsGroupByCarriesNoLiteral: no
-                // fragment at all, so no leading ", " either.
+            if (dimension == GroupBy.CACHE_LEVEL || dimension == GroupBy.SESSION) {
+                // Both deliberately carry no fragment; each is pinned exactly by
+                // its own test (cacheLevelHitsGroupByCarriesNoLiteral and
+                // sessionDimensionDoesNotFabricateAttribution), so skipping them
+                // here does not weaken the fragment-join assertion for the rest.
                 continue;
             }
             assertThat(hitsGroupByClause(dimension)).as("%s hits GROUP BY", dimension).startsWith("GROUP BY ")
@@ -79,6 +81,30 @@ class UsageStatsGroupBySqlTest {
     void cacheLevelEventsGroupByTheRealColumn() {
         assertThat(eventsGroupByClause(GroupBy.CACHE_LEVEL))
                 .isEqualTo("GROUP BY ue.cache_level, ue.provider_product_id, ue.model_id, ue.cache_level");
+    }
+
+    @Test
+    @DisplayName("session: usage rows group by COALESCE(session_id, ''); hits carry no session fragment")
+    void sessionDimensionDoesNotFabricateAttribution() {
+        String events = captureSql(GroupBy.SESSION, false);
+        // NULL session ids fold into one explicit empty-key group; the label says
+        // they are unattributed rather than pretending they share a name.
+        assertThat(groupByClause(events))
+                .isEqualTo("GROUP BY COALESCE(ue.session_id, ''), ue.provider_product_id, ue.model_id, ue.cache_level");
+        assertThat(events).contains("COALESCE(ue.session_id, '') AS group_key");
+        // Derived from the grouped expression: a second COALESCE with a
+        // different fallback is not a GROUP BY expression and PostgreSQL would
+        // reject the query.
+        assertThat(events).contains("COALESCE(NULLIF(COALESCE(ue.session_id, ''), ''), '（无会话标识）') AS label");
+
+        // Cache-hit rows have no session column at all. The hits query must not
+        // join or select one; it reports a fixed group instead, and — exactly like
+        // CACHE_LEVEL — its SQL fragment stays out of GROUP BY.
+        String hits = captureSql(GroupBy.SESSION, true);
+        assertThat(groupByClause(hits))
+                .isEqualTo("GROUP BY e.provider_product_id, e.model_id, e.cache_key, e.meta_json");
+        assertThat(hits).contains("'' AS group_key, '缓存命中' AS label");
+        assertThat(hits).doesNotContainIgnoringCase("session_id");
     }
 
     // ------------------------------------------------------------------

@@ -900,6 +900,30 @@ class AdminUsageApiIntegrationTest {
         }
 
         /**
+         * A usage row carrying the client session id (V54) — the column the session
+         * dimension groups by. A null {@code sessionId} is the row shape of a client
+         * that never sent {@code X-Claude-Code-Session-Id}.
+         */
+        void insertUsageWithSession(UUID keyId, String providerRequestId, long input, long output, String sessionId,
+                Instant occurredAt) {
+            jdbc.update("""
+                    INSERT INTO usage_event
+                        (id, tenant_id, provider_request_id, virtual_key_id, project_id, provider_product_id,
+                         credential_id, model_id, cache_level, input_tokens, output_tokens, total_tokens, latency_ms,
+                         upstream_status_code, is_complete, usage_missing, gateway_request_id, occurred_at, session_id)
+                    VALUES (:id, :tenantId, :providerRequestId, :keyId, :projectId, :productId, :credentialId, :model,
+                            'UPSTREAM', :input, :output, :total, 42, 200, TRUE, FALSE, 'greq', :occurredAt, :sessionId)
+                    """,
+                    new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", tenantId)
+                            .addValue("providerRequestId", providerRequestId).addValue("keyId", keyId)
+                            .addValue("projectId", projectId).addValue("productId", productId)
+                            .addValue("credentialId", credentialId).addValue("model", MODEL).addValue("input", input)
+                            .addValue("output", output).addValue("total", input + output)
+                            .addValue("occurredAt", Timestamp.from(occurredAt))
+                            .addValue("sessionId", sessionId, java.sql.Types.VARCHAR));
+        }
+
+        /**
          * A second subscription on the same product, with its own credential, grant and
          * a key bound to that credential — the #1234 shape: usage reaches a
          * subscription through {@code virtual_keys.upstream_credential_id}, and the V1
@@ -1347,6 +1371,103 @@ class AdminUsageApiIntegrationTest {
     }
 
     @Test
+    @DisplayName("groupBy=session separates conversations from each other and from the unattributed rows")
+    void sessionGroupingSeparatesConversationsAndUnattributedRows() throws Exception {
+        fx.insertCatalogAndGrant();
+        UUID ownKey = fx.createOwnKey();
+        fx.insertPrices(); // INPUT 1.00 / OUTPUT 2.00 per 1M tokens
+        Instant t = Instant.now().minusSeconds(120);
+        // sess-alpha: two calls (1.00 input + 1.00 output); sess-beta: one
+        // (0.50 output); the null row: 2.00 input, no session header.
+        fx.insertUsageWithSession(ownKey, "chatcmpl-sess-a1", 1_000_000L, 0L, "sess-alpha", t);
+        fx.insertUsageWithSession(ownKey, "chatcmpl-sess-a2", 0L, 500_000L, "sess-alpha", t.plusSeconds(1));
+        fx.insertUsageWithSession(ownKey, "chatcmpl-sess-b1", 0L, 250_000L, "sess-beta", t.plusSeconds(2));
+        fx.insertUsageWithSession(ownKey, "chatcmpl-sess-none", 2_000_000L, 0L, null, t.plusSeconds(3));
+
+        mockMvc.perform(get("/api/v1/admin/usage/summary").param("groupBy", "session").cookie(adminSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.groupBy").value("session"))
+                .andExpect(jsonPath("$.groups.length()").value(3))
+                .andExpect(jsonPath("$.groups[*].label", containsInAnyOrder("sess-alpha", "sess-beta", "（无会话标识）")))
+                .andExpect(jsonPath("$.groups[?(@.label=='sess-alpha')].requests.upstream").value(contains(2)));
+
+        JsonNode groups = objectMapper.readTree(summaryBody("session")).path("groups");
+        JsonNode alpha = groupByLabel(groups, "sess-alpha");
+        Assertions.assertThat(alpha.path("cost").path("upstreamPaid").decimalValue()).as("sess-alpha cost")
+                .isEqualByComparingTo("2.00");
+        Assertions.assertThat(alpha.path("requests").path("upstream").asLong()).as("sess-alpha calls").isEqualTo(2);
+        JsonNode beta = groupByLabel(groups, "sess-beta");
+        Assertions.assertThat(beta.path("cost").path("upstreamPaid").decimalValue()).as("sess-beta cost")
+                .isEqualByComparingTo("0.50");
+        Assertions.assertThat(beta.path("requests").path("upstream").asLong()).as("sess-beta calls").isEqualTo(1);
+
+        // The null session id is its own group, not folded into a named session.
+        JsonNode unattributed = groupByLabel(groups, "（无会话标识）");
+        Assertions.assertThat(unattributed.path("groupKey").asText()).as("missing-id group key").isEmpty();
+        Assertions.assertThat(unattributed.path("requests").path("upstream").asLong()).as("missing-id calls")
+                .isEqualTo(1);
+        Assertions.assertThat(unattributed.path("tokens").path("input").asLong()).as("missing-id input tokens")
+                .isEqualTo(2_000_000L);
+        Assertions.assertThat(unattributed.path("cost").path("upstreamPaid").decimalValue()).as("missing-id cost")
+                .isEqualByComparingTo("2.00");
+
+        // Same facts, differently cut: the established dimensions must still
+        // reconcile with the new one.
+        JsonNode sessionTotals = objectMapper.readTree(summaryBody("session")).path("totals");
+        for (String dimension : List.of("PROJECT", "USER", "MODEL")) {
+            JsonNode totals = objectMapper.readTree(summaryBody(dimension)).path("totals");
+            Assertions.assertThat(totals.path("requests").path("upstream").asLong()).as("%s requests", dimension)
+                    .isEqualTo(sessionTotals.path("requests").path("upstream").asLong());
+            Assertions.assertThat(totals.path("tokens").path("input").asLong()).as("%s input tokens", dimension)
+                    .isEqualTo(sessionTotals.path("tokens").path("input").asLong());
+            Assertions.assertThat(totals.path("cost").path("upstreamPaid").decimalValue()).as("%s cost", dimension)
+                    .isEqualByComparingTo(sessionTotals.path("cost").path("upstreamPaid").decimalValue());
+        }
+    }
+
+    @Test
+    @DisplayName("groupBy=session keeps cache hits in their own fixed group — never in the unattributed usage group")
+    void sessionGroupingKeepsCacheHitsInTheirOwnGroup() throws Exception {
+        fx.insertCatalogAndGrant();
+        UUID ownKey = fx.createOwnKey();
+        fx.insertPrices();
+        // One null-session forwarded call plus one cache entry hit at both levels:
+        // both have no session attribution, but they are different groups. Folding
+        // them together would either charge the hits to "（无会话标识）" or drop
+        // the hit group, depending on row order.
+        fx.insertUsageWithSession(ownKey, "chatcmpl-sess-none", 1_000_000L, 0L, null, Instant.now().minusSeconds(60));
+        fx.insertCacheHits(ownKey, 1_000L, 500L, 1, 1);
+
+        mockMvc.perform(get("/api/v1/admin/usage/summary").param("groupBy", "session").cookie(adminSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.groupBy").value("session"))
+                .andExpect(jsonPath("$.groups.length()").value(2))
+                .andExpect(jsonPath("$.groups[*].label", containsInAnyOrder("（无会话标识）", "缓存命中")));
+
+        JsonNode groups = objectMapper.readTree(summaryBody("session")).path("groups");
+        JsonNode unattributed = groupByLabel(groups, "（无会话标识）");
+        JsonNode cacheHit = groupByLabel(groups, "缓存命中");
+        // The fixed group is not a session id — it carries the empty key and only
+        // the hits, nothing from the null-session usage row.
+        Assertions.assertThat(cacheHit.path("groupKey").asText()).as("hit group key").isEmpty();
+        Assertions.assertThat(cacheHit.path("requests").path("upstream").asLong()).as("hit group forwarded calls")
+                .isZero();
+        Assertions.assertThat(cacheHit.path("requests").path("l1Hit").asLong()).as("hit group L1").isEqualTo(1);
+        Assertions.assertThat(cacheHit.path("requests").path("l2Hit").asLong()).as("hit group L2").isEqualTo(1);
+        Assertions.assertThat(cacheHit.path("cost").path("upstreamPaid").decimalValue()).as("hit group paid cost")
+                .isEqualByComparingTo("0");
+        // 2 hits x (1000 x 1.00 + 500 x 2.00) / 1e6 = 0.004.
+        Assertions.assertThat(cacheHit.path("cost").path("savedByGatewayCache").decimalValue())
+                .as("hit group saved cost").isEqualByComparingTo("0.004");
+        Assertions.assertThat(unattributed.path("requests").path("upstream").asLong()).as("no-session calls")
+                .isEqualTo(1);
+        Assertions.assertThat(unattributed.path("requests").path("l1Hit").asLong())
+                .as("the hit must not be charged to the no-session group").isZero();
+        Assertions.assertThat(unattributed.path("requests").path("l2Hit").asLong())
+                .as("the hit must not be charged to the no-session group").isZero();
+        Assertions.assertThat(unattributed.path("cost").path("savedByGatewayCache").decimalValue())
+                .as("the hit saving must not be charged to the no-session group").isEqualByComparingTo("0");
+    }
+
+    @Test
     @DisplayName("#1200: groupBy=cache_level is served — each hit lands in its own L1/L2 group")
     void cacheLevelGroupingValuesEachHitOnce() throws Exception {
         fx.insertCatalogAndGrant();
@@ -1447,6 +1568,16 @@ class AdminUsageApiIntegrationTest {
     private String summaryBody(String groupBy) throws Exception {
         return mockMvc.perform(get("/api/v1/admin/usage/summary").param("groupBy", groupBy).cookie(adminSession))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    /** One group of a summary body by its display label. */
+    private static JsonNode groupByLabel(JsonNode groups, String label) {
+        for (JsonNode group : groups) {
+            if (label.equals(group.path("label").asText())) {
+                return group;
+            }
+        }
+        throw new AssertionError("missing group '" + label + "' in " + groups);
     }
 
     /**

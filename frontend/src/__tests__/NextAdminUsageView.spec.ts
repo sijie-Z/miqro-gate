@@ -590,6 +590,47 @@ describe('NextAdminUsageView', () => {
     expect(summaryCalls()).toContainEqual(expect.objectContaining({ groupBy: 'model' }));
   });
 
+  it('offers the session dimension, sends groupBy=session and renders its labels', async () => {
+    mockApi.adminUsageSummary.mockImplementation(async (query) => {
+      if (String(query?.groupBy) === 'session') {
+        return {
+          groupBy: 'session',
+          groups: [
+            group('sess-1', 'sess-1', 2, 3_000, 500, 0.01),
+            // The two unattributed groups share the empty key: the table must
+            // still render both, so its row identity includes the label.
+            group('', '（无会话标识）', 1, 1_000, 0, 0.002),
+            group('', '缓存命中', 0, 0, 0, 0),
+          ],
+          totals: group('__totals__', '合计', 3, 4_000, 500, 0.012),
+        } as UsageSummary;
+      }
+      return summaryFor(String(query?.groupBy ?? 'project'));
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('[data-testid="usage-tab-breakdown"]').trigger('click');
+    await flushPromises();
+    await wrapper.find('[data-testid="usage-group-by"] [data-option="session"]').trigger('click');
+    await flushPromises();
+
+    expect(summaryCalls()).toContainEqual(expect.objectContaining({ groupBy: 'session' }));
+    expect(headerTitles(wrapper, 'usage-breakdown-table')).toContain('会话');
+    // Three groups, two of them sharing the empty groupKey: the rendered row
+    // identities must be distinct, not just the labels. `data-row-key` mirrors
+    // the table's `:key`, so reverting row-key to the raw group key makes the
+    // two empty-key rows share "" and fails this assertion.
+    const sessionRows = wrapper.findAll('[data-testid="usage-breakdown-table"] tbody tr');
+    expect(sessionRows).toHaveLength(3);
+    const rowKeys = sessionRows.map((tr) => tr.attributes('data-row-key'));
+    expect(new Set(rowKeys).size).toBe(3);
+    const table = wrapper.find('[data-testid="usage-breakdown-table"]').text();
+    expect(table).toContain('sess-1');
+    expect(table).toContain('（无会话标识）');
+    expect(table).toContain('缓存命中');
+  });
+
   it('jumps to an explicit page through the pager input (#758)', async () => {
     const wrapper = mountView();
     await flushPromises();

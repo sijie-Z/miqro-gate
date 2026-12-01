@@ -1427,6 +1427,7 @@ export const DICT: Record<string, string> = {
     '(YAML frontmatter: name must match the directory, description required). Package limit 5MB. Re-uploading the same name publishes a new version (history and old packages kept; rollback supported).',
   '（可选）': '(optional)',
   '（无法命名）': '(unnamed)',
+  '（无会话标识）': '(no session id)',
   '（预览，未写入）': '(preview, not saved)',
   '还没有虚拟密钥': 'No Virtual Keys yet',
   '还没有虚拟密钥。': 'No Virtual Keys yet.',

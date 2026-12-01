@@ -54,7 +54,17 @@ public interface UsageStatsRepository {
          * Per-provider-product dimension (#758, label = product display name) — the
          * "供应商统计" view: one row per product instance the tenant actually routed to.
          */
-        PRODUCT
+        PRODUCT,
+        /**
+         * Per-client-session dimension (label = the session id, or {@code （无会话标识）} when
+         * the request carried no {@code X-Claude-Code-Session-Id}). The column is
+         * nullable: clients that never send the header have no session attribution.
+         * Missing ids share <em>one</em> explicit group instead of being dropped or
+         * guessed into a named session. Cache-hit rows carry no session attribution at
+         * all and are reported as their own fixed {@code 缓存命中} group (see the hits
+         * SQL).
+         */
+        SESSION
     }
 
     /**

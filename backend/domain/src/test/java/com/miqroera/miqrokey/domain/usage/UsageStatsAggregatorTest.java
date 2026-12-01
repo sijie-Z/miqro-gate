@@ -258,4 +258,56 @@ class UsageStatsAggregatorTest {
             assertThat(unpricedFetch.cost()).isEqualByComparingTo("6.001");
         }
     }
+
+    @Nested
+    @DisplayName("group identity (groupKey, label)")
+    class GroupIdentity {
+
+        @Test
+        @DisplayName("the no-session group and the cache-hit group share a key but stay apart")
+        void sameKeyDifferentLabelStaySeparate() {
+            // The session dimension's two unattributed groups: usage rows without a
+            // client session id and cache-hit rows both use the empty key. Keying the
+            // merge on groupKey alone folded the hits into the no-session group (and
+            // made the hit group vanish) whenever both existed.
+            UsageStatsAggregator.UsageAggRow noSession = new UsageStatsAggregator.UsageAggRow("", "（无会话标识）", PRODUCT,
+                    MODEL, CacheLevel.UPSTREAM, 1, null, INPUT_COST, OUTPUT_COST, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, UsageStatsAggregator.PricingGap.NONE, null);
+            UsageStatsAggregator.HitAggRow hits = new UsageStatsAggregator.HitAggRow("", "缓存命中", PRODUCT, MODEL, 1, 1,
+                    new TokenBucket(1_000L, 500L, null, null, null, null, 1_500L, null), INPUT_COST, OUTPUT_COST,
+                    BigDecimal.ZERO, BigDecimal.ZERO, 0);
+
+            UsageStatsAggregator.UsageSummary summary = UsageStatsAggregator.aggregate("session", List.of(noSession),
+                    List.of(hits));
+
+            assertThat(summary.groups()).extracting(UsageStatsAggregator.GroupSummary::label)
+                    .containsExactlyInAnyOrder("（无会话标识）", "缓存命中");
+            UsageStatsAggregator.GroupSummary unattributed = summary.groups().stream()
+                    .filter(g -> g.label().equals("（无会话标识）")).findFirst().orElseThrow();
+            UsageStatsAggregator.GroupSummary cacheHit = summary.groups().stream().filter(g -> g.label().equals("缓存命中"))
+                    .findFirst().orElseThrow();
+            assertThat(unattributed.requests().upstream()).isEqualTo(1);
+            assertThat(unattributed.requests().l1Hit()).isZero();
+            assertThat(cacheHit.requests().upstream()).isZero();
+            assertThat(cacheHit.requests().l1Hit()).isEqualTo(1);
+            assertThat(cacheHit.requests().l2Hit()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("rows with the same key and label still fold into one group")
+        void sameKeyAndLabelMerge() {
+            UsageStatsAggregator.UsageAggRow a = new UsageStatsAggregator.UsageAggRow("s1", "s1", PRODUCT, MODEL,
+                    CacheLevel.UPSTREAM, 1, null, INPUT_COST, OUTPUT_COST, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, UsageStatsAggregator.PricingGap.NONE, null);
+            UsageStatsAggregator.UsageAggRow b = new UsageStatsAggregator.UsageAggRow("s1", "s1", PRODUCT, MODEL,
+                    CacheLevel.UPSTREAM, 2, null, INPUT_COST, OUTPUT_COST, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, UsageStatsAggregator.PricingGap.NONE, null);
+
+            UsageStatsAggregator.UsageSummary summary = UsageStatsAggregator.aggregate("session", List.of(a, b),
+                    List.of());
+
+            assertThat(summary.groups()).hasSize(1);
+            assertThat(summary.groups().get(0).requests().upstream()).isEqualTo(3);
+        }
+    }
 }

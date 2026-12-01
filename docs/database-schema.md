@@ -258,6 +258,8 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
 
 **V62（#729）增 `idx_usage_event_virtual_key_occurred (virtual_key_id, occurred_at DESC)`**——给管理端"最后使用时间"聚合（`LEFT JOIN (SELECT virtual_key_id, MAX(occurred_at) … GROUP BY virtual_key_id)`）用。V6 的单列 `idx_usage_event_virtual_key_id` 答不了 per-key MAX，`idx_usage_event_occurred_at` 是全局排序而非每 Key，二者都会退化成对这张**永久保留表**的全扫；复合索引使其变成 index-only 反向扫描。**查询与 schema 都没改，只是计划自己变好了。**
 
+**V86（会话维度）增 `idx_usage_event_session (tenant_id, session_id, occurred_at)`**——给按客户端会话（`session_id`，源自 `X-Claude-Code-Session-Id`，V54）聚合的读路径用：查询按 `tenant_id` + `occurred_at` 窗口过滤后按会话归组，单列 `tenant_id` 索引覆盖不了时间窗口与分组键。`session_id` 可空（客户端未发送该头的行保持 NULL），B-tree 同样为 NULL 行建项，所以「无会话标识」组与具名会话组一样能被索引支撑。**只加索引，不改表结构。**
+
 正文（prompt、代码、工具、回答）永不写入。
 
 ### `usage_adjustments` (V63，#709 / F20)

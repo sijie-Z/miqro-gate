@@ -351,9 +351,19 @@ public final class UsageStatsAggregator {
     /**
      * Aggregates the given rows.
      *
+     * <p>
+     * A group's identity is {@code (groupKey, label)}, not the key alone. Every
+     * dimension's SQL groups by both, so for the established dimensions the label
+     * is a function of the key and this changes nothing. The session dimension is
+     * the case that makes the distinction real: rows with no client session id and
+     * cache-hit rows both use the empty group key, but they are different groups —
+     * folding them together would silently attribute cache hits to the "no session"
+     * bucket (or drop the hit group entirely) depending on row order.
+     * </p>
+     *
      * @param groupBy
      *            dimension name (project | virtualKey | cacheLevel | day | user |
-     *            model | month)
+     *            model | month | session)
      * @param usageRows
      *            aggregated usage-event rows
      * @param hitRows
@@ -364,12 +374,14 @@ public final class UsageStatsAggregator {
         Objects.requireNonNull(usageRows, "usageRows");
         Objects.requireNonNull(hitRows, "hitRows");
 
-        Map<String, GroupAccumulator> byGroup = new LinkedHashMap<>();
+        Map<GroupKey, GroupAccumulator> byGroup = new LinkedHashMap<>();
         for (UsageAggRow row : usageRows) {
-            byGroup.computeIfAbsent(row.groupKey(), k -> new GroupAccumulator(k, row.label())).addUsage(row);
+            byGroup.computeIfAbsent(new GroupKey(row.groupKey(), row.label()),
+                    k -> new GroupAccumulator(k.groupKey(), k.label())).addUsage(row);
         }
         for (HitAggRow row : hitRows) {
-            byGroup.computeIfAbsent(row.groupKey(), k -> new GroupAccumulator(k, row.label())).addHit(row);
+            byGroup.computeIfAbsent(new GroupKey(row.groupKey(), row.label()),
+                    k -> new GroupAccumulator(k.groupKey(), k.label())).addHit(row);
         }
 
         GroupAccumulator totals = new GroupAccumulator("TOTALS", "TOTALS");
@@ -381,6 +393,10 @@ public final class UsageStatsAggregator {
         groups.sort(Comparator.comparing(GroupSummary::label));
 
         return new UsageSummary(groupBy, groups, totals.toSummary());
+    }
+
+    /** The merge identity of one group: its key is not unique on its own. */
+    private record GroupKey(String groupKey, String label) {
     }
 
     private static final class GroupAccumulator {

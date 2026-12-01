@@ -1,5 +1,16 @@
 # 开发进度
 
+## 会话交接点 2026-12-01（会话维度用量成本：对照 magpie 的 session cost）
+
+- **形态**：实现轮（对照 `yetone/magpie` 的「每个会话的成本」能力，补一条已采集但从未聚合的读路径）。分支 `feat/usage-session-dimension`（基于 `develop 4159e3a3`）。本地提交；**本会话未执行 push、未开 PR**。**推送归因（已核实，不是异常）**：`39f1c526` 的推送来自**监督方会话**——它在实现会话执行期间以该 head 开了 PR #1561；实现会话自己从未 push，看到的 `update by push` 就是监督方那一次。本会话其后新增的 docs 提交需一并推送，否则合并会漏掉。
+- **范围**：`UsageStatsRepository.GroupBy` 增 `SESSION`（Javadoc 写明无会话头的行单独成组）；`UsageStatsRepositoryImpl` 用量行按 `COALESCE(ue.session_id, '')` 分组、label 为会话标识或「（无会话标识）」——**任务书原写的 `COALESCE(ue.session_id, '（无会话标识）') AS label` 与 GROUP BY 表达式不同，PostgreSQL 会拒绝；实现改为从分组表达式派生 label（`NULLIF`），语义与任务书一致**；缓存命中行没有会话归属，固定分入 key `''`、label「缓存命中」的组，不伪造会话。`parseGroupBy` 合法值列表补 `SESSION`。V86 **只加** `idx_usage_event_session (tenant_id, session_id, occurred_at)`，不改表结构（V1–V85 未动）。`UsageStatsAggregator` 的组身份由 `groupKey` 改为 `(groupKey, label)`：NULL 会话组与缓存命中组共用空 key，仅按 key 合并会把命中静默并进「无会话标识」组（任务书给定 SQL 与 §3 验收之间的冲突，按验收修正并补聚合器单测）。前端 `UsageGroupBy` 增 `session`、维度选择器增「会话」、表头/标签列用后端 label；表格行 key 改用 `(groupKey,label)`（JSON 编码），使两个空 key 组各自稳定渲染；`UiTable` 行暴露 `data-row-key`（与 `:key` 同源）供测试钉住行身份；会话维度**不做下钻**；i18n 词表补「（无会话标识）」英文词条（「缓存命中」已有既有词条）。
+- **未做**：单会话详情页/下钻；OTLP 导出；配额、定价、对账逻辑未改；`UsageGroupBy` 手写联合类型缺 `'product'` 是既有缺口，未在本轮顺手修。
+- **验证**：后端 `UsageStatsAggregatorTest` 15/15（含新增 GroupIdentity 2/2；surefire 对 `@Nested` 外层类会打印一行 `Tests run: 0`，那是无直接用例的外层类，聚合汇总仍为 15）、`UsageStatsGroupBySqlTest` 4/4、`V86UsageEventSessionIndexTest` 2/2（真实 PostgreSQL 17.6，Flyway 应用 86 个迁移）、`AdminUsageApiIntegrationTest` 33/33（含两个会话用例与既有维度回归）、`MeUsageApiIntegrationTest` 7/7、`UsageStatsServiceTest`+`AdminUsageStatsServiceTest` 26/26；前端 `NextAdminUsageView.spec.ts` 39/39、全量 88 文件 817 例全绿，`typecheck`/`lint` 通过；`spotless:check`、`git diff --check` 通过。本机 Docker Desktop 服务无法在无管理员权限下启动，集成测试改走 WSL Ubuntu 的 dockerd（`DOCKER_HOST=tcp://127.0.0.1:2375`、`TESTCONTAINERS_RYUK_DISABLED=true`）。
+- **红证**：① 把 `spec` 的 SESSION 分支临时改成 `ue.model_id` → `sessionGroupingSeparatesConversationsAndUnattributedRows` 失败（`JSON path "$.groups.length()" expected:<3> but was:<1>`）；恢复后两条会话用例 2/2、全类 33/33 全绿。② 把前端 `row-key` 由 `rowKey` 回退为原始 `key` → 会话用例失败（`expected 2 to be 3`，两行同空 key）；恢复后 39/39、全量 817/817 全绿。
+- **机器状态副作用**：为跑集成测试启动了 WSL Ubuntu 的 dockerd（`DOCKER_HOST=tcp://127.0.0.1:2375`、`TESTCONTAINERS_RYUK_DISABLED=true`）；其 restart policy **恢复了用户此前已停止的 DocMind 容器**。未修改、未删除任何容器，这些容器目前处于运行状态——用户若不需要，可自行停止。
+- **生成物**：`OpenApiSpecIntegrationTest` 重新生成 spec，与 `docs/openapi/openapi-3.1.json` **sha256 完全相同**（`groupBy` 在契约里是裸 string 参数，无 enum），破坏性检查 `no breaking OpenAPI changes`；`generated.ts` 由 `npm run gen:types` 重建，无内容变化。
+- **评审**：`.scratch/reports/session-dim-review.md`——全新上下文对抗评审 **APPROVE WITH MINORS**、**0 blocker**；评审独立重跑后端/前端/迁移/OpenAPI 检查。2 条 major 为本次交付的 `progress.md` 交接点与实现者报告（已补齐）。3 条 minor：surefire 对 `@Nested` 外层类的 `Tests run: 0` 报告行曾被误读为“任务书命令少跑”（实跑该命令聚合汇总为 15 例，评审已撤回该条）；前端行身份断言最初只有三行计数、对 `row-key` 回退不具备突变敏感性，评审用内存 transform 实测指出后已加强为 `data-row-key` 唯一性断言（`7f56a890`，回退即 `expected 2 to be 3`）；`UsageGroupBy` 既有缺 `'product'`（既有缺口，仅记录）。增量复审（最终 HEAD）**APPROVE**、0 blocker；评审员随后独立复核 `data-row-key` 机制并做等价变异，确认 Minor 2 关闭。报告 `.scratch/reports/session-dim-report.md`。
+
 ## 会话交接点 2026-11-30（ADR-0029 第 4 步：管理 API 与前端，用户可见自己 Key 的规则）
 
 - **形态**：实现轮（ADR-0029 §4 第 4 步）。分支 `feat/adr-0029-admin-ui`（基于 `develop 73c90fd9`）。本地提交，**未 push、未开 PR**。
