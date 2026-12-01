@@ -179,6 +179,18 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                             + " JOIN teams t ON t.id = tm.team_id AND t.tenant_id = ue.tenant_id",
                     "tm.team_id, t.name");
             case MODEL -> new GroupSpec("ue.model_id AS group_key, ue.model_id AS label", "", "ue.model_id");
+            // The session id is client-presented (nullable): COALESCE gives the
+            // missing-id rows one explicit group key and a label that says they
+            // are unattributed, instead of a NULL key the sort and the console
+            // would each have to special-case. The label is derived from the
+            // grouped expression (NULLIF over the same COALESCE): PostgreSQL only
+            // accepts target expressions built from GROUP BY expressions and
+            // constants, and a second COALESCE with a different fallback is a
+            // different expression.
+            case SESSION -> new GroupSpec(
+                    "COALESCE(ue.session_id, '') AS group_key,"
+                            + " COALESCE(NULLIF(COALESCE(ue.session_id, ''), ''), '（无会话标识）') AS label",
+                    "", "COALESCE(ue.session_id, '')");
             case PRODUCT -> new GroupSpec(
                     "ue.provider_product_id AS group_key,"
                             + " COALESCE(pp.display_name, pp.product_code, ue.provider_product_id::text) AS label",
@@ -194,6 +206,13 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
      * fragment there at all — its group-by is empty (#1200). It used to carry a
      * constant {@code 'HIT'} key, which PostgreSQL rejects as a bare literal in
      * GROUP BY.
+     *
+     * <p>
+     * SESSION is the other dimension whose fragment is empty. Cache-hit rows have
+     * no session attribution (the session id lives only on {@code usage_event}), so
+     * all hits — whatever the client session they were served for — land in one
+     * explicit {@code 缓存命中} group rather than being guessed into a session.
+     * </p>
      */
     private GroupSpec hitsSpec(GroupBy groupBy, int tzOffsetMinutes) {
         return switch (groupBy) {
@@ -224,6 +243,14 @@ public class UsageStatsRepositoryImpl implements UsageStatsRepository {
                             + " JOIN teams t ON t.id = tm.team_id AND t.tenant_id = h.tenant_id",
                     "tm.team_id, t.name");
             case MODEL -> new GroupSpec("e.model_id AS group_key, e.model_id AS label", "", "e.model_id");
+            // A cache hit has NO session attribution: the hit is served by the
+            // gateway's cache and carries no client session id, so inventing one
+            // (or folding the hit into a named session's row) would be fabricated
+            // attribution. The fixed group says exactly what it is. Its key is the
+            // empty string for the same reason as the usage side's missing-id
+            // group, and the group-by fragment stays empty (like CACHE_LEVEL
+            // above): the SELECT literal must not reach GROUP BY.
+            case SESSION -> new GroupSpec("'' AS group_key, '缓存命中' AS label", "", "");
             case PRODUCT -> new GroupSpec(
                     "e.provider_product_id AS group_key,"
                             + " COALESCE(pp.display_name, pp.product_code, e.provider_product_id::text) AS label",
