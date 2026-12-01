@@ -114,6 +114,18 @@ class GatewaySecurityHardeningTest {
         TARGET.set(mockProvider.getBaseUrl());
     }
 
+    /**
+     * A client with a connection pool of its own. The autowired {@code
+     * webTestClient} is shared by every test in the class; a request that leaves a
+     * connection half-closed can then be inherited by the next exchange, which is
+     * exactly the shape of the Windows-only hang described in {@code
+     * rejectsUnknownPaths}.
+     */
+    private WebTestClient freshClient() {
+        return WebTestClient.bindToServer().baseUrl("http://localhost:" + gatewayPort)
+                .responseTimeout(java.time.Duration.ofSeconds(10)).build();
+    }
+
     // -------------------------------------------------------------------
     // SSRF guard — private targets never get a connection attempt
     // -------------------------------------------------------------------
@@ -192,23 +204,19 @@ class GatewaySecurityHardeningTest {
         @Test
         @DisplayName("unknown /v1 paths are 404")
         void rejectsUnknownPaths() {
-            // Each request asks the server to close the connection instead of
-            // letting the client pool it. On the Windows CI runner a pooled
-            // connection that the 404 above had already closed was handed to the
-            // next POST, which then waited out the client's 30 s blocking-read
-            // deadline: the server log for that run shows the /v1/embeddings
-            // envelope and nothing for /v2/messages, so the request never
-            // arrived. This is a client-pool artefact of the test harness
-            // (WebTestClient does not retry non-idempotent requests on a closed
-            // connection), not a routing defect, and the assertion is unchanged.
-            webTestClient.post().uri("/v1/embeddings").header("Connection", "close").exchange().expectStatus()
-                    .isNotFound();
-            webTestClient.post().uri("/v2/messages").header("Connection", "close").exchange().expectStatus()
-                    .isNotFound();
-            webTestClient.post().uri("/v1/messages/extra").header("Connection", "close").exchange().expectStatus()
-                    .isNotFound();
-            webTestClient.post().uri("/v1/messages/").header("Connection", "close").exchange().expectStatus()
-                    .isNotFound();
+            // Each check uses a client with its own connection pool. On the
+            // Windows CI runner the second exchange of this method waited out the
+            // client's 30 s blocking-read deadline while the server log showed the
+            // /v1/embeddings envelope and nothing at all for /v2/messages — the
+            // request never arrived. The production code is identical to a run
+            // that passed on the same runner image, so the variable is the shared
+            // client's pool, not the routing. A fresh client per check removes
+            // that variable; the assertion is unchanged — every path must still be
+            // a 404 with no upstream call.
+            freshClient().post().uri("/v1/embeddings").exchange().expectStatus().isNotFound();
+            freshClient().post().uri("/v2/messages").exchange().expectStatus().isNotFound();
+            freshClient().post().uri("/v1/messages/extra").exchange().expectStatus().isNotFound();
+            freshClient().post().uri("/v1/messages/").exchange().expectStatus().isNotFound();
             // The percent-encoded slash is the one path whose request line differs
             // by platform: the Windows JDK client passes %2F through while the
             // Linux one decodes it before the request line is built. The property
