@@ -367,7 +367,7 @@ const breakdownRows = computed<BreakdownRow[]>(() => {
       const decided = succeeded + failed;
       return {
         key: String(g.groupKey ?? g.label ?? ''),
-        rowKey: `${g.groupKey ?? ''}\u0000${g.label ?? ''}`,
+        rowKey: JSON.stringify([g.groupKey ?? '', g.label ?? '']),
         label: g.label ?? String(g.groupKey ?? '—'),
         requests: Number(g.requests?.upstream ?? 0),
         tokens,

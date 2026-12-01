@@ -191,6 +191,7 @@ function cellValue(column: UiTableColumn, row: Record<string, unknown>): unknown
             <tr
               v-for="row in sortedData"
               :key="row[rowKey] as string"
+              :data-row-key="String(row[rowKey] ?? '')"
               class="ui-table__row"
               :class="{
                 'ui-table__row--striped': striped,
