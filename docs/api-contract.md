@@ -234,7 +234,7 @@
 
 ### 4.4 用量汇总 `GET /api/v1/me/usage/summary`
 
-参数：`groupBy`（`project | virtual_key | cache_level | day | user | team | model | month | product`，默认 `project`；**I15**：`user`=调用方（label=用户名）、`model`=模型、`month`=自然月 `YYYY-MM`；**#1050**：`day`/`month` 按**调用方给定的固定偏移**分桶（label `YYYY-MM-DD` / `YYYY-MM`），偏移由 `tzOffsetMinutes` 传入（分钟，范围 [-1080, 1080]，缺省 0=UTC；与小时报表同一参数、同一校验，越界返回 400 `TZ_OFFSET_INVALID`）。分桶**与会话/服务器 TimeZone 无关**：同一批数据在任何服务器、任何会话下结果一致；此偏移是「固定偏移」而非 IANA 时区，跨 DST 的历史窗口如需精确本地日应等待后续按 ZoneId 的增强）；**2026-09-15**：`team`=团队成员归属（label=团队名，经成员的 Virtual Key 归集；同一用户属多团队时在各团队分别计入——归属视图非分割口径）；**#758**：`product`=供应商产品（label=产品显示名））、`from`、`to`（ISO-8601，默认最近 93 天窗口；`from` 必须在 `to` 之前，窗口超过 93 天拒绝）。
+参数：`groupBy`（`project | virtual_key | cache_level | day | user | team | model | month | product | session`，默认 `project`；**I15**：`user`=调用方（label=用户名）、`model`=模型、`month`=自然月 `YYYY-MM`；**#1050**：`day`/`month` 按**调用方给定的固定偏移**分桶（label `YYYY-MM-DD` / `YYYY-MM`），偏移由 `tzOffsetMinutes` 传入（分钟，范围 [-1080, 1080]，缺省 0=UTC；与小时报表同一参数、同一校验，越界返回 400 `TZ_OFFSET_INVALID`）。分桶**与会话/服务器 TimeZone 无关**：同一批数据在任何服务器、任何会话下结果一致；此偏移是「固定偏移」而非 IANA 时区，跨 DST 的历史窗口如需精确本地日应等待后续按 ZoneId 的增强）；**2026-09-15**：`team`=团队成员归属（label=团队名，经成员的 Virtual Key 归集；同一用户属多团队时在各团队分别计入——归属视图非分割口径）；**#758**：`product`=供应商产品（label=产品显示名）；**session**=客户端会话（源自 `X-Claude-Code-Session-Id`，label=会话标识；未发送该头的行全部归入「（无会话标识）」一组；缓存命中行没有会话归属，固定归入「缓存命中」一组，不伪造会话）、`from`、`to`（ISO-8601，默认最近 93 天窗口；`from` 必须在 `to` 之前，窗口超过 93 天拒绝）。
 
 ```json
 {
@@ -596,7 +596,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | `GET /api/v1/admin/usage/records` | 全租户分页明细，时间倒序 |
 | `GET /api/v1/admin/usage/hourly` | 逐小时 Token 表（#634）：小时 × 项目 ×（用户/团队） |
 
-`summary` 参数：`groupBy`（`project` | `virtual_key` | `cache_level` | `day` | `user` | `team` | `model` | `month` | `product`，默认 `project`；I15 新增后三者；2026-09-15 增 `team`，同用户多团队按团队分别计入；#758 增 `product`=供应商产品，label=产品显示名；**#1050**：`day`/`month` 按调用方给定的固定偏移分桶——`tzOffsetMinutes`（分钟，[-1080, 1080]，缺省 0=UTC；与小时报表同一参数与校验，越界 400 `TZ_OFFSET_INVALID`），与会话/服务器 TimeZone 无关）、`from`、`to`（同个人端 93 天窗口规则）、可选过滤 `userId`、`projectId`、`virtualKeyId`、`credentialId`、`subscriptionId`（Plan）、`providerProductId`（供应商产品）、`modelId`。明细与汇总的响应结构、`outcomes`（成功率/平均延迟/平均首字）与富集列口径同 §4.4/§4.5（#758）。
+`summary` 参数：`groupBy`（`project` | `virtual_key` | `cache_level` | `day` | `user` | `team` | `model` | `month` | `product` | `session`，默认 `project`；I15 新增后三者；2026-09-15 增 `team`，同用户多团队按团队分别计入；#758 增 `product`=供应商产品，label=产品显示名；**`session`**=客户端会话（label=会话标识；无 `X-Claude-Code-Session-Id` 的行归入「（无会话标识）」；缓存命中行无会话归属，固定归入「缓存命中」组）；**#1050**：`day`/`month` 按调用方给定的固定偏移分桶——`tzOffsetMinutes`（分钟，[-1080, 1080]，缺省 0=UTC；与小时报表同一参数与校验，越界 400 `TZ_OFFSET_INVALID`），与会话/服务器 TimeZone 无关）、`from`、`to`（同个人端 93 天窗口规则）、可选过滤 `userId`、`projectId`、`virtualKeyId`、`credentialId`、`subscriptionId`（Plan）、`providerProductId`（供应商产品）、`modelId`。明细与汇总的响应结构、`outcomes`（成功率/平均延迟/平均首字）与富集列口径同 §4.4/§4.5（#758）。
 
 `records` 参数：`from`、`to`、`page`（默认 1）、`size`（默认 50，1–200）、`before`（不透明游标，可选）及与 `summary` 相同的可选过滤，另支持 `clientIp`（#605，精确匹配调用方地址，用于盗用排查「这个来源都调了什么」）。翻页语义与 `nextCursor` 同 §4.5（#1368）。
 
