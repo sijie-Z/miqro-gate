@@ -192,10 +192,23 @@ class GatewaySecurityHardeningTest {
         @Test
         @DisplayName("unknown /v1 paths are 404")
         void rejectsUnknownPaths() {
-            webTestClient.post().uri("/v1/embeddings").exchange().expectStatus().isNotFound();
-            webTestClient.post().uri("/v2/messages").exchange().expectStatus().isNotFound();
-            webTestClient.post().uri("/v1/messages/extra").exchange().expectStatus().isNotFound();
-            webTestClient.post().uri("/v1/messages/").exchange().expectStatus().isNotFound();
+            // Each request asks the server to close the connection instead of
+            // letting the client pool it. On the Windows CI runner a pooled
+            // connection that the 404 above had already closed was handed to the
+            // next POST, which then waited out the client's 30 s blocking-read
+            // deadline: the server log for that run shows the /v1/embeddings
+            // envelope and nothing for /v2/messages, so the request never
+            // arrived. This is a client-pool artefact of the test harness
+            // (WebTestClient does not retry non-idempotent requests on a closed
+            // connection), not a routing defect, and the assertion is unchanged.
+            webTestClient.post().uri("/v1/embeddings").header("Connection", "close").exchange().expectStatus()
+                    .isNotFound();
+            webTestClient.post().uri("/v2/messages").header("Connection", "close").exchange().expectStatus()
+                    .isNotFound();
+            webTestClient.post().uri("/v1/messages/extra").header("Connection", "close").exchange().expectStatus()
+                    .isNotFound();
+            webTestClient.post().uri("/v1/messages/").header("Connection", "close").exchange().expectStatus()
+                    .isNotFound();
             // The percent-encoded slash is the one path whose request line differs
             // by platform: the Windows JDK client passes %2F through while the
             // Linux one decodes it before the request line is built. The property
