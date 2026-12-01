@@ -23,7 +23,15 @@ export type VirtualKeyStatus = 'ACTIVE' | 'ROTATING' | 'REVOKED' | 'DISABLED';
 export type VirtualKeyPurpose = 'CLAUDE_CODE' | 'CLAUDE_DESKTOP' | 'CODEX' | 'CUSTOM';
 export type CacheLevel = 'UPSTREAM' | 'COALESCED' | 'L1_HIT' | 'L2_HIT';
 export type UsageGroupBy =
-  'project' | 'virtual_key' | 'cache_level' | 'day' | 'user' | 'team' | 'model' | 'month';
+  | 'project'
+  | 'virtual_key'
+  | 'cache_level'
+  | 'day'
+  | 'user'
+  | 'team'
+  | 'model'
+  | 'month'
+  | 'session';
 
 export type BudgetLevel = 'NORMAL' | 'WARNING' | 'EXCEEDED';
 

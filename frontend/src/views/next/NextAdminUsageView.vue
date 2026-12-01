@@ -318,10 +318,18 @@ const GROUP_LABELS: Record<string, string> = {
   day: '日',
   month: '月',
   product: '供应商产品',
+  session: '会话',
 };
 
 interface BreakdownRow {
   key: string;
+  /**
+   * Stable identity for the table's row key. The session dimension can produce
+   * two groups with the same (empty) groupKey — "no session" usage and cache
+   * hits — so the label has to take part in the identity. `key` stays the raw
+   * group key because it is what the drill-down filters send.
+   */
+  rowKey: string;
   label: string;
   requests: number;
   tokens: number;
@@ -359,6 +367,7 @@ const breakdownRows = computed<BreakdownRow[]>(() => {
       const decided = succeeded + failed;
       return {
         key: String(g.groupKey ?? g.label ?? ''),
+        rowKey: `${g.groupKey ?? ''}\u0000${g.label ?? ''}`,
         label: g.label ?? String(g.groupKey ?? '—'),
         requests: Number(g.requests?.upstream ?? 0),
         tokens,
@@ -633,6 +642,7 @@ const groupOptions: UiSelectOption[] = [
   { value: 'model', label: '模型' },
   { value: 'product', label: '供应商产品' },
   { value: 'cache_level', label: '缓存层级' },
+  { value: 'session', label: '会话' },
   { value: 'day', label: '日' },
   { value: 'month', label: '月' },
 ];
@@ -1504,7 +1514,7 @@ onMounted(() => {
         v-else
         :columns="breakdownColumns"
         :data="breakdownRows"
-        row-key="key"
+        row-key="rowKey"
         :loading="summaryLoading"
         empty-title="该窗口没有用量"
         :error="summaryError"
