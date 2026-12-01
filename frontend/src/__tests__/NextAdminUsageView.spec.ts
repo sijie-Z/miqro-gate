@@ -617,6 +617,9 @@ describe('NextAdminUsageView', () => {
 
     expect(summaryCalls()).toContainEqual(expect.objectContaining({ groupBy: 'session' }));
     expect(headerTitles(wrapper, 'usage-breakdown-table')).toContain('会话');
+    // Three groups, two of them sharing the empty groupKey: independent rows
+    // prove the table's row identity is not the raw key.
+    expect(wrapper.findAll('[data-testid="usage-breakdown-table"] tbody tr')).toHaveLength(3);
     const table = wrapper.find('[data-testid="usage-breakdown-table"]').text();
     expect(table).toContain('sess-1');
     expect(table).toContain('（无会话标识）');
