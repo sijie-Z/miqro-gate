@@ -5,8 +5,10 @@ import com.miqroera.miqrokey.gateway.vkey.AuthFailureException;
 /**
  * Single definition of the gateway's error envelope so every endpoint — proxy
  * hot path and control endpoints alike — fails with the same shape:
- * OpenAI-compatible {@code {"error":{"type":...,"message":...}}} with the
- * Anthropic variant for {@code /v1/messages}.
+ * OpenAI-compatible {@code {"error":{"type":...,"message":...}}}, the Anthropic
+ * variant for {@code /v1/messages}, and the Google variant
+ * {@code {"error":{"code":...,"message":...,"status":...}}} for Gemini paths the
+ * gateway recognizes.
  */
 final class ErrorEnvelopes {
 
@@ -20,11 +22,43 @@ final class ErrorEnvelopes {
         // backslashes and control characters so the envelope stays valid JSON
         // (G6 audit fix; the C0 completion landed in #866).
         String message = escape(e.getMessage());
+        // Only the exact Gemini shapes are Google-shaped. An unrecognized
+        // /v1beta path keeps the existing OpenAI-compatible envelope, so the
+        // Google shape can never leak onto /v1/** or arbitrary paths.
+        if (GeminiPath.parse(path).isPresent()) {
+            return "{\"error\":{\"code\":" + e.status() + ",\"message\":\"" + message + "\",\"status\":\""
+                    + googleStatus(e.status()) + "\"}}";
+        }
         String type = escape(e.code());
         boolean isAnthropic = "/v1/messages".equals(path);
         return isAnthropic
                 ? "{\"type\":\"error\",\"error\":{\"type\":\"" + type + "\",\"message\":\"" + message + "\"}}"
                 : "{\"error\":{\"type\":\"" + type + "\",\"message\":\"" + message + "\"}}";
+    }
+
+    /**
+     * Gateway-authored Google-style status strings. This is a stable mapping
+     * from our own HTTP status — never the upstream's raw error body or code
+     * (ADR-0030 D8). 400 is deliberately {@code INVALID_REQUEST} per the
+     * implementation contract for this step.
+     */
+    private static String googleStatus(int status) {
+        return switch (status) {
+            case 400 -> "INVALID_REQUEST";
+            case 401 -> "UNAUTHENTICATED";
+            case 403 -> "PERMISSION_DENIED";
+            case 404 -> "NOT_FOUND";
+            case 405 -> "METHOD_NOT_ALLOWED";
+            case 408 -> "DEADLINE_EXCEEDED";
+            case 409 -> "ALREADY_EXISTS";
+            case 412 -> "FAILED_PRECONDITION";
+            case 413 -> "INVALID_ARGUMENT";
+            case 429 -> "RESOURCE_EXHAUSTED";
+            case 500 -> "INTERNAL";
+            case 501 -> "UNIMPLEMENTED";
+            case 502, 503, 504 -> "UNAVAILABLE";
+            default -> "UNKNOWN";
+        };
     }
 
     /**
