@@ -46,4 +46,23 @@ class ProtocolSupportTest {
         assertThat(ProtocolSupport.supports(Set.of("ANTHROPIC_MESSAGES"), ProtocolFamily.OPENAI_CHAT_COMPLETIONS))
                 .isFalse();
     }
+
+    @Test
+    @DisplayName("Gemini inbound requires its own GEMINI_GENERATE_CONTENT declaration")
+    void geminiInboundRequiresGeminiDeclaration() {
+        assertThat(ProtocolSupport.supports(Set.of("GEMINI_GENERATE_CONTENT"), ProtocolFamily.GEMINI_GENERATE_CONTENT))
+                .isTrue();
+        // A product that speaks only OpenAI or only Anthropic must not be routed
+        // a Gemini request: the Gateway never converts protocols.
+        assertThat(ProtocolSupport.supports(Set.of("OPENAI_COMPATIBLE"), ProtocolFamily.GEMINI_GENERATE_CONTENT))
+                .isFalse();
+        assertThat(ProtocolSupport.supports(Set.of("ANTHROPIC_MESSAGES"), ProtocolFamily.GEMINI_GENERATE_CONTENT))
+                .isFalse();
+        assertThat(ProtocolSupport.supports(Set.of("VENDOR_NATIVE"), ProtocolFamily.GEMINI_GENERATE_CONTENT)).isFalse();
+        // The declaration is also not a wildcard for the other families.
+        assertThat(ProtocolSupport.supports(Set.of("GEMINI_GENERATE_CONTENT"), ProtocolFamily.ANTHROPIC_MESSAGES))
+                .isFalse();
+        assertThat(ProtocolSupport.supports(Set.of("GEMINI_GENERATE_CONTENT"), ProtocolFamily.OPENAI_CHAT_COMPLETIONS))
+                .isFalse();
+    }
 }

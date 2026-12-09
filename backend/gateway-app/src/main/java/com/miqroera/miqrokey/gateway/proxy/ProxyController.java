@@ -39,6 +39,7 @@ import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -124,6 +125,15 @@ public class ProxyController {
     private static final byte[] OPENAI_UNSUPPORTED_PATH_BODY = """
             {"error":{"type":"unsupported_path","message":"Only /v1/messages, /v1/responses, and /v1/chat/completions are supported"}}"""
             .getBytes(StandardCharsets.UTF_8);
+
+    /**
+     * Gemini paths are matched by {@link GeminiPath}, not by Spring placeholders:
+     * the action suffix after ':' is part of the path segment.
+     */
+    private static final String BETA_METHOD_NOT_ALLOWED_MESSAGE = "Only POST is supported on this path";
+
+    private static final String BETA_UNSUPPORTED_PATH_MESSAGE = "Only /v1beta/models/{model}:generateContent and "
+            + ":streamGenerateContent are supported";
 
     private final VirtualKeyResolver keyResolver;
     private final CredentialInjector credentialInjector;
@@ -249,6 +259,57 @@ public class ProxyController {
         response.setStatusCode(HttpStatus.NOT_FOUND);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         return response.writeWith(Mono.just(response.bufferFactory().wrap(OPENAI_UNSUPPORTED_PATH_BODY)));
+    }
+
+    // -------------------------------------------------------------------
+    // Gemini generateContent — recognized /v1beta paths, never converted
+    // -------------------------------------------------------------------
+
+    /**
+     * Gemini puts the model id in the path and the action suffix after ':' is part
+     * of the same segment, so Spring's {@code {model}} placeholder cannot express
+     * it. The mapping therefore matches the subtree and {@link GeminiPath} decides
+     * which exact shapes are recognized; everything else is rejected with the same
+     * {@code unsupported_path} semantics as {@code /v1/**}. A recognized path
+     * enters the shared proxy kernel, where the protocol-declaration gate runs
+     * before the body is read.
+     */
+    @PostMapping("/v1beta/models/**")
+    public Mono<Void> proxyGemini(ServerWebExchange exchange) {
+        if (GeminiPath.parse(exchange.getRequest().getURI().getPath()).isPresent()) {
+            return proxyRequest(exchange);
+        }
+        return rejectBetaRequest(exchange, HttpStatus.NOT_FOUND, "unsupported_path", BETA_UNSUPPORTED_PATH_MESSAGE);
+    }
+
+    /**
+     * Rejects every other {@code /v1beta/**} request: 405 for a supported path with
+     * the wrong method, 404 otherwise. Never contacts the upstream provider. The
+     * envelope carries {@code X-MiqroKey-Request-Id} exactly like the
+     * {@code /v1/**} fallback.
+     */
+    @RequestMapping("/v1beta/**")
+    public Mono<Void> rejectUnsupportedBeta(ServerWebExchange exchange) {
+        if (!HttpMethod.POST.equals(exchange.getRequest().getMethod())) {
+            return rejectBetaRequest(exchange, HttpStatus.METHOD_NOT_ALLOWED, "method_not_allowed",
+                    BETA_METHOD_NOT_ALLOWED_MESSAGE);
+        }
+        return rejectBetaRequest(exchange, HttpStatus.NOT_FOUND, "unsupported_path", BETA_UNSUPPORTED_PATH_MESSAGE);
+    }
+
+    private Mono<Void> rejectBetaRequest(ServerWebExchange exchange, HttpStatus status, String code, String message) {
+        ServerHttpResponse response = exchange.getResponse();
+        String path = exchange.getRequest().getURI().getPath();
+        String requestId = UUID.randomUUID().toString();
+        response.getHeaders().set(SseReplayEngine.X_MIQROKEY_REQUEST_ID, requestId);
+        response.setStatusCode(status);
+        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        log.info("Gateway envelope: requestId={}, status={}, code={}, path={}", requestId, status.value(), code, path);
+        // ErrorEnvelopes picks the Gemini/Google shape only when this exact path
+        // is one GeminiPath recognizes; every other path keeps the existing shape.
+        byte[] body = ErrorEnvelopes.body(new AuthFailureException(status, code, message), path)
+                .getBytes(StandardCharsets.UTF_8);
+        return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
     }
 
     // -------------------------------------------------------------------
@@ -1053,7 +1114,11 @@ public class ProxyController {
 
     /** Maps the proxied path to the wire protocol family. */
     private static ProtocolFamily wireProtocolOf(ServerWebExchange exchange) {
-        return switch (exchange.getRequest().getURI().getPath()) {
+        String path = exchange.getRequest().getURI().getPath();
+        if (GeminiPath.parse(path).isPresent()) {
+            return ProtocolFamily.GEMINI_GENERATE_CONTENT;
+        }
+        return switch (path) {
             case "/v1/messages" -> ProtocolFamily.ANTHROPIC_MESSAGES;
             case "/v1/responses" -> ProtocolFamily.OPENAI_RESPONSES;
             case "/v1/chat/completions" -> ProtocolFamily.OPENAI_CHAT_COMPLETIONS;
