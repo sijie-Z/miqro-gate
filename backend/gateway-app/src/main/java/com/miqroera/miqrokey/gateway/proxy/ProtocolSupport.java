@@ -26,6 +26,7 @@ import java.util.Set;
  * inbound ANTHROPIC_MESSAGES                       -&gt; declared ANTHROPIC_MESSAGES
  * inbound OPENAI_CHAT_COMPLETIONS / OPENAI_RESPONSES / OPENAI_COMPATIBLE
  *                                                  -&gt; declared OPENAI_COMPATIBLE
+ * inbound GEMINI_GENERATE_CONTENT                  -&gt; declared GEMINI_GENERATE_CONTENT
  * inbound VENDOR_NATIVE                            -&gt; declared VENDOR_NATIVE
  * </pre>
  *
@@ -52,6 +53,7 @@ final class ProtocolSupport {
             case ANTHROPIC_MESSAGES -> declared.contains(ProtocolFamily.ANTHROPIC_MESSAGES.name());
             case OPENAI_CHAT_COMPLETIONS, OPENAI_RESPONSES, OPENAI_COMPATIBLE ->
                 declared.contains(ProtocolFamily.OPENAI_COMPATIBLE.name());
+            case GEMINI_GENERATE_CONTENT -> declared.contains(ProtocolFamily.GEMINI_GENERATE_CONTENT.name());
             case VENDOR_NATIVE -> declared.contains(ProtocolFamily.VENDOR_NATIVE.name());
         };
     }

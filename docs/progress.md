@@ -1,5 +1,17 @@
 # 开发进度
 
+## 会话交接点 2026-12-09（Gemini 入站第 1 步：协议族、路径识别、错误信封）
+
+- **形态**：实现轮（任务书 `.scratch/taskbooks/gemini-step1.md`，ADR-0030 §6 第 1 步）。分支 `feat/gemini-inbound-step1`（基于 `develop 716be805`）。本地提交 `99a91d50`（既有信封逐字节回归测试）、`cd74cc7b`（协议族/匹配器）、`a46ad64c`（控制器/信封）、`5b8fee4b`（spotless）及本条文档提交；**未 push、未开 PR**（推送归监督方）。
+- **范围**：只做 ADR-0030 §6 第 1 步。`ProtocolFamily.GEMINI_GENERATE_CONTENT`；纯静态 `GeminiPath` 解析器（只认 `POST /v1beta/models/{model}:generateContent` 与 `:streamGenerateContent`；`v1beta` only；模型段非空、≤128 字符、`[A-Za-z0-9._-]`；不匹配返回 `Optional.empty()`，不抛异常）；`ProxyController` 新增 `@PostMapping("/v1beta/models/**")` 与 `@RequestMapping("/v1beta/**")` 兜底（`:动作` 后缀是路径的一部分，靠 `**` 子树 + 自行解析，未用 Spring `{model}` 占位符）；`wireProtocolOf` 识别 Gemini；`ProtocolSupport` 要求产品声明 `GEMINI_GENERATE_CONTENT`（空声明仍视为未知放行）；`ErrorEnvelopes` 新增 Google 形 `{"error":{"code":<int>,"message":"…","status":"…"}}`，**仅当** `GeminiPath.parse(path)` 命中时使用。既有 `ALLOWED_PATHS` 与 `/v1/**` 兜底逻辑未改。
+- **中间状态（预期）**：目录无 Google 产品 → 已识别路径在既有协议门返回 **400 `PROTOCOL_MISMATCH`**（Google 形，message 含产品码/协议族/declared 值），上游零请求；`:streamGenerateContent?alt=sse` 同样。非法形状（`countTokens`、空模型、含 `/`、`/v1beta/openai/...`）→ 404 `unsupported_path`（既有 OpenAI 形）；非 POST 已识别路径 → 405（Google 形）；缺 `X-MiqroKey-Request-Id` 的问题沿用既有信封机制（本轮两条兜底均带该头）。
+- **任务书 vs ADR 差异（已裁定）**：任务书 §2.6 曾写 400 → `INVALID_REQUEST`，ADR-0030 D8 与 Google 真实取值均为 `INVALID_ARGUMENT`。**以 ADR 为准**：`ErrorEnvelopes.googleStatus` 已改为 400 `INVALID_ARGUMENT`、413 `OUT_OF_RANGE`，测试与 `api-contract.md` 同步。
+- **验证**：任务书命令（补 `-Dsurefire.failIfNoSpecifiedTests=false`，否则 `-am` 的上游模块会因无匹配测试失败）跑目标套件：`ErrorEnvelopesTest` 5/5、`GeminiInboundContractTest` 5/5、`GeminiPathTest` 5/5、`ProtocolMismatchGuardTest` 5/5、`ProtocolSupportTest` 4/4、`ProxyEnvelopeRegressionTest` 4/4。受影响模块全量 `cd backend && MAVEN_OPTS=-Xmx1536m ../mvnw.cmd -pl gateway-app -am -DforkCount=0 test`：**BUILD SUCCESS**，8:58（日志 `.scratch/logs/gemini-step1-full-test.log`）——Domain 174、Provider SPI 8、Provider Adapters 173、Persistence 42（5 skipped = Windows 无 POSIX 权限）、Route Snapshot 14、Cache SPI 0、Usage Queue SPI 21、Control Plane 551、Test Support 109、Gateway 518，合计 1610 例，0 失败；Gateway 比上一交接点多 18 例（本轮新增）。`spotless:check`（gateway-app/provider-spi）与 `git diff --check` exit 0。
+- **红证**：把 `GeminiPath` 正则临时改为贪婪 `(.+)` 并去掉 `hasValidModel` 校验 → `GeminiInboundContractTest#nonGeminiBetaShapesAreUnsupportedPaths` 失败（`Status expected:<404 NOT_FOUND> but was:<500 INTERNAL_SERVER_ERROR>`），`GeminiPathTest` 另报 `/v1beta/models/a/b:generateContent` 被识别为 `model=a/b`、129 字符模型被接受；恢复已提交版本后同一命令 10/10 全绿。
+- **OpenAPI**：未改控制面 controller/DTO；基线 `docs/openapi/openapi-3.1.json` 中不含任何数据面 `/v1/**` 代理路径，本轮 `/v1beta/**` 同属数据面 → **无需重新生成**。
+- **评审**：内部对抗评审（全新上下文 subagent）**APPROVE WITH MINORS、0 blocker、5/5 核对 PASS**；评审独立实跑指定 9 个测试类 107/107 全绿。报告 `.scratch/reports/gemini-step1-review.md`；实现者报告 `.scratch/reports/gemini-step1-report.md`。minor 1（`/v1beta` 非 POST 判定顺序在 api-contract 中措辞有歧义）已用文档澄清，行为按任务书 §2.4 不变；minor 2（400 `INVALID_REQUEST` vs ADR D8 示例 `INVALID_ARGUMENT`）按任务书保留并记录。
+- **未做**：ADR-0030 §6 第 2–4 步（用量提取、上游鉴权、产品目录、定价、缓存键、模型白名单）、`v1` 路径（Q2）、Vertex AI；未做协议转换；未改任何 Flyway migration。
+
 ## 会话交接点 2026-12-09（测试与部署镜像 postgres 17.6 → 17.12）
 
 - **形态**：维护轮。分支 `chore/postgres-17.12`（基于 `develop 716be805`），独立 worktree `.scratch/wt/pg-1712`。
@@ -9,7 +21,6 @@
 - **豁免清理**：新镜像 alpine 3.25.0 的 busybox/openssl/libxml2 全部已修，旧豁免逐条复核后确认为死条目并删除；`.trivyignore` 只剩 26 条仍生效的 gosu（Go 运行时）条目，理由重新写明。
 - **验证（真实输出）**：用 CI 同款 Trivy 扫新 digest → `Total: 0 (HIGH: 0, CRITICAL: 0)`、exit 0；`V86UsageEventSessionIndexTest` 2/2（真实 17.12 容器上跑完 Flyway 全链，68.65s）；`docker compose config` 两份均 exit 0；`bash -n deploy/backup/test-restore.sh` exit 0。
 - **未验证**：完整集成套件与备份恢复往返交给 CI；本轮未跑。
-
 
 ## 会话交接点 2026-12-09（入站协议与产品声明不匹配时提前拒绝）
 

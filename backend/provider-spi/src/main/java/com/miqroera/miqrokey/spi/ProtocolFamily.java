@@ -26,6 +26,13 @@ public enum ProtocolFamily {
      */
     OPENAI_COMPATIBLE,
 
+    /**
+     * Google Gemini {@code generateContent} family ({@code /v1beta/models/...}).
+     * Inbound protocol surface only: the Gateway never converts it to or from
+     * another family.
+     */
+    GEMINI_GENERATE_CONTENT,
+
     /** Vendor-native API surface (e.g. TokenHub usage/balance endpoints). */
     VENDOR_NATIVE,
 }
