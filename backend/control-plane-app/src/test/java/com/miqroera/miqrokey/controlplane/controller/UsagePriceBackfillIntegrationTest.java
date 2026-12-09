@@ -949,18 +949,18 @@ class UsagePriceBackfillIntegrationTest {
     }
 
     /**
-     * Child-first. Six tables reference {@code provider_products} (V1 subscriptions and
-     * grants, V5 cache entries and price rows, V7 model catalog, V57 unattributed
-     * policy); deleting the parent while any of them still holds a row fails with a
-     * foreign-key violation. The previous list covered only two of the six, which went
-     * unnoticed until another integration class left a subscription behind in the
-     * shared container.
+     * Child-first. Six tables reference {@code provider_products} (V1 subscriptions
+     * and grants, V5 cache entries and price rows, V7 model catalog, V57
+     * unattributed policy); deleting the parent while any of them still holds a row
+     * fails with a foreign-key violation. The previous list covered only two of the
+     * six, which went unnoticed until another integration class left a subscription
+     * behind in the shared container.
      */
     private void reset() {
         for (String table : List.of("usage_event", "cache_entry", "price_snapshot", "unattributed_policy",
-                "model_catalog", "project_provider_grants", "upstream_credential_versions",
-                "upstream_credentials", "upstream_subscriptions", "provider_products", "providers",
-                "admin_audit_events", "user_sessions", "users")) {
+                "model_catalog", "project_provider_grants", "upstream_credential_versions", "upstream_credentials",
+                "upstream_subscriptions", "provider_products", "providers", "admin_audit_events", "user_sessions",
+                "users")) {
             jdbc.update("DELETE FROM " + table, new MapSqlParameterSource());
         }
     }
