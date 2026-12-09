@@ -47,6 +47,10 @@ import java.util.UUID;
  * {@code /v1/models} authorization inputs.</li>
  * <li>Product codes (provider_products.product_code) so the gateway can gate
  * products against the signed provider catalog.</li>
+ * <li>Declared wire protocol families
+ * (provider_products.supported_wire_protocols) so the gateway can reject an
+ * inbound family the product cannot speak; an empty declaration means "unknown"
+ * and is allowed.</li>
  * <li>Owning provider ids (provider_products.provider_id) for request lifecycle
  * records.</li>
  * </ul>
@@ -81,8 +85,8 @@ public final class JdbcRouteSnapshotLoader {
         Map<UUID, RouteSnapshot.UnattributedPolicyRecord> unattributedPolicies = loadUnattributedPolicies();
         QuotaEnforcement enforcement = loadQuotaEnforcement();
         return new RouteSnapshot(version, loadedAt, keys, bindings, credentials, models, grantModels, upstreamModels,
-                productIds.productCodes(), productIds.providerIds(), consumers, mcpServices, retention,
-                unattributedPolicies, enforcement.users(), enforcement.projects(), enforcement.keys());
+                productIds.productCodes(), productIds.providerIds(), productIds.protocols(), consumers, mcpServices,
+                retention, unattributedPolicies, enforcement.users(), enforcement.projects(), enforcement.keys());
     }
 
     /**
@@ -323,21 +327,64 @@ public final class JdbcRouteSnapshotLoader {
 
     /**
      * Product codes ({@code provider_products.product_code}) so the gateway can
-     * gate products against the signed catalog, and owning provider ids
+     * gate products against the signed catalog, owning provider ids
      * ({@code provider_products.provider_id}) so request lifecycle records keep the
-     * full identity chain without a join on the write path.
+     * full identity chain without a join on the write path, and the declared wire
+     * protocol families ({@code supported_wire_protocols}) so the gateway can
+     * reject an inbound protocol the product cannot speak before reading the body.
      */
     private ProductIds loadProductIds() {
         Map<UUID, String> productCodes = new HashMap<>();
         Map<UUID, UUID> providerIds = new HashMap<>();
+        Map<UUID, Set<String>> protocols = new HashMap<>();
         jdbc.query("""
-                SELECT id, product_code, provider_id FROM provider_products
+                SELECT id, product_code, provider_id, supported_wire_protocols FROM provider_products
                 """, rs -> {
             UUID productId = (UUID) rs.getObject("id");
-            productCodes.put(productId, rs.getString("product_code"));
+            String productCode = rs.getString("product_code");
+            productCodes.put(productId, productCode);
             providerIds.put(productId, (UUID) rs.getObject("provider_id"));
+            Set<String> declared = parseProtocols(rs.getString("supported_wire_protocols"));
+            if (declared.isEmpty()) {
+                // The column defaults to '[]': an empty declaration means "unknown",
+                // not "supports nothing", so the gateway deliberately allows every
+                // family for this product. Warn once per snapshot load, never per
+                // request.
+                log.warn("Product {} declares no supported_wire_protocols; all inbound protocol families are allowed",
+                        productCode);
+            }
+            protocols.put(productId, declared);
         });
-        return new ProductIds(productCodes, providerIds);
+        return new ProductIds(productCodes, providerIds, protocols);
+    }
+
+    /**
+     * Reads {@code provider_products.supported_wire_protocols} (jsonb string array)
+     * as a set. Null, blank, malformed, or non-array values yield an empty set:
+     * undeclared is unknown, and unknown is allowed (the column default
+     * {@code '[]'} predates the runtime check).
+     */
+    private Set<String> parseProtocols(String json) {
+        if (json == null || json.isBlank()) {
+            return Set.of();
+        }
+        try {
+            JsonNode node = objectMapper.readTree(json);
+            if (!node.isArray()) {
+                log.warn("supported_wire_protocols is not a JSON array; treating it as undeclared");
+                return Set.of();
+            }
+            Set<String> protocols = new LinkedHashSet<>();
+            for (JsonNode entry : node) {
+                if (entry.isTextual() && !entry.asText().isBlank()) {
+                    protocols.add(entry.asText());
+                }
+            }
+            return Set.copyOf(protocols);
+        } catch (Exception e) {
+            log.warn("Cannot parse supported_wire_protocols jsonb: {}", e.getMessage());
+            return Set.of();
+        }
     }
 
     /**
@@ -551,7 +598,8 @@ public final class JdbcRouteSnapshotLoader {
         return parts;
     }
 
-    private record ProductIds(Map<UUID, String> productCodes, Map<UUID, UUID> providerIds) {
+    private record ProductIds(Map<UUID, String> productCodes, Map<UUID, UUID> providerIds,
+            Map<UUID, Set<String>> protocols) {
     }
 
     /**

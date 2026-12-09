@@ -1335,6 +1335,7 @@ expiresAt/risks`；`name`、`lastUsedAt`、`expiresAt` 可空，`projectName` �
   - 规格：`docs/context-attribution-implementation-spec.md` v1.1 §4。
 - Gateway 使用版本化只读路由快照（定时刷新，默认 30s）做校验与路由；热路径不查询数据库。吊销/轮换按快照刷新传播，宽限期由控制面配置。
 - 校验通过后 Gateway 注入本次解析出的绑定（binding）对应的上游凭证（AES-256-GCM 解密，内存中用完即清零），并把请求转发到该授权对应项目的目标；请求头和体按透明代理规则原样转发。
+- 入站协议与产品能力匹配（前置拒绝）：鉴权与配额门之后、读取/解析 body 之前，比对入站协议族与 Key 所绑定产品的 `provider_products.supported_wire_protocols`——`POST /v1/messages` 要求产品声明 `ANTHROPIC_MESSAGES`；`POST /v1/chat/completions` 与 `POST /v1/responses` 要求声明 `OPENAI_COMPATIBLE`（**不要求** `OPENAI_RESPONSES`：目录中没有产品声明该值，要求它会把全部产品误伤）。不匹配 → `400 PROTOCOL_MISMATCH`（Anthropic/OpenAI 各自协议兼容信封），`message` 只含产品码与协议族（如 `product <productCode> does not support ANTHROPIC_MESSAGES requests (declared: OPENAI_COMPATIBLE)`），不含凭证、Key 或上游 URL；被拒请求不连接上游、不写用量与生命周期记录。**空声明（列默认 `'[]'`）视为未知并放行**，快照加载时对每个此类产品 WARN 一次。网关不做协议转换，产品必须原生支持入站协议族。
 - 模型预校验：请求体中的模型不在 Key 授权集合内时，不连接上游，直接返回错误（Anthropic/OpenAI 协议兼容的错误体）。代理热路径的预校验只按 **Key 快照**（`virtual_key_models`）判断，与 `GET /v1/models` 的四路交集是两回事——模型目录为空时代理不会拒绝所有流量。
 - `/v1/models` 返回该 Virtual Key 的目录、上游模型、Grant 与 Key 快照的交集；未授权模型不泄漏。四路输入均来自同一版本的路由快照：
   - **目录**：已签名 provider catalog（classpath，Ed25519 校验）。Key 绑定产品的 `product_code` 不在目录中 → 返回空列表（目录是外层授权边界）。

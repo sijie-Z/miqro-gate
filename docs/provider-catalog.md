@@ -17,6 +17,8 @@
 
 供应商产品必须区分按量 API、Coding Plan、Token Plan、团队 Plan 和企业 Plan，因为它们的 Key 与 Base URL 通常不能混用。
 
+`supported_wire_protocols` 是运行时事实而非仅展示字段：网关在读取请求体之前比对入站协议族与该声明，未声明（空数组，列默认 `'[]'`）视为未知并放行；声明了但入站族不在其中 → `400 PROTOCOL_MISMATCH`（见 `api-contract.md` §7.1）。网关不做协议转换，产品必须原生支持入站协议族。
+
 ## 2. 能力状态
 
 每个适配器分别记录：

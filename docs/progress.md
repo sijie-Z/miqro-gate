@@ -1,5 +1,15 @@
 # 开发进度
 
+## 会话交接点 2026-12-09（入站协议与产品声明不匹配时提前拒绝）
+
+- **形态**：实现轮（任务书 `.scratch/taskbooks/protocol-guard.md`）。分支 `feat/protocol-mismatch-guard`（基于 `develop bcb4c88d`）。本地提交 `3badae71`（快照）、`1d87399d`（网关）、`c29b5b56`（文档）、`b761d5a2`（评审 minor 收紧）及本条 progress 提交；**未 push、未开 PR**（推送归监督方）。
+- **范围**：`provider_products.supported_wire_protocols` 从「只被控制面展示」变为网关运行时输入。加载器把 jsonb 字符串数组读成 `Set<String>`；`RouteSnapshot` 增 `productProtocolsByProductId` 与 `productProtocols(UUID)`（未知/null 返回空集合，永不 null），新字段同步手写 `equals`/`hashCode`，构造器防御性拷贝（null 值→空集、整张 map null→空 map）。网关在 Key 鉴权与配额门之后、`bufferBody` 之前比对：`/v1/messages` 要求声明 `ANTHROPIC_MESSAGES`；`/v1/chat/completions` 与 `/v1/responses` 要求 `OPENAI_COMPATIBLE`（**不要求 `OPENAI_RESPONSES`**——签名目录 23 个产品 0 个声明它、23 个全含 `OPENAI_COMPATIBLE`）；不匹配 → `400 PROTOCOL_MISMATCH`，消息只含产品码/UUID、入站族与 declared 值。空声明（列默认 `'[]'`）视为未知并放行，加载时每产品 WARN 一次。`api-contract.md` §7.1 与 `provider-catalog.md` §1 已同步。未做协议转换、未改路由选择与绑定语义。
+- **验证**：`RouteSnapshotProductProtocolsTest` 3/3、`JdbcRouteSnapshotLoaderProtocolsTest` 3/3（+ 既有 quota 1/1）、`ProtocolMismatchGuardTest` 5/5、`ProtocolSupportTest` 3/3；既有 5 个代理契约套件回归 118/118。受影响模块全量 `-pl gateway-app -am test`：Domain 174、Provider SPI 8、Provider Adapters 173、Persistence 42（5 skipped = Windows 无 POSIX 权限）、Route Snapshot 14、Usage Queue SPI 21、Control Plane 551、Test Support 109、Gateway 500，全部 0 失败，`BUILD SUCCESS`（5:17，日志 `.scratch/logs/protocol-guard-full-test.log`；`b761d5a2` 之后在最终 HEAD 复跑同样全绿，5:38，日志 `.scratch/logs/protocol-guard-full-test-final.log`）。`spotless:check`、`git diff --check` exit 0。
+- **OpenAPI**：未改控制面 controller/DTO；实测本机 Docker 可用（ServerVersion 29.1.3，任务书称不可用已过时），在 `-Pintegration` 下跑 `OpenApiSpecIntegrationTest` 5/5，生成 `backend/target/openapi-spec.json` 与 `docs/openapi/openapi-3.1.json` sha256 相同（`fb8c470e…`）→ **无变化**。其余 Testcontainers integration 用例未跑。
+- **红证**：把 `ANTHROPIC_MESSAGES` 入站要求临时改为 `OPENAI_COMPATIBLE` → `ProtocolMismatchGuardTest#anthropicRequestToOpenAiOnlyProductIsRejected` 失败（`Status expected:<400 BAD_REQUEST> but was:<500 INTERNAL_SERVER_ERROR>`，请求到达未被配置的 mock 上游）；恢复后 8/8 全绿。
+- **评审**：`.scratch/reports/protocol-guard-review.md`——全新上下文对抗评审 **APPROVE WITH MINORS、0 blocker**，5 项核对全 PASS；2 条 major 为 progress/report 缺项（本条与本轮报告已补齐），N1（整张 map null 的 NPE）已由 `b761d5a2` 关闭；N2/N3/N4 记录在报告 §4。实现者报告 `.scratch/reports/protocol-guard-report.md`。
+- **未做**：push/PR；协议转换；路由选择；真实供应商联调（本改动为前置拒绝逻辑，无上游契约变化）。
+
 ## 会话交接点 2026-12-01（会话维度用量成本：对照 magpie 的 session cost）
 
 - **形态**：实现轮（对照 `yetone/magpie` 的「每个会话的成本」能力，补一条已采集但从未聚合的读路径）。分支 `feat/usage-session-dimension`（基于 `develop 4159e3a3`）。本地提交；**本会话未执行 push、未开 PR**。**推送归因（已核实，不是异常）**：`39f1c526` 的推送来自**监督方会话**——它在实现会话执行期间以该 head 开了 PR #1561；实现会话自己从未 push，看到的 `update by push` 就是监督方那一次。本会话其后新增的 docs 提交需一并推送，否则合并会漏掉。

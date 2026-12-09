@@ -261,6 +261,7 @@ public class ProxyController {
         try {
             AuthContext ctx = keyResolver.resolve(exchange.getRequest());
             QuotaGate.requireNotExceeded(ctx); // #684: 429 before any body work
+            requireProtocolSupported(ctx, exchange); // reject before parsing a body that can only fail upstream
             return handleAuthenticated(exchange, ctx, requestId, startMillis);
         } catch (AuthFailureException e) {
             return writeError(exchange, e, requestId);
@@ -1058,6 +1059,29 @@ public class ProxyController {
             case "/v1/chat/completions" -> ProtocolFamily.OPENAI_CHAT_COMPLETIONS;
             default -> ProtocolFamily.OPENAI_COMPATIBLE;
         };
+    }
+
+    /**
+     * Refuses an inbound request whose protocol family the bound product does not
+     * declare. Runs after authentication/quota admission and before the body is
+     * buffered or parsed: the Gateway never converts protocols, so such a request
+     * could only fail at the upstream with an opaque 4xx. An empty declaration is
+     * "unknown" and allowed (see {@link ProtocolSupport}); the message names only
+     * the product code and protocol families — never credentials, keys, or URLs.
+     */
+    private void requireProtocolSupported(AuthContext ctx, ServerWebExchange exchange) {
+        ProtocolFamily inbound = wireProtocolOf(exchange);
+        Set<String> declared = ctx.snapshot().productProtocols(ctx.binding().productId());
+        if (ProtocolSupport.supports(declared, inbound)) {
+            return;
+        }
+        String productCode = ctx.snapshot().productCode(ctx.binding().productId());
+        String product = productCode == null || productCode.isBlank()
+                ? String.valueOf(ctx.binding().productId())
+                : productCode;
+        throw new AuthFailureException(HttpStatus.BAD_REQUEST, "PROTOCOL_MISMATCH",
+                "product " + product + " does not support " + inbound.name() + " requests (declared: "
+                        + String.join(", ", new java.util.TreeSet<>(declared)) + ")");
     }
 
     /**
