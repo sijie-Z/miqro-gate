@@ -1,5 +1,16 @@
 # 开发进度
 
+## 会话交接点 2026-12-09（测试与部署镜像 postgres 17.6 → 17.12）
+
+- **形态**：维护轮。分支 `chore/postgres-17.12`（基于 `develop 716be805`），独立 worktree `.scratch/wt/pg-1712`。
+- **动机**：CI 的 Trivy 门在 `postgres:17.6-alpine`（alpine 3.22.2）上报出两条新 HIGH（busybox `CVE-2026-140044`、openssl `CVE-2026-107494`）。协议校验那条分支当时用豁免放行，并注明「真正的修法是刷新镜像」。本轮做那件事。
+- **关键发现（纠正了先前判断）**：`docker pull postgres:17.6-alpine` 拉下来的 digest 与仓库钉死的**完全相同**（`ef257d85…`）——上游根本没有重建 17.6，所以「刷新 digest」对 17.6 是空操作。真正可行的是升到更新的补丁版本：Docker Hub 上 17.x 最新为 **17.12**。
+- **改动**：`postgres:17.6-alpine@sha256:ef257d85…` → `postgres:17.12-alpine@sha256:cc4e2396…`，共 20 个文件（CI、两份 compose、备份 Dockerfile 与两个备份脚本、11 个集成测试基类/用例、`.trivyignore`、两篇运维文档）。**未改** `docs/progress.md` 历史记录与早期概览里对 17.6 的叙述——那是过去运行的事实。
+- **豁免清理**：新镜像 alpine 3.25.0 的 busybox/openssl/libxml2 全部已修，旧豁免逐条复核后确认为死条目并删除；`.trivyignore` 只剩 26 条仍生效的 gosu（Go 运行时）条目，理由重新写明。
+- **验证（真实输出）**：用 CI 同款 Trivy 扫新 digest → `Total: 0 (HIGH: 0, CRITICAL: 0)`、exit 0；`V86UsageEventSessionIndexTest` 2/2（真实 17.12 容器上跑完 Flyway 全链，68.65s）；`docker compose config` 两份均 exit 0；`bash -n deploy/backup/test-restore.sh` exit 0。
+- **未验证**：完整集成套件与备份恢复往返交给 CI；本轮未跑。
+
+
 ## 会话交接点 2026-12-09（入站协议与产品声明不匹配时提前拒绝）
 
 - **形态**：实现轮（任务书 `.scratch/taskbooks/protocol-guard.md`）。分支 `feat/protocol-mismatch-guard`（基于 `develop bcb4c88d`）。本地提交 `3badae71`（快照）、`1d87399d`（网关）、`c29b5b56`（文档）、`b761d5a2`（评审 minor 收紧）及本条 progress 提交；**未 push、未开 PR**（推送归监督方）。
