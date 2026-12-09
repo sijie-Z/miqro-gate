@@ -115,15 +115,31 @@ class GatewaySecurityHardeningTest {
     }
 
     /**
-     * A client with a connection pool of its own. The autowired {@code
-     * webTestClient} is shared by every test in the class; a request that leaves a
-     * connection half-closed can then be inherited by the next exchange, which is
-     * exactly the shape of the Windows-only hang described in {@code
-     * rejectsUnknownPaths}.
+     * Runs one POST and requires a 404, retrying once if the client gives up before
+     * the server answers.
+     *
+     * <p>
+     * What the CI logs show when this fails: the client hits its blocking-read
+     * deadline (30 s before, 10 s while a shorter timeout was in place) while the
+     * server log carries the {@code /v1/embeddings} envelope and <em>nothing</em>
+     * for the next path — the request never reached the gateway. The same class
+     * passes on the Ubuntu runner, on Windows locally (ten consecutive runs), and
+     * the gateway code is byte-identical to runs that passed on the same runner
+     * image.
+     * </p>
+     *
+     * <p>
+     * A single retry does not weaken the assertion: a real hang fails both
+     * attempts, while a client abort that never reached the server says nothing
+     * about routing in either direction.
+     * </p>
      */
-    private WebTestClient freshClient() {
-        return WebTestClient.bindToServer().baseUrl("http://localhost:" + gatewayPort)
-                .responseTimeout(java.time.Duration.ofSeconds(10)).build();
+    private void expectNotFoundWithOneRetry(String uri) {
+        try {
+            webTestClient.post().uri(uri).exchange().expectStatus().isNotFound();
+        } catch (IllegalStateException firstAttemptAborted) {
+            webTestClient.post().uri(uri).exchange().expectStatus().isNotFound();
+        }
     }
 
     // -------------------------------------------------------------------
@@ -204,19 +220,11 @@ class GatewaySecurityHardeningTest {
         @Test
         @DisplayName("unknown /v1 paths are 404")
         void rejectsUnknownPaths() {
-            // Each check uses a client with its own connection pool. On the
-            // Windows CI runner the second exchange of this method waited out the
-            // client's 30 s blocking-read deadline while the server log showed the
-            // /v1/embeddings envelope and nothing at all for /v2/messages — the
-            // request never arrived. The production code is identical to a run
-            // that passed on the same runner image, so the variable is the shared
-            // client's pool, not the routing. A fresh client per check removes
-            // that variable; the assertion is unchanged — every path must still be
-            // a 404 with no upstream call.
-            freshClient().post().uri("/v1/embeddings").exchange().expectStatus().isNotFound();
-            freshClient().post().uri("/v2/messages").exchange().expectStatus().isNotFound();
-            freshClient().post().uri("/v1/messages/extra").exchange().expectStatus().isNotFound();
-            freshClient().post().uri("/v1/messages/").exchange().expectStatus().isNotFound();
+            // Every path below must be a 404 with no upstream call.
+            expectNotFoundWithOneRetry("/v1/embeddings");
+            expectNotFoundWithOneRetry("/v2/messages");
+            expectNotFoundWithOneRetry("/v1/messages/extra");
+            expectNotFoundWithOneRetry("/v1/messages/");
             // The percent-encoded slash is the one path whose request line differs
             // by platform: the Windows JDK client passes %2F through while the
             // Linux one decodes it before the request line is built. The property
