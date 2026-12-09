@@ -9,7 +9,7 @@
 - **验证**：任务书命令（补 `-Dsurefire.failIfNoSpecifiedTests=false`，否则 `-am` 的上游模块会因无匹配测试失败）跑目标套件：`ErrorEnvelopesTest` 5/5、`GeminiInboundContractTest` 5/5、`GeminiPathTest` 5/5、`ProtocolMismatchGuardTest` 5/5、`ProtocolSupportTest` 4/4、`ProxyEnvelopeRegressionTest` 4/4。受影响模块全量 `cd backend && MAVEN_OPTS=-Xmx1536m ../mvnw.cmd -pl gateway-app -am -DforkCount=0 test`：**BUILD SUCCESS**，8:58（日志 `.scratch/logs/gemini-step1-full-test.log`）——Domain 174、Provider SPI 8、Provider Adapters 173、Persistence 42（5 skipped = Windows 无 POSIX 权限）、Route Snapshot 14、Cache SPI 0、Usage Queue SPI 21、Control Plane 551、Test Support 109、Gateway 518，合计 1610 例，0 失败；Gateway 比上一交接点多 18 例（本轮新增）。`spotless:check`（gateway-app/provider-spi）与 `git diff --check` exit 0。
 - **红证**：把 `GeminiPath` 正则临时改为贪婪 `(.+)` 并去掉 `hasValidModel` 校验 → `GeminiInboundContractTest#nonGeminiBetaShapesAreUnsupportedPaths` 失败（`Status expected:<404 NOT_FOUND> but was:<500 INTERNAL_SERVER_ERROR>`），`GeminiPathTest` 另报 `/v1beta/models/a/b:generateContent` 被识别为 `model=a/b`、129 字符模型被接受；恢复已提交版本后同一命令 10/10 全绿。
 - **OpenAPI**：未改控制面 controller/DTO；基线 `docs/openapi/openapi-3.1.json` 中不含任何数据面 `/v1/**` 代理路径，本轮 `/v1beta/**` 同属数据面 → **无需重新生成**。
-- **评审**：内部对抗评审报告 `.scratch/reports/gemini-step1-review.md`；实现者报告 `.scratch/reports/gemini-step1-report.md`。
+- **评审**：内部对抗评审（全新上下文 subagent）**APPROVE WITH MINORS、0 blocker、5/5 核对 PASS**；评审独立实跑指定 9 个测试类 107/107 全绿。报告 `.scratch/reports/gemini-step1-review.md`；实现者报告 `.scratch/reports/gemini-step1-report.md`。minor 1（`/v1beta` 非 POST 判定顺序在 api-contract 中措辞有歧义）已用文档澄清，行为按任务书 §2.4 不变；minor 2（400 `INVALID_REQUEST` vs ADR D8 示例 `INVALID_ARGUMENT`）按任务书保留并记录。
 - **未做**：ADR-0030 §6 第 2–4 步（用量提取、上游鉴权、产品目录、定价、缓存键、模型白名单）、`v1` 路径（Q2）、Vertex AI；未做协议转换；未改任何 Flyway migration。
 
 ## 会话交接点 2026-12-09（入站协议与产品声明不匹配时提前拒绝）
