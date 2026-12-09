@@ -131,3 +131,20 @@ CVE-2026-86140
 CVE-2026-86142
 CVE-2026-86143
 CVE-2026-86144
+#
+# 2026-12-09: two more rows from the same base-image lag (alpine 3.22.2 in the
+# pinned postgres:17.6-alpine; fixes published, image not yet rebuilt).
+#
+# CVE-2026-140044 (busybox, busybox-binsh, ssl_client, fix 1.37.0-r21) is an
+# information disclosure through an *unconfigured* BusyBox HTTP daemon document
+# root. The image ships busybox for shell utilities; it never runs httpd, and
+# nothing in compose or CI starts one.
+#
+# CVE-2026-107494 (libcrypto3, libssl3, fix 3.5.10-r0) is a DoS through
+# unbounded QUIC frame queueing. PostgreSQL's TLS path does not speak QUIC and
+# the image opens no QUIC listener; the compose network exposes only 5432.
+#
+# Neither path is reachable from the gateway or control plane. DROP both rows
+# with the next official digest refresh, like the blocks above.
+CVE-2026-140044
+CVE-2026-107494
