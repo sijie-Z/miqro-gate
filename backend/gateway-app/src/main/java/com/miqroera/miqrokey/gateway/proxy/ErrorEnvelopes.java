@@ -39,12 +39,12 @@ final class ErrorEnvelopes {
     /**
      * Gateway-authored Google-style status strings. This is a stable mapping from
      * our own HTTP status — never the upstream's raw error body or code (ADR-0030
-     * D8). 400 is deliberately {@code INVALID_REQUEST} per the implementation
-     * contract for this step.
+     * D8). 400 maps to {@code INVALID_ARGUMENT}, the string the Gemini API itself
+     * returns for a malformed request.
      */
     private static String googleStatus(int status) {
         return switch (status) {
-            case 400 -> "INVALID_REQUEST";
+            case 400 -> "INVALID_ARGUMENT";
             case 401 -> "UNAUTHENTICATED";
             case 403 -> "PERMISSION_DENIED";
             case 404 -> "NOT_FOUND";
@@ -52,7 +52,7 @@ final class ErrorEnvelopes {
             case 408 -> "DEADLINE_EXCEEDED";
             case 409 -> "ALREADY_EXISTS";
             case 412 -> "FAILED_PRECONDITION";
-            case 413 -> "INVALID_ARGUMENT";
+            case 413 -> "OUT_OF_RANGE";
             case 429 -> "RESOURCE_EXHAUSTED";
             case 500 -> "INTERNAL";
             case 501 -> "UNIMPLEMENTED";

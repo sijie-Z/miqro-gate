@@ -54,7 +54,7 @@ class ErrorEnvelopesTest {
     @Test
     @DisplayName("a recognized Gemini path uses the Google shape (numeric code + status string)")
     void geminiPathUsesGoogleShape() throws Exception {
-        Map<Integer, String> statuses = Map.of(400, "INVALID_REQUEST", 401, "UNAUTHENTICATED", 403, "PERMISSION_DENIED",
+        Map<Integer, String> statuses = Map.of(400, "INVALID_ARGUMENT", 401, "UNAUTHENTICATED", 403, "PERMISSION_DENIED",
                 404, "NOT_FOUND", 405, "METHOD_NOT_ALLOWED", 429, "RESOURCE_EXHAUSTED", 500, "INTERNAL", 502,
                 "UNAVAILABLE");
 
@@ -104,6 +104,6 @@ class ErrorEnvelopesTest {
 
         JsonNode parsed = objectMapper.readTree(body);
         assertThat(parsed.path("error").path("message").asText()).isEqualTo(message);
-        assertThat(parsed.path("error").path("status").asText()).isEqualTo("INVALID_REQUEST");
+        assertThat(parsed.path("error").path("status").asText()).isEqualTo("INVALID_ARGUMENT");
     }
 }

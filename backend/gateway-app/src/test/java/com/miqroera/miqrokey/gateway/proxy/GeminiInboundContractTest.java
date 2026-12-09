@@ -90,7 +90,7 @@ class GeminiInboundContractTest {
 
         webTestClient.post().uri(GENERATE_PATH).bodyValue(GEMINI_REQUEST_BODY).exchange().expectStatus().isBadRequest()
                 .expectHeader().exists(SseReplayEngine.X_MIQROKEY_REQUEST_ID).expectBody().jsonPath("$.error.code")
-                .isEqualTo(400).jsonPath("$.error.status").isEqualTo("INVALID_REQUEST").jsonPath("$.error.message")
+                .isEqualTo(400).jsonPath("$.error.status").isEqualTo("INVALID_ARGUMENT").jsonPath("$.error.message")
                 .value(message -> assertThat(message.toString()).contains("GEMINI_GENERATE_CONTENT")
                         .contains("declared: OPENAI_COMPATIBLE"))
                 .jsonPath("$.error.type").doesNotExist();
@@ -105,7 +105,7 @@ class GeminiInboundContractTest {
 
         webTestClient.post().uri(STREAM_PATH).bodyValue(GEMINI_REQUEST_BODY).exchange().expectStatus().isBadRequest()
                 .expectBody().jsonPath("$.error.code").isEqualTo(400).jsonPath("$.error.status")
-                .isEqualTo("INVALID_REQUEST");
+                .isEqualTo("INVALID_ARGUMENT");
 
         assertThat(mockProvider.getCapturedRequests()).isEmpty();
     }
