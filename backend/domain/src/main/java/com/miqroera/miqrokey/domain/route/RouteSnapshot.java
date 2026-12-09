@@ -52,10 +52,11 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
         Map<UUID, Map<String, BindingRecord>> bindings, Map<UUID, CredentialRecord> credentials,
         Map<UUID, Set<String>> modelsByKeyId, Map<UUID, Set<String>> grantModelsByGrantId,
         Map<UUID, Set<String>> upstreamModelsByProductId, Map<UUID, String> productCodesByProductId,
-        Map<UUID, UUID> providerIdsByProductId, Map<String, ConsumerRecord> consumersByDigest,
-        Map<String, McpServerRecord> mcpServicesByName, Map<UUID, RetentionConfig> retentionByTenant,
-        Map<UUID, UnattributedPolicyRecord> unattributedPoliciesByTenant, Map<UUID, Instant> quotaBlockedUsers,
-        Map<UUID, Instant> quotaBlockedProjects, Map<UUID, Instant> quotaBlockedKeys) {
+        Map<UUID, UUID> providerIdsByProductId, Map<UUID, Set<String>> productProtocolsByProductId,
+        Map<String, ConsumerRecord> consumersByDigest, Map<String, McpServerRecord> mcpServicesByName,
+        Map<UUID, RetentionConfig> retentionByTenant, Map<UUID, UnattributedPolicyRecord> unattributedPoliciesByTenant,
+        Map<UUID, Instant> quotaBlockedUsers, Map<UUID, Instant> quotaBlockedProjects,
+        Map<UUID, Instant> quotaBlockedKeys) {
 
     /**
      * Tenant-level fallback for requests that cannot be attributed (Spec v1.1 §7.3,
@@ -81,6 +82,7 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
         quotaBlockedKeys = Map.copyOf(quotaBlockedKeys);
         productCodesByProductId = Map.copyOf(productCodesByProductId);
         providerIdsByProductId = Map.copyOf(providerIdsByProductId);
+        productProtocolsByProductId = copyProductProtocols(productProtocolsByProductId);
         consumersByDigest = Map.copyOf(consumersByDigest);
         mcpServicesByName = Map.copyOf(mcpServicesByName);
         retentionByTenant = Map.copyOf(retentionByTenant);
@@ -92,9 +94,20 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
                 e -> Collections.unmodifiableSet(Set.copyOf(e.getValue()))));
     }
 
+    /**
+     * Defensive copy for {@code productProtocolsByProductId}. Unlike
+     * {@link Map#copyOf}, a null value is normalized to the empty set: an
+     * undeclared/unknown product must never fail snapshot construction (the
+     * accessor contract is "empty, never null").
+     */
+    private static Map<UUID, Set<String>> copyProductProtocols(Map<UUID, Set<String>> map) {
+        return map.entrySet().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey,
+                e -> e.getValue() == null ? Set.of() : Collections.unmodifiableSet(Set.copyOf(e.getValue()))));
+    }
+
     public static RouteSnapshot empty(long version, Instant loadedAt) {
         return new RouteSnapshot(version, loadedAt, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+                Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     /**
@@ -240,6 +253,16 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
     }
 
     /**
+     * The wire protocol families the product declares in
+     * {@code provider_products.supported_wire_protocols}. Empty when the product is
+     * unknown or declares nothing: callers must treat that as "unknown" (the column
+     * defaults to {@code '[]'}), never as "supports nothing". Never null.
+     */
+    public Set<String> productProtocols(UUID productId) {
+        return productId == null ? Set.of() : productProtocolsByProductId.getOrDefault(productId, Set.of());
+    }
+
+    /**
      * A routing-relevant virtual key. Never holds secret material. {@code grantId}
      * is the key's owning grant ({@code virtual_keys.grant_id}, NOT NULL) and
      * selects its {@link #grantModels(UUID)} set; {@code userId} is the key's owner
@@ -362,6 +385,7 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
                 && upstreamModelsByProductId.equals(that.upstreamModelsByProductId)
                 && productCodesByProductId.equals(that.productCodesByProductId)
                 && providerIdsByProductId.equals(that.providerIdsByProductId)
+                && productProtocolsByProductId.equals(that.productProtocolsByProductId)
                 && retentionByTenant.equals(that.retentionByTenant) && quotaBlockedUsers.equals(that.quotaBlockedUsers)
                 && quotaBlockedProjects.equals(that.quotaBlockedProjects)
                 && quotaBlockedKeys.equals(that.quotaBlockedKeys);
@@ -371,7 +395,8 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
     public int hashCode() {
         return java.util.Objects.hash(version, loadedAt, keys, bindings, credentials, modelsByKeyId,
                 grantModelsByGrantId, upstreamModelsByProductId, productCodesByProductId, providerIdsByProductId,
-                retentionByTenant, quotaBlockedUsers, quotaBlockedProjects, quotaBlockedKeys);
+                productProtocolsByProductId, retentionByTenant, quotaBlockedUsers, quotaBlockedProjects,
+                quotaBlockedKeys);
     }
 
     /** Finds an ACTIVE consumer by its API-key digest (small set, linear scan). */

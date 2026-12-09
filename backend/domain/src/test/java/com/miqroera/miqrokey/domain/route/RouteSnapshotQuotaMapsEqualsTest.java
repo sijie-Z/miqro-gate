@@ -50,6 +50,6 @@ class RouteSnapshotQuotaMapsEqualsTest {
     private static RouteSnapshot snapshot(Map<UUID, Instant> users, Map<UUID, Instant> projects,
             Map<UUID, Instant> keys) {
         return new RouteSnapshot(1L, Instant.EPOCH, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), users, projects, keys);
+                Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), users, projects, keys);
     }
 }

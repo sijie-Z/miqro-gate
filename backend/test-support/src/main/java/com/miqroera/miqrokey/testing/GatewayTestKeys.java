@@ -208,7 +208,8 @@ public final class GatewayTestKeys {
     /** Same fixture with explicit window ends for all three scopes (ADR-0029). */
     public static RouteSnapshot snapshotWithQuotaBlocks(String baseUrl, Map<UUID, Instant> blockedUsers,
             Map<UUID, Instant> blockedProjects, Map<UUID, Instant> blockedKeys, KeyFixture... keys) {
-        return snapshotFull(baseUrl, Map.of(), Map.of(), Map.of(), blockedUsers, blockedProjects, blockedKeys, keys);
+        return snapshotFull(baseUrl, Map.of(), Map.of(), Map.of(), blockedUsers, blockedProjects, blockedKeys, Map.of(),
+                keys);
     }
 
     /** Default fixture window end: one hour out, i.e. a plausible Retry-After. */
@@ -226,19 +227,34 @@ public final class GatewayTestKeys {
      */
     public static RouteSnapshot snapshotWithTimeouts(String baseUrl, Map<String, McpResiliencePolicy> policies,
             Map<String, Integer> upstreamTimeoutsMs, KeyFixture... keys) {
-        return snapshotFull(baseUrl, policies, upstreamTimeoutsMs, Map.of(), Map.of(), Map.of(), Map.of(), keys);
+        return snapshotFull(baseUrl, policies, upstreamTimeoutsMs, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+                keys);
     }
 
     /** Fixture snapshot with a retention switch (ADR-0014) keyed by tenant. */
     public static RouteSnapshot snapshotWithRetention(String baseUrl, Map<String, McpResiliencePolicy> policies,
             Map<UUID, RetentionConfig> retentionByTenant, KeyFixture... keys) {
-        return snapshotFull(baseUrl, policies, Map.of(), retentionByTenant, Map.of(), Map.of(), Map.of(), keys);
+        return snapshotFull(baseUrl, policies, Map.of(), retentionByTenant, Map.of(), Map.of(), Map.of(), Map.of(),
+                keys);
+    }
+
+    /**
+     * Fixture snapshot with declared wire protocol families per product
+     * ({@code provider_products.supported_wire_protocols}, e.g. #protocol-guard).
+     * An absent product or an empty set means "undeclared" — the gateway allows
+     * every inbound family for it.
+     */
+    public static RouteSnapshot snapshotWithProductProtocols(String baseUrl,
+            Map<UUID, Set<String>> productProtocolsByProductId, KeyFixture... keys) {
+        return snapshotFull(baseUrl, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+                productProtocolsByProductId, keys);
     }
 
     private static RouteSnapshot snapshotFull(String baseUrl, Map<String, McpResiliencePolicy> policies,
             Map<String, Integer> upstreamTimeoutsMs, Map<UUID, RetentionConfig> retentionByTenant,
             Map<UUID, Instant> quotaBlockedUsers, Map<UUID, Instant> quotaBlockedProjects,
-            Map<UUID, Instant> quotaBlockedKeys, KeyFixture... keys) {
+            Map<UUID, Instant> quotaBlockedKeys, Map<UUID, Set<String>> productProtocolsByProductId,
+            KeyFixture... keys) {
         Map<String, RouteSnapshot.KeyRecord> keyMap = new LinkedHashMap<>();
         Map<UUID, Map<String, RouteSnapshot.BindingRecord>> bindingMap = new LinkedHashMap<>();
         Map<UUID, RouteSnapshot.CredentialRecord> credentialMap = new LinkedHashMap<>();
@@ -262,7 +278,7 @@ public final class GatewayTestKeys {
             providerIdsMap.putIfAbsent(key.productId(), key.providerId());
         }
         return new RouteSnapshot(1, Instant.EPOCH, keyMap, bindingMap, credentialMap, modelsMap, grantModelsMap,
-                upstreamModelsMap, productCodesMap, providerIdsMap, mcpConsumers(),
+                upstreamModelsMap, productCodesMap, providerIdsMap, productProtocolsByProductId, mcpConsumers(),
                 mcpServices(baseUrl, policies, upstreamTimeoutsMs), retentionByTenant, Map.of(), quotaBlockedUsers,
                 quotaBlockedProjects, quotaBlockedKeys);
     }
