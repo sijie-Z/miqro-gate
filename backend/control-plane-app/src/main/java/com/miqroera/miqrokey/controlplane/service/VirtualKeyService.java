@@ -5,6 +5,7 @@ import com.miqroera.miqrokey.controlplane.dto.BoundProjectView;
 import com.miqroera.miqrokey.controlplane.dto.CreateVirtualKeyRequest;
 import com.miqroera.miqrokey.controlplane.dto.CreateVirtualKeyResponse;
 import com.miqroera.miqrokey.controlplane.dto.MeGrantsResponse;
+import com.miqroera.miqrokey.controlplane.dto.UpdateVirtualKeyRequest;
 import com.miqroera.miqrokey.controlplane.dto.VirtualKeyView;
 import com.miqroera.miqrokey.domain.crypto.VirtualKeyCrypto;
 import com.miqroera.miqrokey.domain.crypto.VirtualKeyMaterial;
@@ -68,6 +69,8 @@ public class VirtualKeyService {
 
     private static final String CACHE_POLICY_DISABLED = "DISABLED";
     private static final String CACHE_POLICY_ENABLED = "ENABLED";
+    private static final String CACHE_INJECTION_OFF = "OFF";
+    private static final String CACHE_INJECTION_BREAKPOINTS = "BREAKPOINTS";
 
     private final VirtualKeyRepository keyRepository;
     private final KeyProjectBindingRepository bindingRepository;
@@ -189,6 +192,17 @@ public class VirtualKeyService {
                     "One or more requested models are not granted to this project");
         }
         String cachePolicy = request.cachePolicy() == null ? CACHE_POLICY_DISABLED : request.cachePolicy();
+        // ADR-0023: request-side breakpoint injection is opt-in per key and OFF
+        // by default. The API validates the enum; the service re-checks so a
+        // direct caller can never trip the database CHECK constraint.
+        String cacheInjectionPolicy = request.cacheInjectionPolicy() == null
+                ? CACHE_INJECTION_OFF
+                : request.cacheInjectionPolicy();
+        if (!CACHE_INJECTION_OFF.equals(cacheInjectionPolicy)
+                && !CACHE_INJECTION_BREAKPOINTS.equals(cacheInjectionPolicy)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CACHE_INJECTION_POLICY_INVALID",
+                    "cacheInjectionPolicy 只能是 OFF 或 BREAKPOINTS。");
+        }
 
         Instant now = Instant.now();
         // A key created already in the past would be born dead — almost always a
@@ -205,20 +219,20 @@ public class VirtualKeyService {
             VirtualKey key = new VirtualKey(keyId, tenantId, material.publicKeyId(), material.digest(),
                     material.displayPrefix(), material.lastFour(), ownerUserId, project.id(), grant.id(),
                     grant.upstreamCredentialId(), request.purpose(), request.name(), cachePolicy,
-                    VirtualKeyStatus.ACTIVE, now, null, null, null, 0L, request.expiresAt());
+                    VirtualKeyStatus.ACTIVE, now, null, null, null, 0L, request.expiresAt(), cacheInjectionPolicy);
             keyRepository.insert(key);
             for (BindingPlan planned : plannedBindings) {
                 bindingRepository.insert(new KeyProjectBinding(UUID.randomUUID(), tenantId, keyId, planned.projectId(),
                         planned.grantId(), KeyProjectBindingStatus.ACTIVE, 0L, now, now));
             }
             keyRepository.replaceKeyModels(tenantId, keyId, requested);
-            auditService.record(tenantId, actorId, "VIRTUAL_KEY_CREATE", "VIRTUAL_KEY", keyId,
-                    delegatedTargetId != null
-                            ? auditSummary("name", sanitize(request.name()), "purpose", request.purpose(), "models",
-                                    requested.size(), "cachePolicy", cachePolicy, "projects", plannedBindings.size(),
-                                    "targetUserId", delegatedTargetId)
-                            : auditSummary("name", sanitize(request.name()), "purpose", request.purpose(), "models",
-                                    requested.size(), "cachePolicy", cachePolicy, "projects", plannedBindings.size()),
+            auditService.record(tenantId, actorId, "VIRTUAL_KEY_CREATE", "VIRTUAL_KEY", keyId, delegatedTargetId != null
+                    ? auditSummary("name", sanitize(request.name()), "purpose", request.purpose(), "models",
+                            requested.size(), "cachePolicy", cachePolicy, "cacheInjectionPolicy", cacheInjectionPolicy,
+                            "projects", plannedBindings.size(), "targetUserId", delegatedTargetId)
+                    : auditSummary("name", sanitize(request.name()), "purpose", request.purpose(), "models",
+                            requested.size(), "cachePolicy", cachePolicy, "cacheInjectionPolicy", cacheInjectionPolicy,
+                            "projects", plannedBindings.size()),
                     requestId);
             routeRefreshPublisher.publishChanged();
             return response(keyId, material, now, boundProjects(plannedBindings));
@@ -305,7 +319,10 @@ public class VirtualKeyService {
                     // Rotating is not renewing: the replacement carries the deadline it
                     // was created with. Dropping it here would turn "rotate before this
                     // expires" — the advice the UI gives — into an indefinite extension.
-                    oldKey.expiresAt());
+                    oldKey.expiresAt(),
+                    // ADR-0023: rotation preserves the per-key breakpoint switch, like
+                    // cachePolicy. Dropping it would silently disable injection.
+                    oldKey.cacheInjectionPolicy());
             keyRepository.insert(replacement);
             for (BindingPlan plan : mirrored) {
                 bindingRepository.insert(new KeyProjectBinding(UUID.randomUUID(), oldKey.tenantId(), newKeyId,
@@ -318,14 +335,17 @@ public class VirtualKeyService {
                     oldKey.secretDigest(), oldKey.displayPrefix(), oldKey.lastFour(), oldKey.userId(),
                     oldKey.projectId(), oldKey.grantId(), oldKey.upstreamCredentialId(), oldKey.purpose(),
                     oldKey.name(), oldKey.cachePolicy(), VirtualKeyStatus.ROTATING, oldKey.createdAt(),
-                    oldKey.lastUsedAt(), revokedAt, newKeyId, oldKey.version() + 1);
+                    oldKey.lastUsedAt(), revokedAt, newKeyId, oldKey.version() + 1,
+                    // Preserve the switch for the grace window, where this key is
+                    // still routable; the expiry column keeps its pre-existing shape.
+                    null, oldKey.cacheInjectionPolicy());
             keyRepository.updateLifecycle(rotated);
 
             auditService.record(oldKey.tenantId(), user.id(), "VIRTUAL_KEY_ROTATE", "VIRTUAL_KEY", oldKey.id(),
                     auditSummary("replacedBy", newKeyId), requestId);
             auditService.record(oldKey.tenantId(), user.id(), "VIRTUAL_KEY_CREATE", "VIRTUAL_KEY", newKeyId,
                     auditSummary("name", sanitize(oldKey.name()), "purpose", oldKey.purpose(), "models", models.size(),
-                            "cachePolicy", oldKey.cachePolicy()),
+                            "cachePolicy", oldKey.cachePolicy(), "cacheInjectionPolicy", oldKey.cacheInjectionPolicy()),
                     requestId);
             routeRefreshPublisher.publishChanged();
             return response(newKeyId, material, now, boundProjects(mirrored));
@@ -348,7 +368,8 @@ public class VirtualKeyService {
         VirtualKey revoked = new VirtualKey(key.id(), key.tenantId(), key.publicKeyId(), key.secretDigest(),
                 key.displayPrefix(), key.lastFour(), key.userId(), key.projectId(), key.grantId(),
                 key.upstreamCredentialId(), key.purpose(), key.name(), key.cachePolicy(), VirtualKeyStatus.REVOKED,
-                key.createdAt(), key.lastUsedAt(), now, key.replacedByKeyId(), key.version() + 1);
+                key.createdAt(), key.lastUsedAt(), now, key.replacedByKeyId(), key.version() + 1, null,
+                key.cacheInjectionPolicy());
         keyRepository.updateLifecycle(revoked);
         auditService.record(key.tenantId(), user.id(), "VIRTUAL_KEY_REVOKE", "VIRTUAL_KEY", key.id(),
                 auditSummary("status", "REVOKED"), requestId);
@@ -394,24 +415,64 @@ public class VirtualKeyService {
     }
 
     /**
-     * Renames a key (#582). Routing does not depend on the name, so no snapshot
-     * refresh is published; revoked tombstones stay immutable.
+     * Renames a key (#582). Kept as the name-only entry point; delegates to
+     * {@link #update}. Routing does not depend on the name, so no snapshot refresh
+     * is published; revoked tombstones stay immutable.
      */
     @Transactional
     public VirtualKeyView rename(User user, UUID keyId, String name, String requestId) {
+        return update(user, keyId, new UpdateVirtualKeyRequest(name, null), requestId);
+    }
+
+    /**
+     * Updates key metadata (api-contract §4): the display name and/or the
+     * request-side cache-injection policy (ADR-0023). {@code name} stays required
+     * (the pre-ADR-0023 rename contract); the policy is optional. A policy change
+     * is audited on the existing admin audit path and publishes a route-snapshot
+     * refresh so the gateway picks the switch up immediately. Revoked tombstones
+     * stay immutable.
+     */
+    @Transactional
+    public VirtualKeyView update(User user, UUID keyId, UpdateVirtualKeyRequest request, String requestId) {
         VirtualKey key = ownedKey(user, keyId);
+        // @NotBlank covers the API path; the guard keeps a direct service caller
+        // from bypassing it.
+        String newName = request.name() == null ? null : request.name().trim();
+        if (newName == null || newName.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_NAME", "名称不能为空。");
+        }
+        boolean wantsPolicy = request.cacheInjectionPolicy() != null;
+        String newPolicy = wantsPolicy ? request.cacheInjectionPolicy() : key.cacheInjectionPolicy();
+        if (wantsPolicy && !CACHE_INJECTION_OFF.equals(newPolicy) && !CACHE_INJECTION_BREAKPOINTS.equals(newPolicy)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CACHE_INJECTION_POLICY_INVALID",
+                    "cacheInjectionPolicy 只能是 OFF 或 BREAKPOINTS。");
+        }
         if (key.status() == VirtualKeyStatus.REVOKED) {
             throw new ApiException(HttpStatus.CONFLICT, "KEY_NOT_RENAMEABLE", "已吊销的密钥不可重命名");
         }
-        String newName = name.trim();
-        VirtualKey renamed = new VirtualKey(key.id(), key.tenantId(), key.publicKeyId(), key.secretDigest(),
+        boolean nameChanged = !newName.equals(key.name());
+        boolean policyChanged = wantsPolicy && !newPolicy.equals(key.cacheInjectionPolicy());
+        if (!nameChanged && !policyChanged) {
+            return view(key, user.tenantId());
+        }
+        VirtualKey updated = new VirtualKey(key.id(), key.tenantId(), key.publicKeyId(), key.secretDigest(),
                 key.displayPrefix(), key.lastFour(), key.userId(), key.projectId(), key.grantId(),
                 key.upstreamCredentialId(), key.purpose(), newName, key.cachePolicy(), key.status(), key.createdAt(),
-                key.lastUsedAt(), key.revokedAt(), key.replacedByKeyId(), key.version() + 1);
-        keyRepository.updateLifecycle(renamed);
-        auditService.record(key.tenantId(), user.id(), "VIRTUAL_KEY_RENAME", "VIRTUAL_KEY", key.id(),
-                auditSummary("from", sanitize(key.name()), "to", sanitize(newName)), requestId);
-        return view(renamed, user.tenantId());
+                key.lastUsedAt(), key.revokedAt(), key.replacedByKeyId(), key.version() + 1, key.expiresAt(),
+                newPolicy);
+        keyRepository.updateLifecycle(updated);
+        if (nameChanged) {
+            auditService.record(key.tenantId(), user.id(), "VIRTUAL_KEY_RENAME", "VIRTUAL_KEY", key.id(),
+                    auditSummary("from", sanitize(key.name()), "to", sanitize(newName)), requestId);
+        }
+        if (policyChanged) {
+            auditService.record(key.tenantId(), user.id(), "VIRTUAL_KEY_CACHE_INJECTION_CHANGE", "VIRTUAL_KEY",
+                    key.id(), auditSummary("from", key.cacheInjectionPolicy(), "to", newPolicy), requestId);
+            // The gateway snapshot carries this switch: publish so an opt-in (or
+            // opt-out) takes effect without waiting for the periodic reload.
+            routeRefreshPublisher.publishChanged();
+        }
+        return view(updated, user.tenantId());
     }
 
     /** Status-only transition preserving every other field (#582). */
@@ -419,7 +480,7 @@ public class VirtualKeyService {
         return new VirtualKey(key.id(), key.tenantId(), key.publicKeyId(), key.secretDigest(), key.displayPrefix(),
                 key.lastFour(), key.userId(), key.projectId(), key.grantId(), key.upstreamCredentialId(), key.purpose(),
                 key.name(), key.cachePolicy(), status, key.createdAt(), key.lastUsedAt(), key.revokedAt(),
-                key.replacedByKeyId(), key.version() + 1);
+                key.replacedByKeyId(), key.version() + 1, null, key.cacheInjectionPolicy());
     }
 
     /** Lists the caller's own keys with safe metadata (no secrets). */
@@ -525,8 +586,9 @@ public class VirtualKeyService {
                 .map(b -> new BindingPlan(b.projectId(), b.grantId())).toList());
         return new VirtualKeyView(key.id(), key.name(), key.purpose(), key.status(), key.displayPrefix(),
                 key.lastFour(), key.displayPrefix() + "…" + key.lastFour(), keyRepository.findModelIds(key.id()),
-                key.projectId(), projectTag, bound, key.cachePolicy(), authProperties.getGatewayBaseUrl(),
-                key.createdAt(), key.lastUsedAt(), key.revokedAt(), key.expiresAt());
+                key.projectId(), projectTag, bound, key.cachePolicy(), key.cacheInjectionPolicy(),
+                authProperties.getGatewayBaseUrl(), key.createdAt(), key.lastUsedAt(), key.revokedAt(),
+                key.expiresAt());
     }
 
     private CreateVirtualKeyResponse response(UUID keyId, VirtualKeyMaterial material, Instant now,

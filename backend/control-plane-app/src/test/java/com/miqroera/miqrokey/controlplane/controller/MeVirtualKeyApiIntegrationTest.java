@@ -528,6 +528,104 @@ class MeVirtualKeyApiIntegrationTest {
     }
 
     // ------------------------------------------------------------------
+    // ADR-0023: per-key request-side cache breakpoint injection
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("create accepts cacheInjectionPolicy, persists it, echoes it and audits it")
+    void createWithCacheInjectionPolicy() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant(TAG);
+
+        MvcResult r = postJson("/api/v1/me/virtual-keys",
+                Map.of("name", "inject-main", "projectId", fx.projectId, "providerProductId", fx.productId,
+                        "credentialGrantId", fx.grantId, "purpose", "CLAUDE_CODE", "allowedModels", List.of(MODEL_A),
+                        "cacheInjectionPolicy", "BREAKPOINTS"))
+                .andExpect(status().isCreated()).andReturn();
+        UUID keyId = UUID
+                .fromString((String) objectMapper.readValue(r.getResponse().getContentAsString(), Map.class).get("id"));
+
+        assertThat(jdbc.queryForObject("SELECT cache_injection_policy FROM virtual_keys WHERE id = :id",
+                new MapSqlParameterSource("id", keyId), String.class)).isEqualTo("BREAKPOINTS");
+        mockMvc.perform(get("/api/v1/me/virtual-keys").cookie(sessionCookie)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].cacheInjectionPolicy").value("BREAKPOINTS"));
+        String summary = jdbc.queryForObject(
+                "SELECT change_summary::text FROM admin_audit_events WHERE action = 'VIRTUAL_KEY_CREATE' "
+                        + "AND target_id = :id",
+                new MapSqlParameterSource("id", keyId), String.class);
+        assertThat(summary).contains("cacheInjectionPolicy").contains("BREAKPOINTS");
+    }
+
+    @Test
+    @DisplayName("PATCH toggles cacheInjectionPolicy, audits it and refreshes the gateway snapshot")
+    void updateCacheInjectionPolicy() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant(TAG);
+        UUID keyId = createKey(TAG);
+        String publicKeyId = jdbc.queryForObject("SELECT public_key_id FROM virtual_keys WHERE id = :id",
+                new MapSqlParameterSource("id", keyId), String.class);
+        assertThat(snapshot().key(publicKeyId).cacheInjectionPolicy()).isEqualTo("OFF");
+
+        patchJson("/api/v1/me/virtual-keys/" + keyId,
+                Map.of("name", "claude-code-main", "cacheInjectionPolicy", "BREAKPOINTS")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.cacheInjectionPolicy").value("BREAKPOINTS"))
+                .andExpect(jsonPath("$.name").value("claude-code-main"));
+        assertThat(snapshot().key(publicKeyId).cacheInjectionPolicy()).isEqualTo("BREAKPOINTS");
+        String summary = jdbc.queryForObject(
+                "SELECT change_summary::text FROM admin_audit_events "
+                        + "WHERE action = 'VIRTUAL_KEY_CACHE_INJECTION_CHANGE' AND target_id = :id",
+                new MapSqlParameterSource("id", keyId), String.class);
+        assertThat(summary).contains("OFF").contains("BREAKPOINTS");
+
+        // The pre-ADR-0023 rename body keeps working and preserves the switch.
+        patchJson("/api/v1/me/virtual-keys/" + keyId, Map.of("name", "renamed-key")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("renamed-key"))
+                .andExpect(jsonPath("$.cacheInjectionPolicy").value("BREAKPOINTS"));
+
+        // The switch flips back off in the same request that renames the key.
+        patchJson("/api/v1/me/virtual-keys/" + keyId, Map.of("name", "renamed-key", "cacheInjectionPolicy", "OFF"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.cacheInjectionPolicy").value("OFF"));
+        assertThat(snapshot().key(publicKeyId).cacheInjectionPolicy()).isEqualTo("OFF");
+    }
+
+    @Test
+    @DisplayName("an invalid policy value is rejected; a revoked key cannot be updated")
+    void updateCacheInjectionPolicyValidation() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant(TAG);
+        UUID keyId = createKey(TAG);
+
+        patchJson("/api/v1/me/virtual-keys/" + keyId,
+                Map.of("name", "claude-code-main", "cacheInjectionPolicy", "ENABLED"))
+                .andExpect(status().isBadRequest());
+        // `name` stays required, exactly as before ADR-0023.
+        patchJson("/api/v1/me/virtual-keys/" + keyId, Map.of()).andExpect(status().isBadRequest());
+
+        postJson("/api/v1/me/virtual-keys/" + keyId + "/revoke", Map.of()).andExpect(status().isOk());
+        patchJson("/api/v1/me/virtual-keys/" + keyId, Map.of("name", "too-late", "cacheInjectionPolicy", "BREAKPOINTS"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("KEY_NOT_RENAMEABLE"));
+    }
+
+    @Test
+    @DisplayName("rotation preserves the cache-injection policy")
+    void rotationPreservesCacheInjectionPolicy() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant(TAG);
+        UUID keyId = createKeyWithPolicy(TAG, "BREAKPOINTS");
+
+        MvcResult rotated = postJson("/api/v1/me/virtual-keys/" + keyId + "/rotate", Map.of())
+                .andExpect(status().isOk()).andReturn();
+        UUID newKeyId = UUID.fromString(
+                (String) objectMapper.readValue(rotated.getResponse().getContentAsString(), Map.class).get("id"));
+        String newPublicKeyId = jdbc.queryForObject("SELECT public_key_id FROM virtual_keys WHERE id = :id",
+                new MapSqlParameterSource("id", newKeyId), String.class);
+
+        assertThat(jdbc.queryForObject("SELECT cache_injection_policy FROM virtual_keys WHERE id = :id",
+                new MapSqlParameterSource("id", newKeyId), String.class)).isEqualTo("BREAKPOINTS");
+        assertThat(snapshot().key(newPublicKeyId).cacheInjectionPolicy()).isEqualTo("BREAKPOINTS");
+    }
+
+    // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
 
@@ -540,10 +638,17 @@ class MeVirtualKeyApiIntegrationTest {
     }
 
     private UUID createKey(String tag) throws Exception {
-        MvcResult r = postJson("/api/v1/me/virtual-keys",
+        return createKeyWithPolicy(tag, null);
+    }
+
+    private UUID createKeyWithPolicy(String tag, String cacheInjectionPolicy) throws Exception {
+        Map<String, Object> payload = new java.util.HashMap<>(
                 Map.of("name", "claude-code-main", "projectId", fx.projectId, "providerProductId", fx.productId,
-                        "credentialGrantId", fx.grantId, "purpose", "CLAUDE_CODE", "allowedModels", List.of(MODEL_A)))
-                .andExpect(status().isCreated()).andReturn();
+                        "credentialGrantId", fx.grantId, "purpose", "CLAUDE_CODE", "allowedModels", List.of(MODEL_A)));
+        if (cacheInjectionPolicy != null) {
+            payload.put("cacheInjectionPolicy", cacheInjectionPolicy);
+        }
+        MvcResult r = postJson("/api/v1/me/virtual-keys", payload).andExpect(status().isCreated()).andReturn();
         Map<?, ?> body = objectMapper.readValue(r.getResponse().getContentAsString(), Map.class);
         return UUID.fromString((String) body.get("id"));
     }

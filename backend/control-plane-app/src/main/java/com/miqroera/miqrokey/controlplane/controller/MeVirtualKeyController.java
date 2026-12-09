@@ -73,10 +73,15 @@ public class MeVirtualKeyController {
         return ResponseEntity.ok(Map.of("message", "Virtual key revoked"));
     }
 
+    /**
+     * Renames the key and/or toggles its request-side cache-injection policy
+     * (ADR-0023). The method name keeps the pre-ADR-0023 OpenAPI operationId
+     * ({@code rename}); the policy field is an additive part of the same body.
+     */
     @PatchMapping("/{id}")
     public VirtualKeyView rename(@PathVariable UUID id, @Valid @RequestBody UpdateVirtualKeyRequest request,
             HttpServletRequest httpReq) {
-        return virtualKeyService.rename(user(), id, request.name(), requestId(httpReq));
+        return virtualKeyService.update(user(), id, request, requestId(httpReq));
     }
 
     @PostMapping("/{id}/disable")
