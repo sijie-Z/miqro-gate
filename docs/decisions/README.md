@@ -36,6 +36,7 @@
 - [ADR-0027：内容过滤 Phase 2——本地规则 + shadow + 异步 + 不阻断（Accepted，2026-09-20；#740 保持 OPEN 跟踪实现）](0027-content-filtering-phase2.md)
 - [ADR-0028：服务端工具调用的计价单位（per-call pricing）（Accepted，2026-11-27；第 1 轮 V83 + 按种类采集已实现）](0028-per-call-pricing.md)
 - [ADR-0029：Key 级配额——每人可多把 Key 时的最后一道闸（Accepted，2026-11-29）](0029-virtual-key-quota.md)
+- [ADR-0030：Gemini 原生协议入站（Accepted，2026-12-09；协议面与红线边界已定，§4 的六项实现前必须逐条定）](0030-gemini-inbound-protocol.md)
 
 ## 已被取代
 
