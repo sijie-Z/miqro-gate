@@ -96,11 +96,14 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
 
     /**
      * Defensive copy for {@code productProtocolsByProductId}. Unlike
-     * {@link Map#copyOf}, a null value is normalized to the empty set: an
-     * undeclared/unknown product must never fail snapshot construction (the
-     * accessor contract is "empty, never null").
+     * {@link Map#copyOf}, a null value is normalized to the empty set and a null
+     * map to an empty map: an undeclared/unknown product must never fail snapshot
+     * construction (the accessor contract is "empty, never null").
      */
     private static Map<UUID, Set<String>> copyProductProtocols(Map<UUID, Set<String>> map) {
+        if (map == null) {
+            return Map.of();
+        }
         return map.entrySet().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey,
                 e -> e.getValue() == null ? Set.of() : Collections.unmodifiableSet(Set.copyOf(e.getValue()))));
     }

@@ -15,8 +15,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The product wire-protocol declarations are part of the routing snapshot: an
  * unknown product must read as "undeclared" (empty, never null), the map is
- * copied defensively (null values included), and a declaration-only difference
- * must make snapshots unequal so the refresher never keeps a stale view.
+ * copied defensively (null values and a null map included), and a
+ * declaration-only difference must make snapshots unequal so the refresher
+ * never keeps a stale view.
  */
 @DisplayName("RouteSnapshot product wire protocols")
 class RouteSnapshotProductProtocolsTest {
@@ -49,6 +50,7 @@ class RouteSnapshotProductProtocolsTest {
 
         assertThat(snapshot.productProtocols(PRODUCT)).containsExactly("OPENAI_COMPATIBLE");
         assertThat(snapshot.productProtocols(OTHER_PRODUCT)).isEmpty();
+        assertThat(snapshot(null).productProtocols(PRODUCT)).isEmpty();
     }
 
     @Test
