@@ -172,6 +172,13 @@ public class ProxyController {
      * the request/reply bytes — counts and a content-free log line only.
      */
     private final ContentFilterShadow contentFilterShadow;
+    /**
+     * Request-side prompt-cache breakpoint injector (ADR-0023, opt-in per key,
+     * default OFF). Applied only to the forwarded copy and only on
+     * {@code POST /v1/messages} for a {@code BREAKPOINTS} key.
+     */
+    private final CacheBreakpointInjector cacheBreakpointInjector;
+    private final CacheInjectionMetrics cacheInjectionMetrics;
 
     public ProxyController(VirtualKeyResolver keyResolver, CredentialInjector credentialInjector,
             GatewayResponseCache responseCache, ObjectProvider<RequestCoalescer> coalescerProvider,
@@ -182,7 +189,8 @@ public class ProxyController {
             BuiltInAdapterRegistry adapterRegistry, ProviderCatalog providerCatalog, RetentionSidecar retentionSidecar,
             GatewayTtfbMetrics ttfbMetrics, ClientAddressResolver clientAddressResolver,
             ContextLimitGuard contextLimitGuard, LlmCircuitBreakerRegistry circuitBreaker,
-            UpstreamErrorClassifier upstreamErrorClassifier, ContentFilterShadow contentFilterShadow) {
+            UpstreamErrorClassifier upstreamErrorClassifier, ContentFilterShadow contentFilterShadow,
+            CacheBreakpointInjector cacheBreakpointInjector, CacheInjectionMetrics cacheInjectionMetrics) {
         this.retentionSidecar = retentionSidecar;
         this.clientAddressResolver = clientAddressResolver;
         this.ttfbMetrics = ttfbMetrics;
@@ -190,6 +198,8 @@ public class ProxyController {
         this.circuitBreaker = circuitBreaker;
         this.upstreamErrorClassifier = upstreamErrorClassifier;
         this.contentFilterShadow = contentFilterShadow;
+        this.cacheBreakpointInjector = cacheBreakpointInjector;
+        this.cacheInjectionMetrics = cacheInjectionMetrics;
         this.keyResolver = keyResolver;
         this.credentialInjector = credentialInjector;
         this.responseCache = responseCache;
@@ -632,6 +642,18 @@ public class ProxyController {
         Instant startedAt = clock.instant();
         publishLifecycleStart(ctx, modelName, requestId, startedAt, streaming, wireProtocol);
 
+        // ADR-0023: per-key prompt-cache breakpoint injection. This is the one
+        // explicit exception to byte-transparent forwarding, and it only ever
+        // touches the copy sent upstream: `body` remains the input of model
+        // authorization, the context-limit check, the cache-key derivation and
+        // every observation path above (E3). OFF returns the same array
+        // reference; a failure inside the injector is swallowed there and the
+        // original bytes are forwarded (E5).
+        CacheBreakpointInjector.Result injection = cacheBreakpointInjector
+                .inject(exchange.getRequest().getURI().getPath(), ctx.key().cacheInjectionPolicy(), body);
+        cacheInjectionMetrics.record(injection.outcome());
+        byte[] upstreamBody = injection.body();
+
         // Per-attempt state: each attempt (initial + at most one retry) gets
         // a fresh recorder/observer so a failed attempt never contaminates
         // the successful one. The terminal doFinally reads the latest.
@@ -658,8 +680,8 @@ public class ProxyController {
             UpstreamAttempt attempt = new UpstreamAttempt(requestId, startMillis, clock, objectMapper,
                     maxProxyBufferBytes, ttfbMetrics::record);
             attemptRef.set(attempt);
-            return callUpstreamOnce(exchange, ctx, cred, body, upstreamUri, filteredHeaders, cacheKey, modelName,
-                    requestId, startMillis, streaming, attempt);
+            return callUpstreamOnce(exchange, ctx, cred, upstreamBody, upstreamUri, filteredHeaders, cacheKey,
+                    modelName, requestId, startMillis, streaming, attempt);
         }).retryWhen(Retry.max(1).filter(error -> retryableConnectionFailure(error, attemptRef.get()))
                 .onRetryExhaustedThrow((spec, signal) -> signal.failure())).timeout(properties.firstByteTimeout())
                 .ofType(CachedResponse.class)

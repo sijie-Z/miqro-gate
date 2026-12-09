@@ -58,7 +58,7 @@ public class GatewayAuthTestConfig {
                 GatewayTestKeys.DEFAULT_KEY, GatewayTestKeys.OTHER_KEY, GatewayTestKeys.GRANT_LIMITED_KEY,
                 GatewayTestKeys.UPSTREAM_LIMITED_KEY, GatewayTestKeys.NO_UPSTREAM_KEY,
                 GatewayTestKeys.UNKNOWN_PRODUCT_KEY, GatewayTestKeys.MULTI_BOUND_KEY,
-                GatewayTestKeys.MULTI_BOUND_KEY_SECOND));
+                GatewayTestKeys.MULTI_BOUND_KEY_SECOND, GatewayTestKeys.CACHE_INJECTION_KEY));
     }
 
     @Bean
