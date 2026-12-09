@@ -266,13 +266,13 @@ public class ProxyController {
     // -------------------------------------------------------------------
 
     /**
-     * Gemini puts the model id in the path and the action suffix after ':' is
-     * part of the same segment, so Spring's {@code {model}} placeholder cannot
-     * express it. The mapping therefore matches the subtree and
-     * {@link GeminiPath} decides which exact shapes are recognized; everything
-     * else is rejected with the same {@code unsupported_path} semantics as
-     * {@code /v1/**}. A recognized path enters the shared proxy kernel, where
-     * the protocol-declaration gate runs before the body is read.
+     * Gemini puts the model id in the path and the action suffix after ':' is part
+     * of the same segment, so Spring's {@code {model}} placeholder cannot express
+     * it. The mapping therefore matches the subtree and {@link GeminiPath} decides
+     * which exact shapes are recognized; everything else is rejected with the same
+     * {@code unsupported_path} semantics as {@code /v1/**}. A recognized path
+     * enters the shared proxy kernel, where the protocol-declaration gate runs
+     * before the body is read.
      */
     @PostMapping("/v1beta/models/**")
     public Mono<Void> proxyGemini(ServerWebExchange exchange) {
@@ -283,10 +283,10 @@ public class ProxyController {
     }
 
     /**
-     * Rejects every other {@code /v1beta/**} request: 405 for a supported path
-     * with the wrong method, 404 otherwise. Never contacts the upstream
-     * provider. The envelope carries {@code X-MiqroKey-Request-Id} exactly like
-     * the {@code /v1/**} fallback.
+     * Rejects every other {@code /v1beta/**} request: 405 for a supported path with
+     * the wrong method, 404 otherwise. Never contacts the upstream provider. The
+     * envelope carries {@code X-MiqroKey-Request-Id} exactly like the
+     * {@code /v1/**} fallback.
      */
     @RequestMapping("/v1beta/**")
     public Mono<Void> rejectUnsupportedBeta(ServerWebExchange exchange) {

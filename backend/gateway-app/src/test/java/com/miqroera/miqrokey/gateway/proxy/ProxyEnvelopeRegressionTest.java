@@ -28,8 +28,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>
  * The Gemini work reuses the same controllers and the same error-envelope
- * helper, and its whole risk is that those bytes drift. Asserting the full
- * body (not a substring) makes any drift a test failure rather than a silent
+ * helper, and its whole risk is that those bytes drift. Asserting the full body
+ * (not a substring) makes any drift a test failure rather than a silent
  * contract change.
  * </p>
  */

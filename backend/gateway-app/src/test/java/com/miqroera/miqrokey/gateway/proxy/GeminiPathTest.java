@@ -23,8 +23,7 @@ class GeminiPathTest {
         assertThat(nonStreaming.orElseThrow().model()).isEqualTo("gemini-2.5-pro");
         assertThat(nonStreaming.orElseThrow().streaming()).isFalse();
 
-        Optional<GeminiPath> streaming = GeminiPath
-                .parse("/v1beta/models/gemini-2.5-pro:streamGenerateContent");
+        Optional<GeminiPath> streaming = GeminiPath.parse("/v1beta/models/gemini-2.5-pro:streamGenerateContent");
         assertThat(streaming).isPresent();
         assertThat(streaming.orElseThrow().model()).isEqualTo("gemini-2.5-pro");
         assertThat(streaming.orElseThrow().streaming()).isTrue();
@@ -67,10 +66,8 @@ class GeminiPathTest {
                 // Case-sensitive action suffix.
                 "/v1beta/models/gemini-2.5-pro:GenerateContent",
                 // Characters outside [A-Za-z0-9._-].
-                "/v1beta/models/gemini 2.5:generateContent",
-                "/v1beta/models/gemini%202.5:generateContent",
-                "/v1beta/models/gemini@2.5:generateContent",
-                "/v1beta/models/a" + (char) 0 + "b:generateContent",
+                "/v1beta/models/gemini 2.5:generateContent", "/v1beta/models/gemini%202.5:generateContent",
+                "/v1beta/models/gemini@2.5:generateContent", "/v1beta/models/a" + (char) 0 + "b:generateContent",
                 "/v1beta/models/a\nb:generateContent",
                 // Different collection ("models" is part of the shape).
                 "/v1beta/model/gemini-2.5-pro:generateContent",

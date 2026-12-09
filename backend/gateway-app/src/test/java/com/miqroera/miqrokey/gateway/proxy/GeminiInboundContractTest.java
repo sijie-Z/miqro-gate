@@ -28,9 +28,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Gemini {@code generateContent} inbound, step 1 (ADR-0030 §6.1): the path is
  * recognized and routed into the shared proxy kernel, where the existing
  * protocol-declaration gate rejects it with {@code 400 PROTOCOL_MISMATCH}
- * because no product declares {@link com.miqroera.miqrokey.spi.ProtocolFamily#GEMINI_GENERATE_CONTENT}
- * yet. That is the intended intermediate state: no product-catalog, usage,
- * pricing, or routing work has landed.
+ * because no product declares
+ * {@link com.miqroera.miqrokey.spi.ProtocolFamily#GEMINI_GENERATE_CONTENT} yet.
+ * That is the intended intermediate state: no product-catalog, usage, pricing,
+ * or routing work has landed.
  *
  * <p>
  * The envelope for a recognized Gemini path is Google-shaped
@@ -88,9 +89,8 @@ class GeminiInboundContractTest {
         installProductProtocols(Set.of("OPENAI_COMPATIBLE"));
 
         webTestClient.post().uri(GENERATE_PATH).bodyValue(GEMINI_REQUEST_BODY).exchange().expectStatus().isBadRequest()
-                .expectHeader().exists(SseReplayEngine.X_MIQROKEY_REQUEST_ID)
-                .expectBody().jsonPath("$.error.code").isEqualTo(400).jsonPath("$.error.status")
-                .isEqualTo("INVALID_REQUEST").jsonPath("$.error.message")
+                .expectHeader().exists(SseReplayEngine.X_MIQROKEY_REQUEST_ID).expectBody().jsonPath("$.error.code")
+                .isEqualTo(400).jsonPath("$.error.status").isEqualTo("INVALID_REQUEST").jsonPath("$.error.message")
                 .value(message -> assertThat(message.toString()).contains("GEMINI_GENERATE_CONTENT")
                         .contains("declared: OPENAI_COMPATIBLE"))
                 .jsonPath("$.error.type").doesNotExist();
@@ -118,8 +118,8 @@ class GeminiInboundContractTest {
 
         for (String path : rejected) {
             webTestClient.post().uri(path).bodyValue(GEMINI_REQUEST_BODY).exchange().expectStatus().isNotFound()
-                    .expectHeader().exists(SseReplayEngine.X_MIQROKEY_REQUEST_ID)
-                    .expectBody().jsonPath("$.error.type").isEqualTo("unsupported_path")
+                    .expectHeader().exists(SseReplayEngine.X_MIQROKEY_REQUEST_ID).expectBody().jsonPath("$.error.type")
+                    .isEqualTo("unsupported_path")
                     // Not one of the two recognized shapes: no Google envelope.
                     .jsonPath("$.error.code").doesNotExist();
         }
@@ -130,10 +130,9 @@ class GeminiInboundContractTest {
     @Test
     @DisplayName("a non-POST method on a recognized Gemini path is 405 in the Google envelope")
     void nonPostOnGeminiPathIsMethodNotAllowed() {
-        webTestClient.get().uri(GENERATE_PATH).exchange().expectStatus().isEqualTo(405)
-                .expectHeader().exists(SseReplayEngine.X_MIQROKEY_REQUEST_ID)
-                .expectBody().jsonPath("$.error.code").isEqualTo(405).jsonPath("$.error.status")
-                .isEqualTo("METHOD_NOT_ALLOWED").jsonPath("$.error.type").doesNotExist();
+        webTestClient.get().uri(GENERATE_PATH).exchange().expectStatus().isEqualTo(405).expectHeader()
+                .exists(SseReplayEngine.X_MIQROKEY_REQUEST_ID).expectBody().jsonPath("$.error.code").isEqualTo(405)
+                .jsonPath("$.error.status").isEqualTo("METHOD_NOT_ALLOWED").jsonPath("$.error.type").doesNotExist();
 
         assertThat(mockProvider.getCapturedRequests()).isEmpty();
     }
@@ -141,9 +140,9 @@ class GeminiInboundContractTest {
     @Test
     @DisplayName("a non-POST method on any other /v1beta path is 405 in the existing OpenAI envelope")
     void nonPostOnOtherBetaPathIsMethodNotAllowed() {
-        webTestClient.get().uri("/v1beta/other").exchange().expectStatus().isEqualTo(405)
-                .expectHeader().exists(SseReplayEngine.X_MIQROKEY_REQUEST_ID)
-                .expectBody().jsonPath("$.error.type").isEqualTo("method_not_allowed");
+        webTestClient.get().uri("/v1beta/other").exchange().expectStatus().isEqualTo(405).expectHeader()
+                .exists(SseReplayEngine.X_MIQROKEY_REQUEST_ID).expectBody().jsonPath("$.error.type")
+                .isEqualTo("method_not_allowed");
 
         assertThat(mockProvider.getCapturedRequests()).isEmpty();
     }

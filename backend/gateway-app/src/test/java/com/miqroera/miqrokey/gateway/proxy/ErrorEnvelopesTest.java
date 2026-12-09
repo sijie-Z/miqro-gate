@@ -54,9 +54,9 @@ class ErrorEnvelopesTest {
     @Test
     @DisplayName("a recognized Gemini path uses the Google shape (numeric code + status string)")
     void geminiPathUsesGoogleShape() throws Exception {
-        Map<Integer, String> statuses = Map.of(400, "INVALID_REQUEST", 401, "UNAUTHENTICATED", 403,
-                "PERMISSION_DENIED", 404, "NOT_FOUND", 405, "METHOD_NOT_ALLOWED", 429, "RESOURCE_EXHAUSTED", 500,
-                "INTERNAL", 502, "UNAVAILABLE");
+        Map<Integer, String> statuses = Map.of(400, "INVALID_REQUEST", 401, "UNAUTHENTICATED", 403, "PERMISSION_DENIED",
+                404, "NOT_FOUND", 405, "METHOD_NOT_ALLOWED", 429, "RESOURCE_EXHAUSTED", 500, "INTERNAL", 502,
+                "UNAVAILABLE");
 
         for (Map.Entry<Integer, String> entry : statuses.entrySet()) {
             String body = ErrorEnvelopes.body(
@@ -92,8 +92,7 @@ class ErrorEnvelopesTest {
                 "/v1/messages"))
                 .isEqualTo("{\"type\":\"error\",\"error\":{\"type\":\"PROTOCOL_MISMATCH\",\"message\":\"m\"}}");
         assertThat(ErrorEnvelopes.body(new AuthFailureException(HttpStatus.BAD_REQUEST, "PROTOCOL_MISMATCH", "m"),
-                "/v1/chat/completions"))
-                .isEqualTo("{\"error\":{\"type\":\"PROTOCOL_MISMATCH\",\"message\":\"m\"}}");
+                "/v1/chat/completions")).isEqualTo("{\"error\":{\"type\":\"PROTOCOL_MISMATCH\",\"message\":\"m\"}}");
     }
 
     @Test

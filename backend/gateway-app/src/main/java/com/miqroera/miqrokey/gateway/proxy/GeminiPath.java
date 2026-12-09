@@ -9,8 +9,8 @@ import java.util.regex.Pattern;
  * followed by the action suffix.
  *
  * <p>
- * Only the two official shapes are recognized, on {@code v1beta} only
- * (ADR-0030 D2; the {@code v1} question is still open, ADR-0030 Q2):
+ * Only the two official shapes are recognized, on {@code v1beta} only (ADR-0030
+ * D2; the {@code v1} question is still open, ADR-0030 Q2):
  * </p>
  *
  * <pre>
@@ -21,8 +21,8 @@ import java.util.regex.Pattern;
  * <p>
  * This is a declaration of what the Gateway is willing to recognize, not a
  * route: parsing never constructs an upstream URL, and the model segment is
- * bounded (length and character set) before it can reach any log or audit
- * field (ADR-0030 D4). The caller decides what an unrecognized path means.
+ * bounded (length and character set) before it can reach any log or audit field
+ * (ADR-0030 D4). The caller decides what an unrecognized path means.
  * </p>
  *
  * @param model
@@ -39,16 +39,16 @@ record GeminiPath(String model, boolean streaming) {
             .compile("^/v1beta/models/([^/:]+):(generateContent|streamGenerateContent)$");
 
     /**
-     * The model segment is client-supplied path text. Bounds match the
-     * existing {@code bounded} posture for identifiers of this kind.
+     * The model segment is client-supplied path text. Bounds match the existing
+     * {@code bounded} posture for identifiers of this kind.
      */
     private static final int MAX_MODEL_LENGTH = 128;
 
     /**
      * Parses one request path (query string already excluded by the caller).
      *
-     * @return the recognized path, or {@link Optional#empty()} for anything
-     *         else — the caller decides between 404 and 405. Never throws.
+     * @return the recognized path, or {@link Optional#empty()} for anything else —
+     *         the caller decides between 404 and 405. Never throws.
      */
     static Optional<GeminiPath> parse(String path) {
         if (path == null) {
@@ -69,8 +69,8 @@ record GeminiPath(String model, boolean streaming) {
         }
         for (int i = 0; i < model.length(); i++) {
             char c = model.charAt(i);
-            boolean valid = c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.'
-                    || c == '_' || c == '-';
+            boolean valid = c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_'
+                    || c == '-';
             if (!valid) {
                 return false;
             }

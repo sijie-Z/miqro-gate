@@ -7,8 +7,8 @@ import com.miqroera.miqrokey.gateway.vkey.AuthFailureException;
  * hot path and control endpoints alike — fails with the same shape:
  * OpenAI-compatible {@code {"error":{"type":...,"message":...}}}, the Anthropic
  * variant for {@code /v1/messages}, and the Google variant
- * {@code {"error":{"code":...,"message":...,"status":...}}} for Gemini paths the
- * gateway recognizes.
+ * {@code {"error":{"code":...,"message":...,"status":...}}} for Gemini paths
+ * the gateway recognizes.
  */
 final class ErrorEnvelopes {
 
@@ -37,10 +37,10 @@ final class ErrorEnvelopes {
     }
 
     /**
-     * Gateway-authored Google-style status strings. This is a stable mapping
-     * from our own HTTP status — never the upstream's raw error body or code
-     * (ADR-0030 D8). 400 is deliberately {@code INVALID_REQUEST} per the
-     * implementation contract for this step.
+     * Gateway-authored Google-style status strings. This is a stable mapping from
+     * our own HTTP status — never the upstream's raw error body or code (ADR-0030
+     * D8). 400 is deliberately {@code INVALID_REQUEST} per the implementation
+     * contract for this step.
      */
     private static String googleStatus(int status) {
         return switch (status) {
