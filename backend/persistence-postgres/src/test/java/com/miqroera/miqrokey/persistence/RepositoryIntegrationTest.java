@@ -282,6 +282,29 @@ class RepositoryIntegrationTest extends AbstractPostgresTest {
         }
 
         @Test
+        @DisplayName("should persist the cache-injection policy and update it through the lifecycle path")
+        void shouldPersistCacheInjectionPolicy() {
+            var keyId = UUID.randomUUID();
+            var pubId = "mqk_inject_" + UUID.randomUUID().toString().substring(0, 8);
+            var key = new VirtualKey(keyId, TENANT_ID, pubId, new byte[]{1, 2, 3, 4, 5, 6, 7, 8}, "mqk_", "in01",
+                    user.id(), project.id(), grant.id(), credential.id(), VirtualKeyPurpose.CLAUDE_CODE, "Injectable",
+                    "DISABLED", VirtualKeyStatus.ACTIVE, NOW, null, null, null, 0, null, "BREAKPOINTS");
+            vkRepo.insert(key);
+
+            var stored = vkRepo.findByPublicKeyId(pubId).orElseThrow();
+            assertThat(stored.cacheInjectionPolicy()).isEqualTo("BREAKPOINTS");
+
+            var updated = new VirtualKey(stored.id(), stored.tenantId(), stored.publicKeyId(), stored.secretDigest(),
+                    stored.displayPrefix(), stored.lastFour(), stored.userId(), stored.projectId(), stored.grantId(),
+                    stored.upstreamCredentialId(), stored.purpose(), stored.name(), stored.cachePolicy(),
+                    stored.status(), stored.createdAt(), stored.lastUsedAt(), stored.revokedAt(),
+                    stored.replacedByKeyId(), stored.version() + 1, stored.expiresAt(), "OFF");
+            vkRepo.updateLifecycle(updated);
+
+            assertThat(vkRepo.findByPublicKeyId(pubId).orElseThrow().cacheInjectionPolicy()).isEqualTo("OFF");
+        }
+
+        @Test
         @DisplayName("should revoke virtual key")
         void shouldRevokeKey() {
             var keyId = UUID.randomUUID();

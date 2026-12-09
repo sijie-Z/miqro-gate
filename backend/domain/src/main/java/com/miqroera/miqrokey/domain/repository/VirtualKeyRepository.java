@@ -35,8 +35,9 @@ public interface VirtualKeyRepository {
     VirtualKey insert(VirtualKey virtualKey);
 
     /**
-     * Narrow update of the lifecycle columns: name, status, {@code revokedAt} and
-     * {@code replacedByKeyId}, with an optimistic version bump.
+     * Narrow update of the lifecycle / metadata columns: name, status,
+     * {@code revokedAt}, {@code replacedByKeyId} and the per-key request-side
+     * cache-injection policy (ADR-0023), with an optimistic version bump.
      *
      * <p>
      * #1152 (owner ruling of 2026-09-22): the name carries the semantics. There is

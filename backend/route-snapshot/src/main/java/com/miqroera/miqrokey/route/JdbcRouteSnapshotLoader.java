@@ -33,8 +33,8 @@ import java.util.UUID;
  * <h2>Snapshot content</h2>
  * <ul>
  * <li>ACTIVE virtual keys (id, tenant, public key id, secret digest, cache
- * policy, purpose, owning grant) — plus ROTATING keys inside their grace
- * window.</li>
+ * policy, cache-injection policy, purpose, owning grant) — plus ROTATING keys
+ * inside their grace window.</li>
  * <li>ACTIVE label bindings joined to ACTIVE projects and ACTIVE grants
  * (DISTINCT ON virtual_key_id).</li>
  * <li>ACTIVE upstream credentials reachable from any grant, with their
@@ -185,7 +185,7 @@ public final class JdbcRouteSnapshotLoader {
         // a user row unroutable rather than implicitly alive.
         jdbc.query("""
                 SELECT vk.id, vk.tenant_id, vk.user_id, vk.public_key_id, vk.secret_digest, vk.cache_policy,
-                       vk.purpose, vk.grant_id, vk.expires_at
+                       vk.purpose, vk.grant_id, vk.expires_at, vk.cache_injection_policy
                 FROM virtual_keys vk
                 JOIN users u ON u.id = vk.user_id AND u.tenant_id = vk.tenant_id
                 WHERE u.status = 'ACTIVE'
@@ -200,7 +200,8 @@ public final class JdbcRouteSnapshotLoader {
                     (UUID) rs.getObject("tenant_id"), (UUID) rs.getObject("user_id"), rs.getString("public_key_id"),
                     rs.getBytes("secret_digest"), rs.getString("cache_policy"), rs.getString("purpose"),
                     (UUID) rs.getObject("grant_id"),
-                    rs.getTimestamp("expires_at") != null ? rs.getTimestamp("expires_at").toInstant() : null);
+                    rs.getTimestamp("expires_at") != null ? rs.getTimestamp("expires_at").toInstant() : null,
+                    rs.getString("cache_injection_policy"));
             keys.put(key.publicKeyId(), key);
         });
         return keys;
