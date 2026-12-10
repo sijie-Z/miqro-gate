@@ -86,6 +86,29 @@ class JdbcCredentialInjectorTest {
     }
 
     @Test
+    @DisplayName("unknown type without a header names the authorization default in the WARN")
+    void unknownTypeWithoutHeaderWarnsDefaultHeader() {
+        Logger logger = (Logger) LoggerFactory.getLogger(JdbcCredentialInjector.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            CredentialInjector.InjectedCredential resolved = resolve(
+                    GatewayTestKeys.DEFAULT_KEY.withAuthScheme("{\"type\":\"oauth2\"}"));
+
+            assertThat(resolved.headerName()).isEqualTo("authorization");
+            assertThat(resolved.headerValue()).isEqualTo("Bearer fixture-upstream-secret");
+            assertThat(appender.list).anySatisfy(event -> {
+                assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                assertThat(event.getFormattedMessage()).contains("Unknown auth_scheme type 'oauth2'")
+                        .contains("Bearer prefix in header 'authorization'");
+            });
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
     @DisplayName("raw scheme keeps sending the secret verbatim in x-api-key")
     void rawSchemeKeepsVerbatimValue() {
         CredentialInjector.InjectedCredential resolved = resolve(
