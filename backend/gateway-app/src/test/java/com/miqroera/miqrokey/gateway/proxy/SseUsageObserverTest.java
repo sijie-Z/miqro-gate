@@ -482,4 +482,122 @@ class SseUsageObserverTest {
         assertThat(observer.getObservations())
                 .containsExactly(new SseUsageObserver.UsageObservation(10L, 5L, 30L, 40L, null, null, null, null));
     }
+
+    @Test
+    @DisplayName("maps Gemini usageMetadata onto the shared bucket (ADR-0030 D6)")
+    void mapsGeminiUsageMetadata() throws Exception {
+        // A complete non-streaming generateContent response. cachedContentTokenCount
+        // is a subset of promptTokenCount in Gemini, so the provider's total is
+        // prompt + candidates + thoughts + toolUse = 100 + 40 + 15 + 7 = 162.
+        byte[] json = ("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hello\"}]},"
+                + "\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":100,"
+                + "\"candidatesTokenCount\":40,\"cachedContentTokenCount\":25,"
+                + "\"thoughtsTokenCount\":15,\"toolUsePromptTokenCount\":7,\"totalTokenCount\":162},"
+                + "\"modelVersion\":\"gemini-2.5-pro\"}").getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
+
+        // 100 is the provider total; 25 of it was served from cache, so the
+        // uncached remainder — what INPUT prices — is 75.
+        assertThat(bucket.inputTokens()).isEqualTo(75L);
+        // 40 candidates + 15 thinking: Gemini bills thinking at the output rate
+        // and reports it separately, so the billed output is 55.
+        assertThat(bucket.outputTokens()).isEqualTo(55L);
+        assertThat(bucket.cacheReadInputTokens()).isEqualTo(25L);
+        assertThat(bucket.reasoningTokens()).isEqualTo(15L);
+        assertThat(bucket.totalTokens()).isEqualTo(162L);
+        assertThat(bucket.cacheCreationInputTokens()).as("Gemini has no cache-write counter").isZero();
+        assertThat(bucket.promptTokens()).isNull();
+        assertThat(bucket.completionTokens()).isNull();
+        assertThat(bucket.serverToolCalls()).isNull();
+        assertThat(bucket.webSearchCalls()).isNull();
+        assertThat(bucket.webFetchCalls()).isNull();
+    }
+
+    @Test
+    @DisplayName("a missing Gemini cachedContentTokenCount stays unobserved, not zero")
+    void geminiMissingCachedCountStaysNull() throws Exception {
+        byte[] json = "{\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":3,\"totalTokenCount\":15}}"
+                .getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
+
+        assertThat(bucket.cacheReadInputTokens()).as("not reported is not the same fact as reported zero").isNull();
+    }
+
+    @Test
+    @DisplayName("Gemini thoughtsTokenCount is reasoning, never folded into output")
+    void geminiThinkingIsBilledAsOutput() throws Exception {
+        // totalTokenCount = prompt + candidates + toolUse + thoughts, i.e.
+        // 10 + 40 + 0 + 15 = 65 — so candidates and thoughts are disjoint, not
+        // nested. Gemini charges thinking at the output rate, so the billed output
+        // is their sum; reasoningTokens marks the part that was thinking, the same
+        // way Anthropic and OpenAI nest reasoning inside their output counters.
+        byte[] json = ("{\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":40,"
+                + "\"thoughtsTokenCount\":15,\"totalTokenCount\":65}}").getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
+
+        assertThat(bucket.outputTokens()).as("40 candidates + 15 thinking").isEqualTo(55L);
+        assertThat(bucket.reasoningTokens()).as("the thinking subset of the output above").isEqualTo(15L);
+    }
+
+    @Test
+    @DisplayName("Gemini streaming usage frames overlay as cumulative totals, never summed")
+    void geminiStreamingFramesOverlay() {
+        String sse = "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":10}}\r\n\r\n"
+                + "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":20}}\r\n\r\n"
+                + "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":30}}\r\n\r\n";
+        SseUsageObserver observer = new SseUsageObserver();
+        var buffer = new DefaultDataBufferFactory().wrap(sse.getBytes(StandardCharsets.UTF_8));
+        observer.wrap(Flux.just(buffer)).blockLast();
+
+        assertThat(observer.getObservations()).hasSize(3);
+        TokenBucket merged = TokenBucket.EMPTY;
+        for (SseUsageObserver.UsageObservation obs : observer.getObservations()) {
+            merged = merged
+                    .overlay(new TokenBucket(obs.inputTokens(), obs.outputTokens(), obs.cacheCreationInputTokens(),
+                            obs.cacheReadInputTokens(), obs.promptTokens(), obs.completionTokens(), obs.totalTokens(),
+                            obs.reasoningTokens(), obs.serverToolCalls(), obs.webSearchCalls(), obs.webFetchCalls()));
+        }
+        assertThat(merged.outputTokens()).as("the last cumulative frame wins").isEqualTo(30L);
+        assertThat(merged.outputTokens()).as("cumulative total, not 10 + 20 + 30").isNotEqualTo(60L);
+        assertThat(merged.inputTokens()).isEqualTo(10L);
+    }
+
+    @Test
+    @DisplayName("parses Gemini usageMetadata from a complete non-streaming response tail")
+    void parsesGeminiUsageFromACompleteResponseTail() {
+        byte[] response = ("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]},"
+                + "\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":100,"
+                + "\"candidatesTokenCount\":40,\"cachedContentTokenCount\":25,"
+                + "\"thoughtsTokenCount\":15,\"toolUsePromptTokenCount\":7,\"totalTokenCount\":162},"
+                + "\"modelVersion\":\"gemini-2.5-pro\"}").getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageTail(new tools.jackson.databind.ObjectMapper(), response);
+
+        // Same fixture as the streaming case: 100 includes the 25 cached tokens,
+        // so the uncached input is 75.
+        assertThat(bucket.inputTokens()).isEqualTo(75L);
+        assertThat(bucket.outputTokens()).as("40 candidates + 15 thinking").isEqualTo(55L);
+        assertThat(bucket.cacheReadInputTokens()).isEqualTo(25L);
+        assertThat(bucket.reasoningTokens()).isEqualTo(15L);
+        assertThat(bucket.totalTokens()).isEqualTo(162L);
+    }
+
+    @Test
+    @DisplayName("parses Gemini usageMetadata from the truncated tail of a body too large to keep")
+    void parsesGeminiUsageFromATruncatedTail() {
+        // The window cut the document mid-value; only the tail survives, and the
+        // counters object must still be found and parsed.
+        byte[] tail = ("\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"...\"}]}}],"
+                + "\"usageMetadata\":{\"promptTokenCount\":88,\"candidatesTokenCount\":12,"
+                + "\"totalTokenCount\":100}}").getBytes(StandardCharsets.UTF_8);
+
+        TokenBucket bucket = SseUsageObserver.parseUsageTail(new tools.jackson.databind.ObjectMapper(), tail);
+
+        assertThat(bucket.inputTokens()).isEqualTo(88L);
+        assertThat(bucket.outputTokens()).isEqualTo(12L);
+        assertThat(bucket.totalTokens()).isEqualTo(100L);
+    }
 }

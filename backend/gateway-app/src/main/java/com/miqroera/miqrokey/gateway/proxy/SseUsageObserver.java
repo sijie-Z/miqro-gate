@@ -18,11 +18,12 @@ import java.util.List;
  * response buffers or retaining event bodies.
  *
  * <p>
- * Supports Anthropic Messages, OpenAI Responses, and OpenAI Chat Completions
- * SSE usage formats. The observer searches for a {@code "usage"} JSON object at
- * common nesting levels and extracts numeric token fields. The same extraction
- * ({@link #parseUsageJson}) serves non-streaming JSON responses, where usage
- * lives in the body instead of SSE events.
+ * Supports Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, and
+ * Google Gemini {@code generateContent} SSE usage formats. The observer
+ * searches for a {@code "usage"} JSON object at common nesting levels — or
+ * Gemini's root-level {@code "usageMetadata"} — and extracts numeric token
+ * fields. The same extraction ({@link #parseUsageJson}) serves non-streaming
+ * JSON responses, where usage lives in the body instead of SSE events.
  * </p>
  */
 public final class SseUsageObserver {
@@ -180,7 +181,8 @@ public final class SseUsageObserver {
      *
      * <p>
      * Reasoning tokens are extracted from {@code output_tokens_details} (OpenAI
-     * Responses) or {@code completion_tokens_details} (OpenAI Chat).
+     * Responses) or {@code completion_tokens_details} (OpenAI Chat), or from
+     * Gemini's {@code usageMetadata.thoughtsTokenCount}.
      * </p>
      */
     private void extractUsage(byte[] jsonBytes) {
@@ -221,6 +223,9 @@ public final class SseUsageObserver {
      * Messages responses)</li>
      * <li>{@code "response"."usage"} (OpenAI Responses {@code response.completed}
      * events and Responses responses)</li>
+     * <li>Root-level {@code "usageMetadata"} (Google Gemini
+     * {@code generateContent}; checked last so the three shapes above parse exactly
+     * as they did before ADR-0030 D6)</li>
      * </ol>
      * </p>
      *
@@ -245,12 +250,12 @@ public final class SseUsageObserver {
      * <p>
      * The tail of an oversized body is not a parsable JSON document: it starts
      * mid-value and may end mid-value too. Rather than guessing at the document
-     * shape, this scans for the last {@code "usage"} key and parses the balanced
-     * object that follows it. Every protocol puts {@code usage} at the tail of the
-     * response, so that object is inside the window whenever the window is large
-     * enough to contain it — and if it is not, this returns
-     * {@link TokenBucket#EMPTY}, which the caller already records as "usage
-     * missing" rather than inventing a number.
+     * shape, this scans for the last {@code "usage"} — or Gemini's
+     * {@code "usageMetadata"} — key and parses the balanced object that follows it.
+     * Every protocol puts the counters at the tail of the response, so that object
+     * is inside the window whenever the window is large enough to contain it — and
+     * if it is not, this returns {@link TokenBucket#EMPTY}, which the caller
+     * already records as "usage missing" rather than inventing a number.
      * </p>
      *
      * <p>
@@ -264,11 +269,22 @@ public final class SseUsageObserver {
         if (tailBytes == null || tailBytes.length == 0) {
             return TokenBucket.EMPTY;
         }
+        // Gemini names the counters object "usageMetadata"; every other protocol
+        // names it "usage". The later occurrence in the tail wins — that is the
+        // one at the end of the document, which is where providers put their
+        // counters. Existing bodies contain at most one of the two keys, so the
+        // selection is unchanged for them.
         int keyAt = lastIndexOf(tailBytes, "\"usage\"");
+        String usageKey = "usage";
+        int geminiKeyAt = lastIndexOf(tailBytes, "\"usageMetadata\"");
+        if (geminiKeyAt > keyAt) {
+            keyAt = geminiKeyAt;
+            usageKey = "usageMetadata";
+        }
         if (keyAt < 0) {
             return TokenBucket.EMPTY;
         }
-        int colonAt = keyAt + "\"usage\"".length();
+        int colonAt = keyAt + usageKey.length() + 2;
         while (colonAt < tailBytes.length && isJsonWhitespace(tailBytes[colonAt])) {
             colonAt++;
         }
@@ -290,12 +306,12 @@ public final class SseUsageObserver {
             return TokenBucket.EMPTY;
         }
         byte[] usageObject = java.util.Arrays.copyOfRange(tailBytes, startAt, endAt + 1);
-        // parseUsageJson looks for the counters under a "usage" key (root, message,
-        // or response). The slice is the counters themselves, so wrap it in that key
-        // rather than duplicating the field extraction here:
+        // parseUsageJson looks for the counters under the detected key (root,
+        // message, or response). The slice is the counters themselves, so wrap it
+        // in that key rather than duplicating the field extraction here:
         // slice {"input_tokens":120,...}
         // wrapped {"usage":{"input_tokens":120,...}}
-        byte[] prefix = "{\"usage\":".getBytes(StandardCharsets.US_ASCII);
+        byte[] prefix = ("{\"" + usageKey + "\":").getBytes(StandardCharsets.US_ASCII);
         byte[] wrapped = new byte[prefix.length + usageObject.length + 1];
         System.arraycopy(prefix, 0, wrapped, 0, prefix.length);
         System.arraycopy(usageObject, 0, wrapped, prefix.length, usageObject.length);
@@ -362,7 +378,15 @@ public final class SseUsageObserver {
                 usage = root.path("response").get("usage");
             }
             if (usage == null || !usage.isObject()) {
-                return TokenBucket.EMPTY;
+                // Gemini reports the counters under root-level "usageMetadata", a
+                // key none of the other protocols use. This branch is checked
+                // LAST on purpose: every body that carries one of the three
+                // established shapes takes the identical path it took before
+                // ADR-0030 D6, byte for byte.
+                JsonNode usageMetadata = root.get("usageMetadata");
+                return usageMetadata != null && usageMetadata.isObject()
+                        ? geminiUsage(usageMetadata)
+                        : TokenBucket.EMPTY;
             }
 
             Long reasoningTokens = null;
@@ -426,6 +450,48 @@ public final class SseUsageObserver {
             log.debug("Usage metadata could not be parsed");
             return TokenBucket.EMPTY;
         }
+    }
+
+    /**
+     * Maps Google Gemini {@code usageMetadata} onto the shared bucket (ADR-0030
+     * D6).
+     *
+     * <p>
+     * {@code thoughtsTokenCount} is mapped to reasoning, never folded into output:
+     * Gemini's {@code candidatesTokenCount} already excludes thoughts, so adding
+     * them would double-count every thinking token. {@code toolUsePromptTokenCount}
+     * has no corresponding dimension yet and is deliberately not mapped (ADR-0030
+     * Q3); {@code totalTokenCount} is kept verbatim as the completeness witness.
+     * </p>
+     *
+     * <p>
+     * Gemini has no cache-write counter: cached content is only ever read back,
+     * never billed as a creation, so {@code cacheCreationInputTokens} is 0 — a fact
+     * about this protocol, not an invented stand-in. Everything else that the
+     * response does not report stays {@code null} ("not observed", never zero).
+     * </p>
+     */
+    private static TokenBucket geminiUsage(JsonNode usageMetadata) {
+        // Gemini's promptTokenCount ALREADY includes the cached portion;
+        // cachedContentTokenCount is a subset of it, not an additive field. Our
+        // inputTokens means the uncached remainder (Anthropic reports the two
+        // additively), so subtracting here keeps every downstream consumer —
+        // pricing above all — from charging the same tokens twice.
+        Long prompt = longValue(usageMetadata, "promptTokenCount");
+        Long cached = longValue(usageMetadata, "cachedContentTokenCount");
+        Long uncachedInput = prompt == null ? null : (cached == null ? prompt : Math.max(0L, prompt - cached));
+        // Gemini bills thinking at the output rate but reports it OUTSIDE
+        // candidatesTokenCount: totalTokenCount = prompt + candidates + toolUsePrompt
+        // + thoughts, so the two are disjoint, not nested. Our outputTokens is the
+        // billed output and reasoningTokens is a marker inside it (Anthropic and
+        // OpenAI both nest reasoning inside their output counters), so folding
+        // thoughts into output here is what keeps Gemini from under-charging.
+        Long candidates = longValue(usageMetadata, "candidatesTokenCount");
+        Long thoughts = longValue(usageMetadata, "thoughtsTokenCount");
+        Long billedOutput = candidates == null ? null : (thoughts == null ? candidates : candidates + thoughts);
+        return new TokenBucket(uncachedInput, billedOutput, 0L, longValue(usageMetadata, "cachedContentTokenCount"),
+                null, null, longValue(usageMetadata, "totalTokenCount"), longValue(usageMetadata, "thoughtsTokenCount"),
+                null, null, null);
     }
 
     private static Long longValue(JsonNode usage, String fieldName) {
