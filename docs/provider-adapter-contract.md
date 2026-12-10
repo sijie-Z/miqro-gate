@@ -66,7 +66,11 @@ credentialKind: API_KEY
 subscriptionKinds: [PAYG, TEAM_PLAN]
 modelCatalogMode: OFFICIAL_API
 status: DOCUMENTED
+# 可选；缺省为 {type: bearer}。type=header 时 header 必填（如 x-goog-api-key）
+authScheme: {type: header, header: x-goog-api-key}
 ```
+
+`authScheme` 只描述「凭证放进哪个上游请求头、是否加 `Bearer ` 前缀」，由 `JdbcCredentialInjector` 在热路径解释；目录 schema 会严格校验其结构与头名（RFC 7230 token）。缺省条目保持历史 `Authorization: Bearer <secret>` 行为，存量签名目录零变化。签名私钥不在仓库、新增产品需发布者重签的事实与影响见 [`provider-catalog.md`](provider-catalog.md) §7.2。
 
 Base URL 模板来自受签名目录或管理员选择，不能由普通用户控制。若允许管理员自定义兼容端点，必须显式标为 `CUSTOM_OPENAI_COMPATIBLE`，并通过 SSRF 校验。
 
