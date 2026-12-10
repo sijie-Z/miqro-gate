@@ -24,7 +24,7 @@
 # Needs: docker. One container, the same pinned base image as the backup image.
 set -euo pipefail
 
-IMAGE="postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94"
+IMAGE="postgres:17.12-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0"
 PREFIX="miqrokey-test-backup-entrypoint-$$"
 HERE=$(cd "$(dirname "$0")" && pwd)
 CASES=4

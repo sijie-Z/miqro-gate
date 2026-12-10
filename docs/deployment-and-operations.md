@@ -180,7 +180,7 @@ deploy/deploy.sh --context /opt/miqrokey-dev --commit <sha> --services "control-
 |---|---|---|
 | miqrokey-gateway / miqrokey-control-plane | `gateway.Dockerfile` / `control-plane.Dockerfile` | 镜像自带 Maven 3.9.9（与 wrapper 锁定同版本）+ Temurin 21 构建 fat jar → Temurin 21-jre-alpine 运行，`USER 10001` |
 | miqrokey-portal | `portal.Dockerfile` | node:22-alpine 构建 Vue SPA → nginx 1.27-alpine 固化静态与 TLS 反代配置 |
-| miqrokey-backup | `backup.Dockerfile` | postgres 17.6-alpine（pg_dump 与库同版本）+ bash/openssl/curl + `deploy/backup` 脚本，`USER postgres` |
+| miqrokey-backup | `backup.Dockerfile` | postgres 17.12-alpine（pg_dump 与库同版本）+ bash/openssl/curl + `deploy/backup` 脚本，`USER postgres` |
 
 在仓库根目录构建（`compose.prod.yaml` 会按需重建；手动构建示例）：
 

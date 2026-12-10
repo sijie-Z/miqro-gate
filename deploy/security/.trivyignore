@@ -1,24 +1,23 @@
-# G6.3 (2026-08-26): Postgres image scan exemptions, each with rationale.
-# Review EVERY entry when the image digest is next upgraded (see
-# deploy/compose.yaml) — drop the entries that no longer apply.
+# Postgres image scan exemptions, each with rationale.
 #
-# OpenSSL QUIC-server memory-growth DoS (libcrypto3/libssl3 3.5.7-r0,
-# fixed 3.5.8-r0): Postgres serves TCP TLS, never QUIC, so the vulnerable
-# code path is not reachable.
-CVE-2026-14456
-# Same class, disclosed 2026-11-26 in the same pinned image (libcrypto3/libssl3
-# 3.5.4-r0, fixed 3.5.9-r2): "Denial of Service via memory leak in QUIC stream
-# handling". Postgres speaks TCP TLS only — it never opens a QUIC connection, so
-# the QUIC stream code is unreachable here too. Re-evaluate with the rest of this
-# file when the image digest is next bumped.
-CVE-2026-124709
+# 2026-12-09: the pinned image moved from postgres:17.6-alpine (alpine 3.22.2)
+# to postgres:17.12-alpine (alpine 3.25.0). Every entry that had been waived
+# for the old base image was re-checked against the new digest with the same
+# Trivy invocation CI uses, and all of them are gone — the busybox, OpenSSL,
+# libxml2 and Go-stdlib-in-gosu rows that accumulated over the previous
+# refreshes no longer match anything. The file now carries only what the new
+# image still reports, so a reader can trust that every line below is live.
 #
-# gosu (/usr/local/bin/gosu): Go su-wrapper used only by the entrypoint.
-# The full golang CVE set below is local-DoS class in bundled tooling, not
-# part of the postgres server attack surface.
+# What remains is the Go runtime bundled into gosu (/usr/local/bin/gosu), the
+# su-wrapper the entrypoint uses to drop privileges before exec'ing postgres.
+# These are local-DoS / stdlib findings in that helper, not in the database
+# server: gosu runs once, execs, and is gone. It never listens on a socket,
+# never parses untrusted input, and never runs an HTTP server. Re-check this
+# block at the next image refresh like every other entry here.
 CVE-2025-61726
 CVE-2025-61729
 CVE-2025-68121
+CVE-2026-111943
 CVE-2026-25679
 CVE-2026-27145
 CVE-2026-32280
@@ -35,116 +34,9 @@ CVE-2026-42499
 CVE-2026-42504
 CVE-2026-56853
 CVE-2026-56858
-#
-# golang toolchain local-DoS inside the alpine image (net/url, crypto/tls):
-# bundled tooling, not part of the postgres server attack surface.
 CVE-2026-56859
 CVE-2026-56860
 CVE-2026-56862
-#
-# 2026-09-05 (digest ef257d85... refreshed same-day): postgres:17.6-alpine
-# base = alpine 3.22.2, which lags the alpine 3.22 security rebuilds
-# (alpine-release 3.22.5 / openssl 3.5.7-r0 / musl 1.2.5-r12 / libxml2
-# 2.13.9-r1 already in the repo). All rows below are package-level fixes the
-# official image build has not baked in yet; the TLS-handshake/QUIC rows live
-# on the openssl path postgres exposes only to trusted app servers on a
-# private single-tenant LAN (localhost/docker-network binding), and the
-# util-linux/zlib rows concern host-side mount(8)/untgz tooling the container
-# never runs. DROP these entries at the next official digest refresh once the
-# base catches up.
-CVE-2025-15467
-CVE-2025-69421
-CVE-2026-28387
-CVE-2026-28388
-CVE-2026-28389
-CVE-2026-28390
-CVE-2026-31789
-CVE-2026-45447
-CVE-2026-6732
-CVE-2026-40200
-CVE-2026-22184
-#
-# 2026-09-06 util-linux/libuuid rows (alpine 3.22 backports now published as
-# 2.41-r10+; the official postgres:17.6-alpine image is not rebuilt yet -
-# same base-lag situation as the rows above). mount(8)/nsenter/cgroup and
-# X-mount helper code paths are host-side tools the container never runs;
-# postgres does not mount filesystems. DROP with the next official digest
-# refresh.
-CVE-2026-53612
-CVE-2026-53613
-CVE-2026-53614
-CVE-2026-76642
-CVE-2026-78408
-CVE-2026-78410
-#
-# 2026-11-16 libxslt / musl / zlib rows (alpine fixes published — libxslt
-# 1.1.43-r4, musl 1.2.5-r13, zlib 1.3.2-r1 — but the official
-# postgres:17.6-alpine image is not rebuilt on them yet; same base-lag
-# situation as the rows above). libxslt findings are chromium-browser XML
-# bugs: the image ships libxslt only as an alpine dependency chain member
-# and postgres never invokes it. musl/zlib are C-library issues in code
-# paths postgres exercises, but the fixes are routine backports arriving
-# with the next official digest — drop all of these rows with that refresh.
-CVE-2026-125350
-CVE-2026-87636
-CVE-2026-9947
-CVE-2026-107891
-CVE-2026-85091
-
-#
-# 2026-11-16 gosu gobinary rows (Go stdlib CVEs published after the last
-# gosu rebuild; upstream gosu fixes land with Go 1.26.10/1.27.3 but the
-# postgres:17.6-alpine image bundles the 1.24-built binary). gosu is the
-# entrypoint only: it execs postgres as the right uid and runs no HTTP
-# server and no x509 client path — the vulnerable code is unreachable
-# inside this container. Same local-tooling class as the gosu rows above.
-# DROP with the next official digest refresh (which will bundle a rebuilt
-# gosu).
-CVE-2026-111943
 CVE-2026-78667
 CVE-2026-78669
 CVE-2026-97031
-#
-# 2026-11-19: CVE-2026-97054 — Go stdlib net/http MaxBytesReader DoS in the
-# gosu entrypoint binary of the pinned postgres:17.6-alpine image. Same
-# gobinary already exempted above: gosu only execs postgres as the right uid
-# and never runs an HTTP server, so the affected path is unreachable here.
-# The fix lands with Go 1.26.11 / 1.27.4 in a rebuilt image.
-# DROP with the next official digest refresh.
-CVE-2026-97054
-#
-# 2026-11-28 libxml2 rows (alpine fix 2.13.9-r2 published; the pinned
-# postgres:17.6-alpine still ships 2.13.9-r0 — same base-lag situation as the
-# blocks above). Advisories sit in libxml2 XML tooling: xmlcatalog (a
-# standalone CLI this image never runs), xmlURIEscapeStr, xmlXPtrEval
-# (XPointer, unused by PostgreSQL) and parser buffer handling. PostgreSQL links
-# libxml2 only for its optional XML functions (xpath(), xmlparse(),
-# xmlelement(), xmlforest()). This codebase calls none of them — grep for
-# those four names across backend/ is empty — and tenants never get SQL
-# access: the database is reachable only by the control plane and gateway over
-# the compose network. No application path feeds external XML into libxml2.
-# DROP these rows with the next official digest refresh, like the blocks above.
-CVE-2026-11979
-CVE-2026-86138
-CVE-2026-86139
-CVE-2026-86140
-CVE-2026-86142
-CVE-2026-86143
-CVE-2026-86144
-#
-# 2026-12-09: two more rows from the same base-image lag (alpine 3.22.2 in the
-# pinned postgres:17.6-alpine; fixes published, image not yet rebuilt).
-#
-# CVE-2026-140044 (busybox, busybox-binsh, ssl_client, fix 1.37.0-r21) is an
-# information disclosure through an *unconfigured* BusyBox HTTP daemon document
-# root. The image ships busybox for shell utilities; it never runs httpd, and
-# nothing in compose or CI starts one.
-#
-# CVE-2026-107494 (libcrypto3, libssl3, fix 3.5.10-r0) is a DoS through
-# unbounded QUIC frame queueing. PostgreSQL's TLS path does not speak QUIC and
-# the image opens no QUIC listener; the compose network exposes only 5432.
-#
-# Neither path is reachable from the gateway or control plane. DROP both rows
-# with the next official digest refresh, like the blocks above.
-CVE-2026-140044
-CVE-2026-107494
