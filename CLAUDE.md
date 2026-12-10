@@ -52,7 +52,7 @@
 - `control-plane-app` 使用 Spring MVC + Spring JDBC，优先采用普通、可维护的同步代码；不为了“全栈响应式”引入 R2DBC。
 - Gateway 的路由和凭证使用版本化只读快照；热路径不同步查询控制面。
 - usage 持久化在专用有界执行器中批量写入 PostgreSQL；队列必须有容量、指标和告警，不能无界增长。
-- 透明代理不得重排、标准化或补写推理请求 JSON。
+- 透明代理不得重排、标准化或补写推理请求 JSON。**唯一例外**：[ADR-0023](docs/decisions/0023-request-side-cache-breakpoint-injection.md) 的 prompt 缓存断点注入——仅在该 Key 显式开启 `cacheInjectionPolicy=BREAKPOINTS` 且请求为 `POST /v1/messages` 时，允许**只新增** `cache_control` 断点（总数 ≤4）；不删除既有标记、不重排、不改写既有内容。开关关闭时（默认）仍逐字节透明，且本条不得被引作「网关可以改请求」的先例。
 - 所有上游 URL 必须来自编译期适配器或已签名数据目录，禁止用用户输入构造任意代理目标。
 - Virtual Key 只保存 HMAC 摘要；真实上游 Key 使用 AES-256-GCM 加密。
 - 禁止记录或测试快照中出现完整 Secret。
