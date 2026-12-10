@@ -171,6 +171,8 @@ Client/CC Switch        Gateway                PostgreSQL snapshot    PostgreSQL
 - Responses API 的缓存与会话字段；
 - 上游返回的 cache read/write Token。
 
+（ADR-0023 的显式例外：`cacheInjectionPolicy=BREAKPOINTS` 的 Key 在 `POST /v1/messages` 上由网关**只新增** `cache_control` 断点，最多 4 个；默认 `OFF` 时上述「原样保留」完全不变。）
+
 精确缓存已通过 `GatewayResponseCache`/`cache-spi` 实现（L1/L2，默认关闭，ADR-0009）。Claude Code、Claude Desktop、Codex 和工具调用默认禁用 Gateway 响应缓存。
 
 ## 8. 可扩展接口

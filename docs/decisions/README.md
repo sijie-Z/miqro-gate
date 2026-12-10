@@ -30,7 +30,7 @@
 - [ADR-0020：配额软着陆——REJECT 规则超限拒绝请求（429）（Accepted，2026-09-16）](0020-quota-soft-landing.md)
 - [ADR-0021：同产品凭证回退——多凭证切换与「每笔唯一归属」的兼容设计（Accepted（有条件）：2026-09-22 采纳方向，首期限定「同供应商 + 同 product/model 兼容池」，条件见文件 §0）](0021-same-product-credential-failover.md)
 - [ADR-0022：语义缓存启用评估——正文向量化出网关的合规边界（Accepted：维持不启用 + 批准 P0/P1 测量，P2 若做则 B2 优先）](0022-semantic-cache-evaluation.md)
-- [ADR-0023：请求侧可选改造①——prompt 缓存断点自动注入（Accepted（有条件）：2026-09-22 采纳方向，默认关 / Key 级 opt-in / 只加标记，条件见文件 §0）](0023-request-side-cache-breakpoint-injection.md)
+- [ADR-0023：请求侧可选改造①——prompt 缓存断点自动注入（Accepted（有条件）：2026-09-22 采纳方向，默认关 / Key 级 opt-in / 只加标记，条件见文件 §0；2026-12-10 第一轮已落地：B1 定点插入、总断点 ≤4、metrics、开关变更审计）](0023-request-side-cache-breakpoint-injection.md)
 - [ADR-0024：请求侧可选改造②——错误驱动的整流重试（Accepted（部分）：选项 B 观察档已作为一期交付（#770 / PR #1018）；2026-09-22 进一步限定实现首期只做 thinking/signature 整流、`budget_tokens` 留二期，条件见文件 §0；C/D/E 其余待二期拍板）](0024-request-side-rectification-retry.md)
 - [ADR-0025：Agent 生命周期补齐——删除 / 重新启用 / 改名（Accepted：选项 D，实现见 #1012）](0025-agent-lifecycle.md)
 - [ADR-0027：内容过滤 Phase 2——本地规则 + shadow + 异步 + 不阻断（Accepted，2026-09-20；#740 保持 OPEN 跟踪实现）](0027-content-filtering-phase2.md)

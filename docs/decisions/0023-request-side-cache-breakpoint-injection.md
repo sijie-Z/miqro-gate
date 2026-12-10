@@ -1,6 +1,6 @@
 # ADR-0023：请求侧可选改造①——prompt 缓存断点自动注入（opt-in 按 Key）
 
-- 状态：**Accepted（有条件）——2026-09-22 owner 拍板「有条件采纳」**，条件见 §0。**采纳的是方向与边界，不是 §3 里任一选项的照单实现**；实现范围由 §0 限定。
+- 状态：**Accepted（有条件）——2026-09-22 owner 拍板「有条件采纳」**，条件见 §0。**采纳的是方向与边界，不是 §3 里任一选项的照单实现**；实现范围由 §0 限定。**2026-12-10 第一轮已落地**：Key 级 opt-in、默认 OFF、B1 定点插入、总断点 ≤4、metrics；目标上游支持断点的判断依据按 §6-1 的 owner 裁定执行。
 - 日期：2026-09-18
 - 关联：issue #769；[ADR-0002](0002-transparent-proxy.md)（透明代理）；[ADR-0009](0009-enable-response-cache.md)（缓存双重 opt-in 先例）；[ADR-0005](0005-no-redis-v1.md)（不引外部状态）；[ADR-0020](0020-quota-soft-landing.md)（opt-in 判定的落地形态先例）；姊妹篇 [ADR-0024](0024-request-side-rectification-retry.md)；issue #740（同属「默认关的改写族」决策批次）、#742（封闭客户端接入，本提案的价值场景）、#704/#717（模型路由与回退，未决）
 - 触发事件：issue #769——对照 cc-switch 源码（`src-tauri/src/proxy/cache_injector.rs`）逐模块比对后，提出「不带断点的客户端在 Anthropic 系上游拿不到 prompt 缓存收益」；该能力与 CLAUDE.md 的透明代理红线正面冲突，故先行 ADR。
@@ -194,7 +194,7 @@ Key 级字段（建议名 `cacheInjectionPolicy ∈ {OFF, BREAKPOINTS}`，默认
 
 ## 6. 未决项（需要所有者/证据补齐，本 ADR 不替其决定）
 
-1. **目标上游是否支持 `cache_control` 断点**：GLM / Kimi / DeepSeek 的 `/v1/messages` 对断点的支持与计费口径需逐产品实测（真实凭证，属 `WAITING_FOR_CREDENTIAL` 类）；不支持时本提案无可兑现收益。
+1. **目标上游是否支持 `cache_control` 断点（2026-12-10 owner 裁定，第一轮落地的判断依据）**：真实凭证实测仍未完成（`WAITING_FOR_CREDENTIAL`）。本轮落地的正式口径是：**管理员为某把 Key 把 `cacheInjectionPolicy` 从 `OFF` 改为 `BREAKPOINTS`，即视为对该上游支持断点的确认**——开关默认关、只能逐 Key 开启（§0），风险因此被限定在显式操作者身上，而不是网关对所有流量的假设。真实凭证下的支持与计费口径实测仍是后续验证义务；若某上游不支持，管理员应把该 Key 的开关改回 `OFF`。不改写请求、不重试的边界（§4.5）不变。
 2. **是否批准红线例外**：若不批准，本 ADR 转为 `DECLINED` 并登记 `feature-backlog`（`F49` 条目即落点），三处红线文本保持不变。
 3. **例外边界选择**：B1（定点插入）还是 B2（重序列化）——决定例外面大小。
 4. **开关粒度**：仅 Key 级，还是允许「服务级默认 + Key 覆盖」（选项 C 的默认值部分）。

@@ -301,6 +301,10 @@ class CacheBreakpointInjectorTest {
      */
     private static void assertByteFidelity(byte[] original, CacheBreakpointInjector.Result result) {
         assertThat(result.body()).isNotSameAs(original);
+        int expectedLength = original.length
+                + result.insertions().stream().mapToInt(CacheBreakpointInjector.Insertion::length).sum();
+        assertThat(result.body()).as("B1 output must be the original bytes plus the recorded insertions")
+                .hasSize(expectedLength);
         byte[] reconstructed = removeInsertions(result.body(), result.insertions());
         assertThat(reconstructed).isEqualTo(original);
     }

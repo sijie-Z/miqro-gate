@@ -21,6 +21,8 @@ export type UserRole = 'SYSTEM_ADMIN' | 'USER';
 export type UserStatus = 'ACTIVE' | 'DISABLED' | 'LOCKED';
 export type VirtualKeyStatus = 'ACTIVE' | 'ROTATING' | 'REVOKED' | 'DISABLED';
 export type VirtualKeyPurpose = 'CLAUDE_CODE' | 'CLAUDE_DESKTOP' | 'CODEX' | 'CUSTOM';
+/** ADR-0023: per-key request-side prompt-cache breakpoint injection switch. */
+export type VirtualKeyCacheInjectionPolicy = 'OFF' | 'BREAKPOINTS';
 export type CacheLevel = 'UPSTREAM' | 'COALESCED' | 'L1_HIT' | 'L2_HIT';
 export type UsageGroupBy =
   | 'project'

@@ -174,7 +174,21 @@ export function revokeVirtualKey(id: string): Promise<{ message: string }> {
 
 /** #582: rename (bindings, models and the secret itself are unchanged). */
 export function renameVirtualKey(id: string, name: string): Promise<VirtualKeyView> {
-  return patch<VirtualKeyView>(`/api/v1/me/virtual-keys/${id}`, { name });
+  return updateVirtualKey(id, { name });
+}
+
+/**
+ * ADR-0023: update key metadata — rename and/or toggle the per-key
+ * request-side cache breakpoint injection switch. `name` stays required (the
+ * pre-ADR-0023 contract); enabling BREAKPOINTS means the forwarded
+ * `POST /v1/messages` body is no longer byte-identical (it only gains
+ * `cache_control` markers).
+ */
+export function updateVirtualKey(
+  id: string,
+  request: { name: string; cacheInjectionPolicy?: 'OFF' | 'BREAKPOINTS' },
+): Promise<VirtualKeyView> {
+  return patch<VirtualKeyView>(`/api/v1/me/virtual-keys/${id}`, request);
 }
 
 /** #582: temporary soft stop — the gateway answers the uniform unknown-key 404. */

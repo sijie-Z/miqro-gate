@@ -18,6 +18,7 @@ vi.mock('@/api', () => ({
   rotateVirtualKey: vi.fn(),
   revokeVirtualKey: vi.fn(),
   renameVirtualKey: vi.fn(),
+  updateVirtualKey: vi.fn(),
   disableVirtualKey: vi.fn(),
   enableVirtualKey: vi.fn(),
   usageSummary: vi.fn(),
@@ -330,6 +331,50 @@ describe('NextKeysView', () => {
     const sent = mockApi.createVirtualKey.mock.calls.at(-1)?.[0];
     // The widget has no zone, so the value is local; the wire wants UTC.
     expect(sent?.expiresAt).toBe(new Date('2027-03-04T05:06').toISOString());
+  });
+
+  it('ADR-0023: renders the per-key cache-injection state', async () => {
+    mockApi.listVirtualKeys.mockResolvedValue([
+      key({ id: 'k-on', cacheInjectionPolicy: 'BREAKPOINTS' }),
+      key({ id: 'k-off', name: 'off-key', cacheInjectionPolicy: 'OFF' }),
+    ]);
+    const wrapper = mountView();
+    await flushPromises();
+
+    const cells = wrapper.findAll('[data-testid="key-cache-injection"]');
+    expect(cells.map((cell) => cell.text())).toEqual(['开启', '关闭']);
+  });
+
+  it('ADR-0023: the create form defaults to OFF and sends BREAKPOINTS when switched on', async () => {
+    mockApi.myGrants.mockResolvedValue(grants);
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.find('[data-testid="create-key-open"]').trigger('click');
+    await wrapper.find('[data-testid="create-name"]').setValue('inject-key');
+    await flushPromises();
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text().includes('Core AI'))!
+      .trigger('click');
+    await flushPromises();
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text().includes('Claude API'))!
+      .trigger('click');
+    await flushPromises();
+
+    const group = wrapper.find('[data-testid="create-cache-injection"]');
+    const radios = group.findAll('input[type="radio"]');
+    expect(radios).toHaveLength(2);
+    const offRadio = radios[0]!;
+    const onRadio = radios[1]!;
+    expect((offRadio.element as HTMLInputElement).checked).toBe(true);
+    await onRadio.setValue(true);
+    await wrapper.find('[data-testid="create-submit"]').trigger('click');
+    await flushPromises();
+
+    const sent = mockApi.createVirtualKey.mock.calls.at(-1)?.[0];
+    expect(sent?.cacheInjectionPolicy).toBe('BREAKPOINTS');
   });
 
   it('#1149: a tagless project is listed and labelled, never printed as the raw missing value', async () => {
@@ -891,6 +936,7 @@ describe('NextKeysView', () => {
       purpose: 'CLAUDE_CODE',
       allowedModels: ['claude-3-7-sonnet', 'claude-3-5-haiku'],
       cachePolicy: 'DISABLED',
+      cacheInjectionPolicy: 'OFF',
       expiresAt: null,
     });
 
