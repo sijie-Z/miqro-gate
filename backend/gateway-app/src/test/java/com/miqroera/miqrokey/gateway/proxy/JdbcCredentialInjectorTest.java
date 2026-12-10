@@ -86,6 +86,16 @@ class JdbcCredentialInjectorTest {
     }
 
     @Test
+    @DisplayName("raw scheme keeps sending the secret verbatim in x-api-key")
+    void rawSchemeKeepsVerbatimValue() {
+        CredentialInjector.InjectedCredential resolved = resolve(
+                GatewayTestKeys.DEFAULT_KEY.withAuthScheme("{\"type\":\"raw\"}"));
+
+        assertThat(resolved.headerName()).isEqualTo("x-api-key");
+        assertThat(resolved.headerValue()).isEqualTo("fixture-upstream-secret");
+    }
+
+    @Test
     @DisplayName("missing header name for type=header falls back to x-api-key with a WARN")
     void headerTypeWithoutHeaderNameFallsBack() {
         CredentialInjector.InjectedCredential resolved = resolve(
@@ -98,8 +108,8 @@ class JdbcCredentialInjectorTest {
     private CredentialInjector.InjectedCredential resolve(GatewayTestKeys.KeyFixture key) {
         RouteSnapshot snapshot = GatewayTestKeys.snapshot(BASE_URL, key);
         InMemoryRouteSnapshotProvider snapshots = new InMemoryRouteSnapshotProvider(snapshot);
-        ObjectProvider<KeyEncryptionProvider> cryptoProvider = new StaticListableBeanFactory(
-                Map.of("crypto", crypto)).getBeanProvider(KeyEncryptionProvider.class);
+        ObjectProvider<KeyEncryptionProvider> cryptoProvider = new StaticListableBeanFactory(Map.of("crypto", crypto))
+                .getBeanProvider(KeyEncryptionProvider.class);
         JdbcCredentialInjector injector = new JdbcCredentialInjector(snapshots, cryptoProvider, Schedulers.immediate(),
                 objectMapper);
         AuthContext ctx = new AuthContext(key.keyRecord(GatewayTestKeys.TENANT_ID), key.bindingRecord(),
