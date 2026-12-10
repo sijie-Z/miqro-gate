@@ -1,5 +1,14 @@
 # 开发进度
 
+## 会话交接点 2026-12-10（Gemini 入站第 2 步：usageMetadata 用量提取）
+
+- **形态**：实现轮（任务书 `.scratch/taskbooks/gemini-step2.md`，ADR-0030 §6 第 2 步 / D6–D7）。分支 `feat/gemini-usage-extraction`（基于 `develop 82bc08ef`）。本地提交 `e9231087`（实现+测试）及本条文档提交；**未 push、未开 PR**（推送归监督方）。
+- **范围**：只做 `usageMetadata` 用量提取。`SseUsageObserver.parseUsageJson` 在三种既有形状均不命中后新增 Gemini 分支：`promptTokenCount`→input、`candidatesTokenCount`→output、`cachedContentTokenCount`→cacheRead、`thoughtsTokenCount`→reasoning（**不并入 output**）、`totalTokenCount`→total（原样）；`toolUsePromptTokenCount` 本轮不映射（第 4 步定价再议）；`cacheCreation`=0（Gemini 无创建维度，任务书 §2 指定）；其余缺失字段一律 null（未观测≠0）。`parseUsageTail` 同时识别尾窗中更靠后的 `"usageMetadata"` 键，超大非流式响应尾部仍可提取。流式沿用 **overlay**（后帧覆盖、绝不求和）。**未做**产品目录/鉴权/路由（第 3 步）、定价（第 4 步）、缓存键。
+- **验证（真实输出）**：`SseUsageObserverTest` 38/38（既有 32 例断言零改动 + 新增 6 例）。受影响模块全量 `cd backend && MAVEN_OPTS=-Xmx1536m ../mvnw.cmd -pl gateway-app -am -DforkCount=0 test`：**BUILD SUCCESS**，6:05（日志 `.scratch/logs/gemini-step2-full-test.log`）——Domain 174、Provider SPI 8、Provider Adapters 173、Persistence 42（5 skipped = Windows 无 POSIX 权限）、Route Snapshot 14、Cache SPI 0、Usage Queue SPI 21、Control Plane 551、Test Support 109、Gateway 524（上一交接点 518，本轮 +6），合计 1616 例，0 失败。`spotless:check` exit 0、`git diff --check` exit 0。
+- **红证**：把 `geminiUsage` 的 `candidatesTokenCount` 临时改为 `promptTokenCount` → `SseUsageObserverTest#mapsGeminiUsageMetadata` 失败（`expected: 40L`，实得 100）；恢复后同一命令 38/38 全绿。
+- **评审**：内部对抗评审（全新上下文 subagent）**APPROVE WITH MINORS、0 blocker、5/5 核对 PASS**；评审独立实跑目标类 38/38 与 5 个定向方法，未修改任何仓库文件。报告 `.scratch/reports/gemini-step2-review.md`；实现者报告 `.scratch/reports/gemini-step2-report.md`。minor：① progress 交接点待补（本条即补正）；② 第 4 步定价需防 Gemini `promptTokenCount` 已含缓存 token 导致 INPUT 与 CACHE_READ 双计；③ 任务书强制的 `cacheCreation=0` 使 `usageMetadata:{}` 也会被视为非空观测（官方响应无此形态）；④ overlay 用例复刻 `latestObservation` 循环，与既有测试风格一致。
+- **未做**：push/PR；ADR-0030 第 3–4 步（产品目录/鉴权/路由、缓存键/定价/矩阵行）；`v1` 路径（Q2）、Vertex AI；未改 Flyway migration；未改控制面；未记录任何 prompt/响应正文。
+
 ## 会话交接点 2026-12-09（Gemini 入站第 1 步：协议族、路径识别、错误信封）
 
 - **形态**：实现轮（任务书 `.scratch/taskbooks/gemini-step1.md`，ADR-0030 §6 第 1 步）。分支 `feat/gemini-inbound-step1`（基于 `develop 716be805`）。本地提交 `99a91d50`（既有信封逐字节回归测试）、`cd74cc7b`（协议族/匹配器）、`a46ad64c`（控制器/信封）、`5b8fee4b`（spotless）及本条文档提交；**未 push、未开 PR**（推送归监督方）。
