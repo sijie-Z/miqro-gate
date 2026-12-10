@@ -45,7 +45,9 @@ public final class CatalogManifestValidator {
             "baseUrlTemplate", "credentialKind", "subscriptionKinds", "modelCatalogMode", "status", "authScheme");
     private static final Set<String> AUTH_SCHEME_FIELDS = Set.of("type", "header");
     private static final Set<String> AUTH_SCHEME_TYPES = Set.of("bearer", "raw", "header");
-    /** RFC 7230 field-name token; the header name is copied verbatim into a request. */
+    /**
+     * RFC 7230 field-name token; the header name is copied verbatim into a request.
+     */
     private static final Pattern HTTP_HEADER_TOKEN = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
 
     private final ObjectMapper objectMapper;
@@ -191,7 +193,8 @@ public final class CatalogManifestValidator {
         }
         // type is from the allow-list and header matched the token pattern, so
         // neither can contain JSON metacharacters; a plain concatenation is safe.
-        return header == null ? "{\"type\":\"" + type + "\"}"
+        return header == null
+                ? "{\"type\":\"" + type + "\"}"
                 : "{\"type\":\"" + type + "\",\"header\":\"" + header + "\"}";
     }
 

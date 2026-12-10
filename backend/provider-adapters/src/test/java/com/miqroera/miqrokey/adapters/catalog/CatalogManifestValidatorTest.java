@@ -39,13 +39,11 @@ class CatalogManifestValidatorTest {
     @Test
     @DisplayName("an explicit header authScheme is accepted and canonicalised")
     void headerAuthSchemeAccepted() throws Exception {
-        String manifest = withAuthScheme(
-                "{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
+        String manifest = withAuthScheme("{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
 
         var definitions = validator.validate(manifest.getBytes(StandardCharsets.UTF_8));
 
-        assertThat(definitions.get(0).authScheme())
-                .isEqualTo("{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
+        assertThat(definitions.get(0).authScheme()).isEqualTo("{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
     }
 
     @Test

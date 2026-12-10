@@ -91,8 +91,8 @@ public final class JdbcCredentialInjector implements CredentialInjector {
      * Parses the product's {@code auth_scheme} jsonb, e.g.
      * {@code {"type":"bearer","header":"authorization"}},
      * {@code {"type":"raw","header":"x-api-key"}} or
-     * {@code {"type":"header","header":"x-goog-api-key"}}. Types {@code bearer}
-     * and {@code raw} apply the historical prefix rules; {@code header} sends the
+     * {@code {"type":"header","header":"x-goog-api-key"}}. Types {@code bearer} and
+     * {@code raw} apply the historical prefix rules; {@code header} sends the
      * secret verbatim in the named header. Unknown types fall back to bearer for
      * backward compatibility, but that fallback sends
      * {@code Authorization: Bearer <secret>} where the product expected another

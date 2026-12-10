@@ -46,8 +46,8 @@ public record ProviderProductDefinition(String id, String vendor, String display
         String authScheme) {
 
     /**
-     * Historical default and the value an existing catalog entry gets when it
-     * does not declare {@code authScheme}: the downstream injector sends
+     * Historical default and the value an existing catalog entry gets when it does
+     * not declare {@code authScheme}: the downstream injector sends
      * {@code Authorization: Bearer <secret>}.
      */
     public static final String DEFAULT_AUTH_SCHEME = "{\"type\":\"bearer\"}";

@@ -503,14 +503,14 @@ public final class GatewayTestKeys {
         /** Same key fixture with the ADR-0023 per-key breakpoint switch set. */
         public KeyFixture withCacheInjectionPolicy(String policy) {
             return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId,
-                    credentialId, models, grantId, productCode, grantModels, upstreamModels, userId, providerId,
-                    policy, authScheme);
+                    credentialId, models, grantId, productCode, grantModels, upstreamModels, userId, providerId, policy,
+                    authScheme);
         }
 
         /**
          * Same key material with every model-authorization layer (key, grant and
-         * upstream catalog) aligned to {@code models} — the happy-path shape used
-         * by protocol contract tests.
+         * upstream catalog) aligned to {@code models} — the happy-path shape used by
+         * protocol contract tests.
          */
         public KeyFixture withModels(Set<String> models) {
             Set<String> copy = Set.copyOf(models);

@@ -25,10 +25,11 @@ class ProviderProductDefinitionTest {
         assertThat(valid().authScheme()).isEqualTo(ProviderProductDefinition.DEFAULT_AUTH_SCHEME)
                 .isEqualTo("{\"type\":\"bearer\"}");
 
-        var header = new ProviderProductDefinition("google-ai-studio-payg", "google", "Google AI Studio", "google-ai-studio-payg",
-                Set.of(ProtocolFamily.GEMINI_GENERATE_CONTENT), URI.create("https://generativelanguage.googleapis.com"),
-                CredentialKind.API_KEY, Set.of(SubscriptionKind.PAYG), ModelCatalogMode.OFFICIAL_API,
-                AdapterStatus.DOCUMENTED, "{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
+        var header = new ProviderProductDefinition("google-ai-studio-payg", "google", "Google AI Studio",
+                "google-ai-studio-payg", Set.of(ProtocolFamily.GEMINI_GENERATE_CONTENT),
+                URI.create("https://generativelanguage.googleapis.com"), CredentialKind.API_KEY,
+                Set.of(SubscriptionKind.PAYG), ModelCatalogMode.OFFICIAL_API, AdapterStatus.DOCUMENTED,
+                "{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
         assertThat(header.authScheme()).isEqualTo("{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
     }
 
