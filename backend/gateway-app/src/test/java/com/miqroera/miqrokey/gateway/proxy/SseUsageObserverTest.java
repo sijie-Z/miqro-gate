@@ -500,7 +500,9 @@ class SseUsageObserverTest {
         // 100 is the provider total; 25 of it was served from cache, so the
         // uncached remainder — what INPUT prices — is 75.
         assertThat(bucket.inputTokens()).isEqualTo(75L);
-        assertThat(bucket.outputTokens()).isEqualTo(40L);
+        // 40 candidates + 15 thinking: Gemini bills thinking at the output rate
+        // and reports it separately, so the billed output is 55.
+        assertThat(bucket.outputTokens()).isEqualTo(55L);
         assertThat(bucket.cacheReadInputTokens()).isEqualTo(25L);
         assertThat(bucket.reasoningTokens()).isEqualTo(15L);
         assertThat(bucket.totalTokens()).isEqualTo(162L);
@@ -525,17 +527,19 @@ class SseUsageObserverTest {
 
     @Test
     @DisplayName("Gemini thoughtsTokenCount is reasoning, never folded into output")
-    void geminiThoughtsAreNotFoldedIntoOutput() throws Exception {
-        // candidatesTokenCount already excludes thoughts; adding the two would
-        // count every thinking token twice.
+    void geminiThinkingIsBilledAsOutput() throws Exception {
+        // totalTokenCount = prompt + candidates + toolUse + thoughts, i.e.
+        // 10 + 40 + 0 + 15 = 65 — so candidates and thoughts are disjoint, not
+        // nested. Gemini charges thinking at the output rate, so the billed output
+        // is their sum; reasoningTokens marks the part that was thinking, the same
+        // way Anthropic and OpenAI nest reasoning inside their output counters.
         byte[] json = ("{\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":40,"
                 + "\"thoughtsTokenCount\":15,\"totalTokenCount\":65}}").getBytes(StandardCharsets.UTF_8);
 
         TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
 
-        assertThat(bucket.outputTokens()).isEqualTo(40L);
-        assertThat(bucket.reasoningTokens()).isEqualTo(15L);
-        assertThat(bucket.outputTokens()).as("40, not 40 + 15").isNotEqualTo(55L);
+        assertThat(bucket.outputTokens()).as("40 candidates + 15 thinking").isEqualTo(55L);
+        assertThat(bucket.reasoningTokens()).as("the thinking subset of the output above").isEqualTo(15L);
     }
 
     @Test
@@ -575,7 +579,7 @@ class SseUsageObserverTest {
         // Same fixture as the streaming case: 100 includes the 25 cached tokens,
         // so the uncached input is 75.
         assertThat(bucket.inputTokens()).isEqualTo(75L);
-        assertThat(bucket.outputTokens()).isEqualTo(40L);
+        assertThat(bucket.outputTokens()).as("40 candidates + 15 thinking").isEqualTo(55L);
         assertThat(bucket.cacheReadInputTokens()).isEqualTo(25L);
         assertThat(bucket.reasoningTokens()).isEqualTo(15L);
         assertThat(bucket.totalTokens()).isEqualTo(162L);

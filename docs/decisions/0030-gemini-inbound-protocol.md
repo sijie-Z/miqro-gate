@@ -68,7 +68,7 @@ Gemini API 使用 `x-goog-api-key` 头（官方 curl 示例；已核实）。凭
 | `promptTokenCount` | `inputTokens` | **减去 `cachedContentTokenCount`**：Gemini 的 prompt 计数**已含**缓存部分，`cachedContentTokenCount` 是它的子集而非可加项（官方文档原文）。我们的 `inputTokens` 语义是未缓存输入（Anthropic 两个字段是相加关系），不减就会让同一批 token 在 INPUT 与 CACHE_READ 上被计两次钱。 |
 | `candidatesTokenCount` | `outputTokens` | |
 | `cachedContentTokenCount` | `cacheReadInputTokens` | 按 `CACHE_READ` 维度计价 |
-| `thoughtsTokenCount` | `reasoningTokens` | **不并入 output**，避免与 `candidatesTokenCount` 重复计数 |
+| `thoughtsTokenCount` | `reasoningTokens`，**并计入 output** | 官方 `totalTokenCount = prompt + candidates + toolUsePrompt + thoughts`，两者**并列不相交**；Google 按 output 价收 thinking。我们只按 `outputTokens` 计价、`reasoningTokens` 仅作观测列，所以必须把 thoughts 并进 output，否则**漏收**。与 Anthropic/OpenAI「reasoning ⊆ output」的口径一致。 |
 | `toolUsePromptTokenCount` | 仅观测 | 是否单独计价见 Q3 |
 | `totalTokenCount` | 完整性见证 | 与分项之和比对；不一致时不改事实，只标记 |
 

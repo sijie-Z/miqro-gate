@@ -480,10 +480,18 @@ public final class SseUsageObserver {
         Long prompt = longValue(usageMetadata, "promptTokenCount");
         Long cached = longValue(usageMetadata, "cachedContentTokenCount");
         Long uncachedInput = prompt == null ? null : (cached == null ? prompt : Math.max(0L, prompt - cached));
-        return new TokenBucket(uncachedInput, longValue(usageMetadata, "candidatesTokenCount"), 0L,
-                longValue(usageMetadata, "cachedContentTokenCount"), null, null,
-                longValue(usageMetadata, "totalTokenCount"), longValue(usageMetadata, "thoughtsTokenCount"), null, null,
-                null);
+        // Gemini bills thinking at the output rate but reports it OUTSIDE
+        // candidatesTokenCount: totalTokenCount = prompt + candidates + toolUsePrompt
+        // + thoughts, so the two are disjoint, not nested. Our outputTokens is the
+        // billed output and reasoningTokens is a marker inside it (Anthropic and
+        // OpenAI both nest reasoning inside their output counters), so folding
+        // thoughts into output here is what keeps Gemini from under-charging.
+        Long candidates = longValue(usageMetadata, "candidatesTokenCount");
+        Long thoughts = longValue(usageMetadata, "thoughtsTokenCount");
+        Long billedOutput = candidates == null ? null : (thoughts == null ? candidates : candidates + thoughts);
+        return new TokenBucket(uncachedInput, billedOutput, 0L, longValue(usageMetadata, "cachedContentTokenCount"),
+                null, null, longValue(usageMetadata, "totalTokenCount"), longValue(usageMetadata, "thoughtsTokenCount"),
+                null, null, null);
     }
 
     private static Long longValue(JsonNode usage, String fieldName) {
