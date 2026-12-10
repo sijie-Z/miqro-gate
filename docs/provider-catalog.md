@@ -346,7 +346,7 @@ Coding Plan 和 Token Plan 个人版均有专属 Key 与 OpenAI/Anthropic 兼容
 
 - **缺省零变化**：条目不带 `authScheme` 时解析为 `{"type":"bearer"}`，与既有目录和既有部署逐字节一致；未知类型、未知子字段、非法头名在加载时被严格 schema 拒绝。
 - **种子只插入、不覆盖**：`CatalogSeedService` 把声明值写入 `provider_products.auth_scheme`，但既有 `ON CONFLICT (provider_id, product_code)` 仍只更新 `implementation_status`。已有产品的鉴权方案不会在启动时被目录静默改写（那会影响所有存量凭证的呈现方式）；新增产品走 INSERT 并获得声明值。修改既有产品的方案需要显式 migration/运维操作。
-- **运行时**：路由快照从 `provider_products.auth_scheme` 读取原样 jsonb 文本，`JdbcCredentialInjector` 据此决定头名与值前缀。未知类型仍回退 bearer 以兼容旧数据，但会打 WARN：请求会以 `Authorization: Bearer` 发出，通常会被期望其他头的供应商拒绝。
+- **运行时**：路由快照从 `provider_products.auth_scheme` 读取原样 jsonb 文本，`JdbcCredentialInjector` 据此决定头名与值前缀。未知类型仍回退 bearer 语义以兼容旧数据，但会打 WARN：secret 会带 `Bearer ` 前缀放进配置的头（缺省 `authorization`），通常会被期望其他鉴权方案的供应商拒绝。
 
 **签名边界（关键事实与影响）**：`provider-catalog.json` 受 Ed25519 签名保护，而**签名私钥按设计不在本仓库**（只存在于发布者安全环境，见 §7.1）。因此：
 
