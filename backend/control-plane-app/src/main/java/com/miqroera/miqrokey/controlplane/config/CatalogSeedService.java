@@ -51,25 +51,32 @@ public class CatalogSeedService implements ApplicationRunner {
             return;
         }
         try {
-            ProviderCatalog catalog = ProviderCatalog.loadBuiltIn();
-            List<ProviderProductDefinition> products = catalog.definitions();
-            int providers = 0;
-            int productsSeeded = 0;
-            for (ProviderProductDefinition product : products) {
-                if (upsertProvider(product.vendor())) {
-                    providers++;
-                }
-                UUID providerId = actualProviderId(product.vendor());
-                if (upsertProduct(providerId, product)) {
-                    productsSeeded++;
-                }
-            }
-            log.info("Catalog seed: {} providers, {} products", providers, productsSeeded);
+            seedCatalog(ProviderCatalog.loadBuiltIn());
         } catch (Exception e) {
             // A broken/missing catalog must not silently pass: the catalog is
             // the trust root for upstream routing.
             throw new IllegalStateException("Failed to seed provider catalog", e);
         }
+    }
+
+    /**
+     * Seeds one loaded catalog. Package-visible so integration tests can feed a
+     * throwaway signed catalog without touching the built-in resources.
+     */
+    void seedCatalog(ProviderCatalog catalog) {
+        List<ProviderProductDefinition> products = catalog.definitions();
+        int providers = 0;
+        int productsSeeded = 0;
+        for (ProviderProductDefinition product : products) {
+            if (upsertProvider(product.vendor())) {
+                providers++;
+            }
+            UUID providerId = actualProviderId(product.vendor());
+            if (upsertProduct(providerId, product)) {
+                productsSeeded++;
+            }
+        }
+        log.info("Catalog seed: {} providers, {} products", providers, productsSeeded);
     }
 
     private boolean upsertProvider(String slug) {
@@ -114,12 +121,25 @@ public class CatalogSeedService implements ApplicationRunner {
      * (nothing else writes the column). If an admin-facing status edit is ever
      * added, revisit it — a startup runner must not clobber an operator's decision.
      * </p>
+     *
+     * <p>
+     * {@code auth_scheme} is inserted from the catalog entry but deliberately
+     * <b>not</b> re-written on conflict: flipping an existing product's auth scheme
+     * at startup could silently change how every stored credential is presented
+     * upstream. A catalog addition (e.g. a new Google product) inserts a new row
+     * and takes its declared scheme; changing an existing one is an explicit
+     * migration/operator action. An entry without {@code authScheme} keeps the
+     * historical bearer default.
+     * </p>
      */
     private boolean upsertProduct(UUID providerId, ProviderProductDefinition product) {
         String code = product.adapterId();
         String protocols = product.protocols().stream().map(ProtocolFamily::name)
                 .collect(Collectors.joining("\",\"", "[\"", "\"]"));
         String baseUrlTemplates = "[{\"url\":\"" + escapeJson(product.baseUrlTemplate().toString()) + "\"}]";
+        String authScheme = product.authScheme() == null || product.authScheme().isBlank()
+                ? ProviderProductDefinition.DEFAULT_AUTH_SCHEME
+                : product.authScheme();
         String implementationStatus = adapterRegistry.findById(code).isPresent() ? "IMPLEMENTED" : "DOCUMENTED";
         return jdbc.update("""
                 INSERT INTO provider_products
@@ -137,7 +157,7 @@ public class CatalogSeedService implements ApplicationRunner {
                         UUID.nameUUIDFromBytes(("product:" + code).getBytes(StandardCharsets.UTF_8)))
                         .addValue("providerId", providerId).addValue("code", code)
                         .addValue("displayName", product.displayName()).addValue("protocols", protocols)
-                        .addValue("baseUrlTemplates", baseUrlTemplates).addValue("authScheme", "{\"type\":\"bearer\"}")
+                        .addValue("baseUrlTemplates", baseUrlTemplates).addValue("authScheme", authScheme)
                         .addValue("modelCatalogStrategy", product.modelCatalogMode().name())
                         .addValue("implementationStatus", implementationStatus)) == 1;
     }
