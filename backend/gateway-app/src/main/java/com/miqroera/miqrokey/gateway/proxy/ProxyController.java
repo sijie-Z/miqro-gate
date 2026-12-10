@@ -360,9 +360,19 @@ public class ProxyController {
             // Read-only: the bytes forwarded below are exactly `body`.
             contentFilterShadow.observeInput(body);
             JsonNode root = parseQuietly(body);
-            String modelName = root != null && root.has("model") && root.get("model").isTextual()
-                    ? root.get("model").asText()
-                    : null;
+            // Gemini carries the model in the path, not the body (ADR-0030 §5:
+            // usage_event.model_id is the path model). Only a path GeminiPath
+            // recognizes is affected; the three /v1/** shapes keep reading the
+            // body exactly as before.
+            GeminiPath geminiPath = GeminiPath.parse(exchange.getRequest().getURI().getPath()).orElse(null);
+            String modelName;
+            if (geminiPath != null) {
+                modelName = geminiPath.model();
+            } else {
+                modelName = root != null && root.has("model") && root.get("model").isTextual()
+                        ? root.get("model").asText()
+                        : null;
+            }
             boolean hasToolFields = root != null && (root.has("tools") || root.has("tool_choice"));
             boolean streaming = root != null && root.has("stream") && root.get("stream").asBoolean(false);
 
