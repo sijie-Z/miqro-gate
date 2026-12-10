@@ -77,7 +77,7 @@ class JdbcCredentialInjectorTest {
             assertThat(appender.list).anySatisfy(event -> {
                 assertThat(event.getLevel()).isEqualTo(Level.WARN);
                 assertThat(event.getFormattedMessage()).contains("Unknown auth_scheme type 'oauth2'")
-                        .contains("falling back to bearer").contains("Authorization: Bearer")
+                        .contains("falling back to bearer semantics").contains("Bearer prefix in header 'x-oauth'")
                         .contains("rejected by the provider");
             });
         } finally {
@@ -98,11 +98,24 @@ class JdbcCredentialInjectorTest {
     @Test
     @DisplayName("missing header name for type=header falls back to x-api-key with a WARN")
     void headerTypeWithoutHeaderNameFallsBack() {
-        CredentialInjector.InjectedCredential resolved = resolve(
-                GatewayTestKeys.DEFAULT_KEY.withAuthScheme("{\"type\":\"header\"}"));
+        Logger logger = (Logger) LoggerFactory.getLogger(JdbcCredentialInjector.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            CredentialInjector.InjectedCredential resolved = resolve(
+                    GatewayTestKeys.DEFAULT_KEY.withAuthScheme("{\"type\":\"header\"}"));
 
-        assertThat(resolved.headerName()).isEqualTo("x-api-key");
-        assertThat(resolved.headerValue()).isEqualTo("fixture-upstream-secret");
+            assertThat(resolved.headerName()).isEqualTo("x-api-key");
+            assertThat(resolved.headerValue()).isEqualTo("fixture-upstream-secret");
+            assertThat(appender.list).anySatisfy(event -> {
+                assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                assertThat(event.getFormattedMessage()).contains("type 'header' has no header name")
+                        .contains("falling back to x-api-key");
+            });
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 
     private CredentialInjector.InjectedCredential resolve(GatewayTestKeys.KeyFixture key) {

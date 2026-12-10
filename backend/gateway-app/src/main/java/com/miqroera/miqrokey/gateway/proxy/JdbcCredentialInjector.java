@@ -107,14 +107,17 @@ public final class JdbcCredentialInjector implements CredentialInjector {
         try {
             JsonNode node = objectMapper.readTree(authSchemeJson);
             String type = node.path("type").asText("bearer");
+            String header = node.path("header").asText(null);
             boolean known = "bearer".equals(type) || "raw".equals(type) || "header".equals(type);
             if (!known) {
-                log.warn("Unknown auth_scheme type '{}'; falling back to bearer/authorization. "
-                        + "The upstream will receive an Authorization: Bearer header instead of the header this "
-                        + "product expects, so the request will most likely be rejected by the provider.", type);
+                String effectiveHeader = header == null || header.isBlank() ? "authorization" : header;
+                log.warn(
+                        "Unknown auth_scheme type '{}'; falling back to bearer semantics. "
+                                + "The secret will be sent with a Bearer prefix in header '{}' instead of the scheme "
+                                + "this product expects, so the request will most likely be rejected by the provider.",
+                        type, effectiveHeader);
                 type = "bearer";
             }
-            String header = node.path("header").asText(null);
             if (header == null || header.isBlank()) {
                 if ("header".equals(type)) {
                     log.warn("auth_scheme type 'header' has no header name; falling back to x-api-key");
