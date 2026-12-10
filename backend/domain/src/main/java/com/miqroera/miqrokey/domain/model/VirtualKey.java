@@ -28,11 +28,30 @@ import java.util.UUID;
  * clock, so no scheduled job has to write status and there is no window where
  * the snapshot and the table disagree about it.
  * </p>
+ *
+ * <p>
+ * {@code cacheInjectionPolicy} is the per-key opt-in for request-side prompt
+ * cache breakpoint injection (ADR-0023, the explicit transparent-proxy
+ * exception): {@code "OFF"} (default) or {@code "BREAKPOINTS"}. Only
+ * {@code BREAKPOINTS} lets the gateway add {@code cache_control} markers on
+ * {@code POST /v1/messages}; {@code OFF} forwards bytes untouched.
+ * </p>
  */
 public record VirtualKey(UUID id, UUID tenantId, String publicKeyId, byte[] secretDigest, String displayPrefix,
         String lastFour, UUID userId, UUID projectId, UUID grantId, UUID upstreamCredentialId,
         VirtualKeyPurpose purpose, String name, String cachePolicy, VirtualKeyStatus status, Instant createdAt,
-        Instant lastUsedAt, Instant revokedAt, UUID replacedByKeyId, long version, Instant expiresAt) {
+        Instant lastUsedAt, Instant revokedAt, UUID replacedByKeyId, long version, Instant expiresAt,
+        String cacheInjectionPolicy) {
+
+    /** The shape every caller had before cache-injection policy existed. */
+    public VirtualKey(UUID id, UUID tenantId, String publicKeyId, byte[] secretDigest, String displayPrefix,
+            String lastFour, UUID userId, UUID projectId, UUID grantId, UUID upstreamCredentialId,
+            VirtualKeyPurpose purpose, String name, String cachePolicy, VirtualKeyStatus status, Instant createdAt,
+            Instant lastUsedAt, Instant revokedAt, UUID replacedByKeyId, long version, Instant expiresAt) {
+        this(id, tenantId, publicKeyId, secretDigest, displayPrefix, lastFour, userId, projectId, grantId,
+                upstreamCredentialId, purpose, name, cachePolicy, status, createdAt, lastUsedAt, revokedAt,
+                replacedByKeyId, version, expiresAt, "OFF");
+    }
 
     /** The shape every caller had before expiry existed: never expires. */
     public VirtualKey(UUID id, UUID tenantId, String publicKeyId, byte[] secretDigest, String displayPrefix,
@@ -41,11 +60,12 @@ public record VirtualKey(UUID id, UUID tenantId, String publicKeyId, byte[] secr
             Instant lastUsedAt, Instant revokedAt, UUID replacedByKeyId, long version) {
         this(id, tenantId, publicKeyId, secretDigest, displayPrefix, lastFour, userId, projectId, grantId,
                 upstreamCredentialId, purpose, name, cachePolicy, status, createdAt, lastUsedAt, revokedAt,
-                replacedByKeyId, version, null);
+                replacedByKeyId, version, null, "OFF");
     }
 
     public VirtualKey {
         secretDigest = secretDigest.clone();
+        cacheInjectionPolicy = cacheInjectionPolicy == null ? "OFF" : cacheInjectionPolicy;
     }
 
     @Override

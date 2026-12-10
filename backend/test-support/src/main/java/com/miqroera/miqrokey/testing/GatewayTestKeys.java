@@ -101,6 +101,14 @@ public final class GatewayTestKeys {
             OTHER_CREDENTIAL_ID, MODELS_ALLOWED);
 
     /**
+     * ADR-0023 fixture: same routing shape as {@link #DEFAULT_KEY} but the key
+     * opted in to request-side cache breakpoint injection ({@code BREAKPOINTS}).
+     */
+    public static final KeyFixture CACHE_INJECTION_KEY = KeyFixture
+            .create("cache-inject", PROJECT_ID, PRODUCT_ID, CREDENTIAL_ID, MODELS_ALLOWED)
+            .withCacheInjectionPolicy("BREAKPOINTS");
+
+    /**
      * #633 CAA: one key core with TWO project bindings (resolution-ladder tests).
      */
     public static final KeyFixture MULTI_BOUND_KEY = KeyFixture.create("demo-multi", PROJECT_ID, PRODUCT_ID,
@@ -467,7 +475,8 @@ public final class GatewayTestKeys {
      */
     public record KeyFixture(String presented, String publicKeyId, byte[] rawSecret, byte[] digest, UUID keyId,
             String projectTag, UUID projectId, UUID productId, UUID credentialId, Set<String> models, UUID grantId,
-            String productCode, Set<String> grantModels, Set<String> upstreamModels, UUID userId, UUID providerId) {
+            String productCode, Set<String> grantModels, Set<String> upstreamModels, UUID userId, UUID providerId,
+            String cacheInjectionPolicy) {
 
         /**
          * Happy-path fixture: all authorization layers allow {@code models}.
@@ -485,15 +494,22 @@ public final class GatewayTestKeys {
                 return new KeyFixture(presented, material.publicKeyId(), material.rawSecret(), material.digest(),
                         UUID.randomUUID(), projectTag, projectId, productId, credentialId, Set.copyOf(models),
                         UUID.randomUUID(), productCode, Set.copyOf(grantModels), Set.copyOf(upstreamModels),
-                        UUID.randomUUID(), UUID.randomUUID());
+                        UUID.randomUUID(), UUID.randomUUID(), "OFF");
             } finally {
                 material.destroy();
             }
         }
 
+        /** Same key fixture with the ADR-0023 per-key breakpoint switch set. */
+        public KeyFixture withCacheInjectionPolicy(String policy) {
+            return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId,
+                    credentialId, models, grantId, productCode, grantModels, upstreamModels, userId, providerId,
+                    policy);
+        }
+
         public RouteSnapshot.KeyRecord keyRecord(UUID tenantId) {
-            return new RouteSnapshot.KeyRecord(keyId, tenantId, userId, publicKeyId, digest, "ENABLED", "chat",
-                    grantId);
+            return new RouteSnapshot.KeyRecord(keyId, tenantId, userId, publicKeyId, digest, "ENABLED", "chat", grantId,
+                    null, cacheInjectionPolicy);
         }
 
         public RouteSnapshot.BindingRecord bindingRecord() {
@@ -504,7 +520,7 @@ public final class GatewayTestKeys {
         public KeyFixture rebound(String tag, UUID reboundProjectId, UUID reboundCredentialId, UUID reboundGrantId) {
             return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, tag, reboundProjectId, productId,
                     reboundCredentialId, models, reboundGrantId, productCode, grantModels, upstreamModels, userId,
-                    providerId);
+                    providerId, cacheInjectionPolicy);
         }
 
         public RouteSnapshot.CredentialRecord credentialRecord(String baseUrl) {

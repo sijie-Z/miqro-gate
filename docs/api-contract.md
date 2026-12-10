@@ -128,7 +128,7 @@
 | `GET /api/v1/me/virtual-keys/{id}` | 自己的 Key 元数据和 Base URL |
 | `POST /api/v1/me/virtual-keys/{id}/rotate` | 原子轮换；旧 Key 按配置宽限后失效 |
 | `POST /api/v1/me/virtual-keys/{id}/revoke` | 立即吊销 |
-| `PATCH /api/v1/me/virtual-keys/{id}` | 重命名（#582；绑定/模型/密钥不变，审计 from/to） |
+| `PATCH /api/v1/me/virtual-keys/{id}` | 重命名和/或切换请求缓存断点注入（#582、ADR-0023；绑定/模型/密钥不变，审计 from/to） |
 | `POST /api/v1/me/virtual-keys/{id}/disable` | 临时停用（#582；网关按未知密钥 404，可恢复） |
 | `POST /api/v1/me/virtual-keys/{id}/enable` | 恢复已停用密钥的路由（#582） |
 | `GET /api/v1/me/usage/summary` | 自己的聚合用量和成本 |
@@ -143,9 +143,12 @@
   "providerProductId": "0190...",
   "credentialGrantId": "0190...",
   "purpose": "CLAUDE_CODE",
-  "allowedModels": ["provider-model-id"]
+  "allowedModels": ["provider-model-id"],
+  "cacheInjectionPolicy": "OFF"
 }
 ```
+
+`cacheInjectionPolicy` ∈ `OFF | BREAKPOINTS`，默认 `OFF`（ADR-0023）。只有 `BREAKPOINTS` 会让网关在该 Key 的 `POST /v1/messages` 转发副本中追加最多 4 个 `cache_control` 断点（只新增、不删除、不重排）；开启后该 Key 的请求**不再字节透明**。管理员把某把 Key 置为 `BREAKPOINTS` 即视为对该上游支持断点的确认；真实凭证实测仍是后续验证义务。
 
 响应新增 `boundProjects: [{ projectId, projectTag }]`：打印字符串携带首个项目的标签；对其余已绑定项目，把同一密钥核心段追加各自标签（`mqk_live_<id>_<secret>.<tag>`）即可路由。标签不参与 HMAC、不承载权限；它是**路由选择器**而非授权边界：单绑定 Key 上任意合法标签都路由到该唯一绑定；多绑定 Key 的请求归属按 §7.1 的上下文解析阶梯裁决——无法解析时 `400 CONTEXT_REQUIRED`（失败关闭，不猜不 404）。项目标签在项目创建时若未填写会自动生成（code slug），且**被绑定引用后不可修改**（409 `PROJECT_TAG_IN_USE`；历史绑定不随轮换解除）。
 
@@ -205,6 +208,7 @@
   "projectId": "0190...",
   "projectTag": "core-ai",
   "cachePolicy": "DISABLED",
+  "cacheInjectionPolicy": "OFF",
   "baseUrl": "https://gateway.example.internal",
   "createdAt": "2026-07-17T05:00:00Z",
   "lastUsedAt": null,
@@ -212,7 +216,7 @@
 }
 ```
 
-`status` ∈ `ACTIVE | ROTATING | REVOKED | DISABLED`。`cachePolicy` 默认 `DISABLED`（显式开启才可参与响应缓存）。
+`status` ∈ `ACTIVE | ROTATING | REVOKED | DISABLED`。`cachePolicy` 默认 `DISABLED`（显式开启才可参与响应缓存）。`cacheInjectionPolicy` 默认 `OFF`（ADR-0023；`BREAKPOINTS` 时网关只在该 Key 的 `/v1/messages` 转发副本中追加 `cache_control` 断点，请求不再字节透明——见 §4.3 的 PATCH 说明与 `proxy-and-cc-switch.md` §10）。
 
 **归属与例外**：`/api/v1/me/virtual-keys/**` 默认只作用于调用者自己的 Key——非属主请求 `/{id}` 一律 `404 KEY_NOT_FOUND`（不区分「不存在」与「不是你的」，反枚举）。唯一例外是 `SYSTEM_ADMIN`：安全闸按前缀放行后，管理员可对该面上**任意** Key 执行 `GET`/`PATCH`/`disable`/`enable`/`rotate`/`revoke`（实现为 `VirtualKeyService.ownedKey()` 的 `SYSTEM_ADMIN` 豁免；对应 `virtual-key-lifecycle.md` §4/§5「管理员可以禁用或吊销任意 Key」）。**注意这是 `{id}` 级运维面**：要「按用户列出某人的 Key」，会话面没有对应端点（§5 序言那条 `/api/v1/admin/virtual-keys` 仍未实现，见 #1377）；`GET /api/v1/me/virtual-keys` 对管理员也严格自限。管理员代为 `rotate` 会一次性拿到新明文 Secret（§4.3），需按凭证处置。
 
@@ -228,7 +232,7 @@
 
 轮换/吊销只允许 `ACTIVE`（吊销额外允许 `ROTATING`）；冲突返回 `409 KEY_NOT_ROTATABLE` / `409 KEY_NOT_REVOCABLE`。操作写审计事件，审计日志不含 Secret 明文。
 
-`PATCH /api/v1/me/virtual-keys/{id}`（#582）重命名：body `{ "name": "..." }`（必填，≤200 字符）；仅改展示名，绑定、模型与密钥本身不变，审计记录 from/to；已吊销（`REVOKED`）的密钥不可重命名（`409 KEY_NOT_RENAMEABLE`），且不触发路由快照刷新（路由不依赖名称）。
+`PATCH /api/v1/me/virtual-keys/{id}`（#582、ADR-0023）重命名和/或切换缓存断点注入：body `{ "name": "...", "cacheInjectionPolicy"?: "OFF" | "BREAKPOINTS" }`（`name` 必填、≤200 字符，保持 #582 契约不变；非法策略值 → `400`）。仅改展示名与开关，绑定、模型与密钥本身不变；名称审计记录 from/to，开关变更审计 `VIRTUAL_KEY_CACHE_INJECTION_CHANGE`（from/to）并发布路由快照刷新（网关在下一次刷新后生效）。已吊销（`REVOKED`）的密钥不可修改（`409 KEY_NOT_RENAMEABLE`）；仅重命名不触发路由快照刷新（路由不依赖名称）。
 
 `POST /api/v1/me/virtual-keys/{id}/disable` 与 `.../enable`（#582）为可逆软停用：停用后该 Key 在下一次路由快照刷新时被移除，请求得到与未知密钥一致的 404（反枚举口径不变）；启用后恢复路由，绑定与授权原样保留（**#1117**：该"原样保留"只描述密钥自身状态切换——若停用期间管理员已把 Key 属主移出某项目，该项目绑定已被置为 `DISABLED`，启用**不会**把它恢复，且该 Key 保持 `DISABLED` 而不会被级联吊销）。停用仅允许 `ACTIVE`（`409 KEY_NOT_DISABLEABLE`，含 `ROTATING` 拒绝），启用仅允许 `DISABLED`（`409 KEY_NOT_ENABLEABLE`）。两者写审计（`VIRTUAL_KEY_DISABLE` / `VIRTUAL_KEY_ENABLE`）并发布路由快照刷新。
 
@@ -1420,7 +1424,7 @@ NULL scope = 全量（存量兼容）。强制层按「开放面路径 → 能�
 
 **Virtual Key 委托创建（批 2 v2，ADR-0016 增补 2026-09-09 案 1，issue #263）**
 - `POST /api/v1/admin-api/virtual-keys` body `{userId, name?, projectId, providerProductId,
-  credentialGrantId, purpose, allowedModels?, cachePolicy?}`（= §4 建钥字段 + 目标 `userId`）
+  credentialGrantId, purpose, allowedModels?, cachePolicy?, expiresAt?, cacheInjectionPolicy?}`（= §4 建钥字段 + 目标 `userId`）
   → 201 `{id, secret, shownOnce:true, baseUrl, display, createdAt, version}`；secret 仅此一次，
   **钥归属 = 目标用户**（`user_id` 落目标），成员/授权校验按目标执行。
 - `GET /api/v1/admin-api/virtual-keys?userId=` → 该租户用户拥有的钥视图列表（无 secret，

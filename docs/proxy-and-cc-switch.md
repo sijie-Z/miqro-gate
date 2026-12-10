@@ -156,6 +156,8 @@ Gateway 可以流式解析请求体以读取 `model`、`stream` 和协议版本�
 
 Virtual Key 到真实凭证的确定映射可以避免同一会话在多个真实 Key 间漂移。Gateway 不增加系统提示词、不重排工具、不标准化 JSON、不更改模型名，尽量保持供应商 Prompt Cache 的输入一致性。
 
+**ADR-0023 的明确例外（默认关闭，按 Key opt-in）**：某把 Key 的 `cacheInjectionPolicy` 设为 `BREAKPOINTS` 后，网关只在该 Key 的 `POST /v1/messages` 上游转发副本中追加最多 4 个 `cache_control` 断点（顺序 tools 末尾 → system 末尾 → messages 末尾；已有断点保留、不删不重排，目标位置已有标记则顺延）。此时该 Key 的请求**不再是字节透明代理**——除新增的 `cache_control` 子串外其余字节不变；`OFF`（默认）时与今天完全一致。该例外不适用于 `/v1/chat/completions`、`/v1/responses` 与 Gemini 路径，也不构成「网关可以改请求」的通例；上游不支持断点时请求会按其错误原样返回，网关不因注入而重试。详见 ADR-0023 与 `api-contract.md` §4。
+
 ## 11. CC Switch 验收矩阵
 
 | 客户端 | CC Switch 模式 | Gateway 关注点 |

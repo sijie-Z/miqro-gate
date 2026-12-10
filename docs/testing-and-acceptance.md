@@ -49,7 +49,7 @@ Mock Provider 捕获 Gateway 上游请求并断言：
 
 - 同一 Virtual Key 总是使用同一真实凭证版本；
 - `cache_control` 和缓存相关头不丢失；
-- 请求体不被格式化、排序或注入内容；
+- 默认（Key 的 `cacheInjectionPolicy=OFF`）请求体不被格式化、排序或注入内容；仅显式开启 `BREAKPOINTS` 的 Key 在 `POST /v1/messages` 上允许**只新增** `cache_control` 断点（ADR-0023），其余字节仍须逐一不变；
 - cache read/write Token 正确记录；
 - 真实凭证轮换后仅新请求切换。
 

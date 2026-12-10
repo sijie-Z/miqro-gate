@@ -269,19 +269,30 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
      * A routing-relevant virtual key. Never holds secret material. {@code grantId}
      * is the key's owning grant ({@code virtual_keys.grant_id}, NOT NULL) and
      * selects its {@link #grantModels(UUID)} set; {@code userId} is the key's owner
-     * ({@code virtual_keys.user_id}).
+     * ({@code virtual_keys.user_id}). {@code cacheInjectionPolicy} is the per-key
+     * request-side breakpoint switch (ADR-0023): {@code "OFF"} or
+     * {@code "BREAKPOINTS"} — only the latter lets the gateway add
+     * {@code cache_control} markers on {@code POST /v1/messages}.
      */
     public record KeyRecord(UUID keyId, UUID tenantId, UUID userId, String publicKeyId, byte[] secretDigest,
-            String cachePolicy, String purpose, UUID grantId, java.time.Instant expiresAt) {
+            String cachePolicy, String purpose, UUID grantId, java.time.Instant expiresAt,
+            String cacheInjectionPolicy) {
+
+        /** The shape every caller had before cache-injection policy existed. */
+        public KeyRecord(UUID keyId, UUID tenantId, UUID userId, String publicKeyId, byte[] secretDigest,
+                String cachePolicy, String purpose, UUID grantId, java.time.Instant expiresAt) {
+            this(keyId, tenantId, userId, publicKeyId, secretDigest, cachePolicy, purpose, grantId, expiresAt, "OFF");
+        }
 
         /** The shape every caller had before expiry existed: never expires. */
         public KeyRecord(UUID keyId, UUID tenantId, UUID userId, String publicKeyId, byte[] secretDigest,
                 String cachePolicy, String purpose, UUID grantId) {
-            this(keyId, tenantId, userId, publicKeyId, secretDigest, cachePolicy, purpose, grantId, null);
+            this(keyId, tenantId, userId, publicKeyId, secretDigest, cachePolicy, purpose, grantId, null, "OFF");
         }
 
         public KeyRecord {
             secretDigest = secretDigest.clone();
+            cacheInjectionPolicy = cacheInjectionPolicy == null ? "OFF" : cacheInjectionPolicy;
         }
 
         /**

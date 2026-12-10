@@ -49,6 +49,7 @@ const ACTION_LABELS: Record<string, string> = {
   LOGOUT: '登出',
   LOGOUT_OTHERS: '退出其他会话',
   REGISTER: '注册',
+  VIRTUAL_KEY_CACHE_INJECTION_CHANGE: '虚拟密钥缓存注入变更',
 };
 
 /** Action codes are NOUN_VERB (VIRTUAL_KEY_CREATE); both halves map to Chinese. */
@@ -154,6 +155,7 @@ export function actionLabel(action?: string): string {
 const SUMMARY_KEY_LABELS: Record<string, string> = {
   cache: '缓存',
   cachePolicy: '缓存策略',
+  cacheInjectionPolicy: '缓存注入策略',
   code: '编码',
   displayName: '显示名',
   format: '格式',

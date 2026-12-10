@@ -3230,6 +3230,7 @@ export interface components {
             cachePolicy?: string | null;
             /** Format: date-time */
             expiresAt?: string | null;
+            cacheInjectionPolicy?: string | null;
         };
         BoundProjectView: {
             /** Format: uuid */
@@ -3266,6 +3267,7 @@ export interface components {
             projectTag?: string | null;
             boundProjects?: components["schemas"]["BoundProjectView"][] | null;
             cachePolicy?: string | null;
+            cacheInjectionPolicy?: string | null;
             baseUrl?: string | null;
             /** Format: date-time */
             createdAt?: string | null;
@@ -4259,6 +4261,7 @@ export interface components {
             cachePolicy?: string | null;
             /** Format: date-time */
             expiresAt?: string | null;
+            cacheInjectionPolicy?: string | null;
         };
         ExportTask: {
             /** Format: uuid */
@@ -4304,6 +4307,7 @@ export interface components {
         };
         UpdateVirtualKeyRequest: {
             name: string;
+            cacheInjectionPolicy?: string | null;
         };
         WebhookUpdateRequest: {
             name?: string | null;

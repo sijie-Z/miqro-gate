@@ -28,16 +28,28 @@ import java.util.UUID;
  * @param cachePolicy
  *            {@code "DISABLED"} (default) or {@code "ENABLED"} (ADR-0008 opt-in
  *            caching)
+ * @param cacheInjectionPolicy
+ *            {@code "OFF"} (default) or {@code "BREAKPOINTS"} (ADR-0023 opt-in
+ *            request-side prompt-cache breakpoint injection on
+ *            {@code POST /v1/messages})
  */
 public record CreateVirtualKeyRequest(@Size(max = 200) String name, @NotNull UUID projectId, List<UUID> projectIds,
         @NotNull UUID providerProductId, @NotNull UUID credentialGrantId, @NotNull VirtualKeyPurpose purpose,
         List<@Size(max = 128) String> allowedModels, @Pattern(regexp = "DISABLED|ENABLED") String cachePolicy,
-        Instant expiresAt) {
+        Instant expiresAt, @Pattern(regexp = "OFF|BREAKPOINTS") String cacheInjectionPolicy) {
+
+    /** The shape every caller had before cache-injection policy existed. */
+    public CreateVirtualKeyRequest(String name, UUID projectId, List<UUID> projectIds, UUID providerProductId,
+            UUID credentialGrantId, VirtualKeyPurpose purpose, List<String> allowedModels, String cachePolicy,
+            Instant expiresAt) {
+        this(name, projectId, projectIds, providerProductId, credentialGrantId, purpose, allowedModels, cachePolicy,
+                expiresAt, null);
+    }
 
     /** The shape every caller had before expiry existed: never expires. */
     public CreateVirtualKeyRequest(String name, UUID projectId, List<UUID> projectIds, UUID providerProductId,
             UUID credentialGrantId, VirtualKeyPurpose purpose, List<String> allowedModels, String cachePolicy) {
         this(name, projectId, projectIds, providerProductId, credentialGrantId, purpose, allowedModels, cachePolicy,
-                null);
+                null, null);
     }
 }

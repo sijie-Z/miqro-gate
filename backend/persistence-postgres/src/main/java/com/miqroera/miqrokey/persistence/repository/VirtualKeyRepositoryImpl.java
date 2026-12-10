@@ -49,7 +49,8 @@ public class VirtualKeyRepositoryImpl implements VirtualKeyRepository {
             rs.getTimestamp("effective_last_used") != null ? rs.getTimestamp("effective_last_used").toInstant() : null,
             rs.getTimestamp("revoked_at") != null ? rs.getTimestamp("revoked_at").toInstant() : null,
             (UUID) rs.getObject("replaced_by_key_id"), rs.getLong("version"),
-            rs.getTimestamp("expires_at") != null ? rs.getTimestamp("expires_at").toInstant() : null);
+            rs.getTimestamp("expires_at") != null ? rs.getTimestamp("expires_at").toInstant() : null,
+            rs.getString("cache_injection_policy"));
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -126,18 +127,19 @@ public class VirtualKeyRepositoryImpl implements VirtualKeyRepository {
                 INSERT INTO virtual_keys (id, tenant_id, public_key_id, secret_digest, display_prefix,
                     last_four, user_id, project_id, grant_id, upstream_credential_id,
                     purpose, name, cache_policy, status, created_at, last_used_at, revoked_at,
-                    replaced_by_key_id, version, expires_at)
+                    replaced_by_key_id, version, expires_at, cache_injection_policy)
                 VALUES (:id, :tenantId, :publicKeyId, :secretDigest, :displayPrefix,
                     :lastFour, :userId, :projectId, :grantId, :upstreamCredentialId,
                     :purpose, :name, :cachePolicy, :status, :createdAt, :lastUsedAt, :revokedAt,
-                    :replacedByKeyId, :version, :expiresAt)
+                    :replacedByKeyId, :version, :expiresAt, :cacheInjectionPolicy)
                 """, toParams(key));
         return key;
     }
 
     /**
-     * Narrow update of the lifecycle columns the admin and user flows actually
-     * change: name, status, revocation and the rotation pointer.
+     * Narrow update of the lifecycle / metadata columns the admin and user flows
+     * actually change: name, status, revocation, the rotation pointer and the
+     * request-side cache-injection policy (ADR-0023).
      *
      * <p>
      * {@code last_used_at} is deliberately <em>not</em> written here (#1152). Reads
@@ -160,6 +162,7 @@ public class VirtualKeyRepositoryImpl implements VirtualKeyRepository {
         int rows = jdbc.update("""
                 UPDATE virtual_keys SET name = :name, status = :status,
                     revoked_at = :revokedAt, replaced_by_key_id = :replacedByKeyId,
+                    cache_injection_policy = :cacheInjectionPolicy,
                     version = version + 1
                 WHERE id = :id AND tenant_id = :tenantId AND version = :expectedVersion
                 """, params);
@@ -208,6 +211,7 @@ public class VirtualKeyRepositoryImpl implements VirtualKeyRepository {
                 .addValue("lastUsedAt", k.lastUsedAt() != null ? Timestamp.from(k.lastUsedAt()) : null)
                 .addValue("revokedAt", k.revokedAt() != null ? Timestamp.from(k.revokedAt()) : null)
                 .addValue("replacedByKeyId", k.replacedByKeyId()).addValue("version", k.version())
-                .addValue("expiresAt", k.expiresAt() != null ? Timestamp.from(k.expiresAt()) : null);
+                .addValue("expiresAt", k.expiresAt() != null ? Timestamp.from(k.expiresAt()) : null)
+                .addValue("cacheInjectionPolicy", k.cacheInjectionPolicy());
     }
 }

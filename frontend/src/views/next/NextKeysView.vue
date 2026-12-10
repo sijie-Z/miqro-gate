@@ -50,7 +50,7 @@ import {
 } from '@/ui';
 import type { UiSelectOption } from '@/ui';
 import { KEYS_GUIDE } from '@/content/pageGuides';
-import type { VirtualKeyPurpose } from '@/types/api';
+import type { VirtualKeyCacheInjectionPolicy, VirtualKeyPurpose } from '@/types/api';
 import type {
   CreateVirtualKeyResponse,
   MeGrantsResponse,
@@ -72,6 +72,8 @@ const createGrantId = ref('');
 const createPurpose = ref<VirtualKeyPurpose>('CLAUDE_CODE');
 const createModels = ref<string[]>([]);
 const createCachePolicy = ref<'DISABLED' | 'ENABLED'>('DISABLED');
+// ADR-0023: per-key request-side cache breakpoint injection (default OFF).
+const createCacheInjectionPolicy = ref<VirtualKeyCacheInjectionPolicy>('OFF');
 // V81: optional hard expiry. `datetime-local` yields "YYYY-MM-DDTHH:mm" with no
 // zone, so it is read as the browser's local time — which is what an operator
 // picking a date in that widget means. Empty string = never expires.
@@ -126,6 +128,7 @@ const columns = [
   { key: 'modelIds', title: '允许模型', minWidth: '220px' },
   { key: 'status', title: '状态', width: '110px' },
   { key: 'cachePolicy', title: '缓存', width: '90px' },
+  { key: 'cacheInjectionPolicy', title: '缓存注入', width: '100px' },
   { key: 'usage', title: '用量 · 近 7 天', width: '150px' },
   { key: 'createdAt', title: '创建时间', width: '170px', sortable: true },
   { key: 'expiresAt', title: '到期时间', width: '170px', sortable: true },
@@ -153,6 +156,16 @@ const renameName = ref('');
 const renameSaving = ref(false);
 const renameError = ref('');
 const renameRequestId = ref('');
+
+// ADR-0023: per-key cache breakpoint injection switch (dialog + save).
+const injectionTarget = ref<VirtualKeyView | null>(null);
+const injectionPolicy = ref<VirtualKeyCacheInjectionPolicy>('OFF');
+// The PATCH contract keeps `name` required (the pre-ADR-0023 shape), so a key
+// created without a name needs one in the same request to flip the switch.
+const injectionName = ref('');
+const injectionSaving = ref(false);
+const injectionError = ref('');
+const injectionRequestId = ref('');
 
 const filteredKeys = computed(() => {
   const byStatus =
@@ -439,6 +452,7 @@ function resetForm() {
   createPurpose.value = 'CLAUDE_CODE';
   createModels.value = [];
   createCachePolicy.value = 'DISABLED';
+  createCacheInjectionPolicy.value = 'OFF';
   createExpiresAt.value = '';
   formError.value = '';
   formRequestId.value = '';
@@ -463,6 +477,7 @@ async function createKey() {
       purpose: createPurpose.value,
       allowedModels: createModels.value,
       cachePolicy: createCachePolicy.value,
+      cacheInjectionPolicy: createCacheInjectionPolicy.value,
       expiresAt: createExpiresAt.value ? new Date(createExpiresAt.value).toISOString() : null,
     });
     const createdName = createName.value;
@@ -732,6 +747,47 @@ async function saveRename() {
   }
 }
 
+function openInjection(key: VirtualKeyView) {
+  injectionTarget.value = key;
+  injectionPolicy.value = key.cacheInjectionPolicy === 'BREAKPOINTS' ? 'BREAKPOINTS' : 'OFF';
+  injectionName.value = '';
+  injectionError.value = '';
+  injectionRequestId.value = '';
+}
+
+async function saveInjection() {
+  const target = injectionTarget.value;
+  if (!target) return;
+  // `name` stays required by the PATCH contract; use the existing name or the
+  // one the operator supplies for a key that has none.
+  const name = (target.name ?? '').trim() || injectionName.value.trim();
+  if (!name) {
+    injectionError.value = '该 Key 尚未命名，请填写名称后保存。';
+    return;
+  }
+  injectionSaving.value = true;
+  injectionError.value = '';
+  injectionRequestId.value = '';
+  try {
+    await api.updateVirtualKey(target.id!, {
+      name,
+      cacheInjectionPolicy: injectionPolicy.value,
+    });
+    toast.success('缓存断点注入设置已更新');
+    injectionTarget.value = null;
+    await load();
+  } catch (error) {
+    if (error instanceof ApiError) {
+      injectionError.value = error.message;
+      injectionRequestId.value = error.requestId ?? '';
+    } else {
+      injectionError.value = '更新失败';
+    }
+  } finally {
+    injectionSaving.value = false;
+  }
+}
+
 function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -935,6 +991,47 @@ function statusTone(
             </p>
           </div>
           <div v-if="createGrantId" class="next-keys__field">
+            <span class="next-keys__field-label">请求缓存断点注入（高级）</span>
+            <div
+              class="next-keys__segmented"
+              role="radiogroup"
+              aria-label="请求缓存断点注入"
+              data-testid="create-cache-injection"
+            >
+              <label
+                class="next-keys__seg"
+                :class="{ 'next-keys__seg--on': createCacheInjectionPolicy === 'OFF' }"
+              >
+                <input
+                  v-model="createCacheInjectionPolicy"
+                  type="radio"
+                  name="cache-injection"
+                  value="OFF"
+                  class="next-keys__seg-input"
+                />
+                <span>关闭（默认）</span>
+              </label>
+              <label
+                class="next-keys__seg"
+                :class="{ 'next-keys__seg--on': createCacheInjectionPolicy === 'BREAKPOINTS' }"
+              >
+                <input
+                  v-model="createCacheInjectionPolicy"
+                  type="radio"
+                  name="cache-injection"
+                  value="BREAKPOINTS"
+                  class="next-keys__seg-input"
+                />
+                <span>开启</span>
+              </label>
+            </div>
+            <p class="next-keys__field-hint">
+              开启后，网关只在该 Key 的 POST /v1/messages 请求里追加最多 4 个 cache_control
+              断点（只新增，不删除、不重排）；此时转发请求不再是字节透明代理。
+              仅在确认上游支持断点时开启；默认关闭。
+            </p>
+          </div>
+          <div v-if="createGrantId" class="next-keys__field">
             <UiInput
               v-model="createExpiresAt"
               type="datetime-local"
@@ -1128,6 +1225,19 @@ function statusTone(
             >{{ (row as VirtualKeyView).cachePolicy === 'ENABLED' ? '开启' : '关闭' }}</span
           >
         </template>
+        <template #cacheInjectionPolicy="{ row }">
+          <span
+            data-testid="key-cache-injection"
+            :class="
+              (row as VirtualKeyView).cacheInjectionPolicy === 'BREAKPOINTS'
+                ? 'next-keys__cache next-keys__cache--on'
+                : 'next-keys__cache'
+            "
+            >{{
+              (row as VirtualKeyView).cacheInjectionPolicy === 'BREAKPOINTS' ? '开启' : '关闭'
+            }}</span
+          >
+        </template>
         <template #usage="{ row }">
           <span
             v-if="usageByKey[(row as VirtualKeyView).id!]"
@@ -1187,6 +1297,15 @@ function statusTone(
                 >
                   <DropdownMenuItemIndicator class="next-keys__menu-ind" />
                   轮换
+                </DropdownMenuItem>
+                <DropdownMenuSeparator class="next-keys__menu-sep" />
+                <DropdownMenuItem
+                  class="ui-menu__item next-keys__menu-item"
+                  :disabled="(row as VirtualKeyView).status === 'REVOKED'"
+                  @select="openInjection(row as VirtualKeyView)"
+                >
+                  <DropdownMenuItemIndicator class="next-keys__menu-ind" />
+                  缓存断点注入
                 </DropdownMenuItem>
                 <DropdownMenuSeparator class="next-keys__menu-sep" />
                 <DropdownMenuItem
@@ -1276,6 +1395,76 @@ function statusTone(
           :loading="renameSaving"
           data-testid="key-rename-save"
           @click="saveRename"
+        >
+          保存
+        </UiButton>
+      </template>
+    </UiDialog>
+
+    <!-- ADR-0023 cache breakpoint injection dialog -->
+    <UiDialog
+      v-if="injectionTarget"
+      :open="true"
+      title="缓存断点注入"
+      :description="`Key「${injectionTarget.name}」：开启后，网关只在该 Key 的 POST /v1/messages 请求中追加最多 4 个 cache_control 断点；转发请求不再是字节透明代理（只新增、不删除、不重排）。`"
+      width="520px"
+      @update:open="injectionTarget = null"
+    >
+      <UiInput
+        v-if="!injectionTarget.name"
+        v-model="injectionName"
+        label="名称"
+        required
+        hint="该 Key 创建时没有名称；PATCH 契约要求 name 必填，保存时会在同一请求里写入。"
+        data-testid="key-injection-name"
+      />
+      <div
+        class="next-keys__segmented"
+        role="radiogroup"
+        aria-label="缓存断点注入"
+        data-testid="key-injection-policy"
+      >
+        <label class="next-keys__seg" :class="{ 'next-keys__seg--on': injectionPolicy === 'OFF' }">
+          <input
+            v-model="injectionPolicy"
+            type="radio"
+            name="key-injection"
+            value="OFF"
+            class="next-keys__seg-input"
+          />
+          <span>关闭（默认）</span>
+        </label>
+        <label
+          class="next-keys__seg"
+          :class="{ 'next-keys__seg--on': injectionPolicy === 'BREAKPOINTS' }"
+        >
+          <input
+            v-model="injectionPolicy"
+            type="radio"
+            name="key-injection"
+            value="BREAKPOINTS"
+            class="next-keys__seg-input"
+          />
+          <span>开启</span>
+        </label>
+      </div>
+      <p class="next-keys__field-hint">
+        仅在确认上游支持 cache_control
+        断点时开启；开关变更会写入审计，并在下一次路由快照刷新时生效。
+      </p>
+      <p v-if="injectionError" class="ui-form-error" data-testid="key-injection-error">
+        {{ injectionError
+        }}<span v-if="injectionRequestId" class="ui-request-id">
+          requestId: {{ injectionRequestId }}</span
+        >
+      </p>
+      <template #footer>
+        <UiButton variant="ghost" @click="injectionTarget = null">取消</UiButton>
+        <UiButton
+          variant="primary"
+          :loading="injectionSaving"
+          data-testid="key-injection-save"
+          @click="saveInjection"
         >
           保存
         </UiButton>
