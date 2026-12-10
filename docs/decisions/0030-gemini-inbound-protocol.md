@@ -65,7 +65,7 @@ Gemini API 使用 `x-goog-api-key` 头（官方 curl 示例；已核实）。凭
 
 | Gemini 字段 | 映射到 | 说明 |
 |---|---|---|
-| `promptTokenCount` | `inputTokens` | |
+| `promptTokenCount` | `inputTokens` | **减去 `cachedContentTokenCount`**：Gemini 的 prompt 计数**已含**缓存部分，`cachedContentTokenCount` 是它的子集而非可加项（官方文档原文）。我们的 `inputTokens` 语义是未缓存输入（Anthropic 两个字段是相加关系），不减就会让同一批 token 在 INPUT 与 CACHE_READ 上被计两次钱。 |
 | `candidatesTokenCount` | `outputTokens` | |
 | `cachedContentTokenCount` | `cacheReadInputTokens` | 按 `CACHE_READ` 维度计价 |
 | `thoughtsTokenCount` | `reasoningTokens` | **不并入 output**，避免与 `candidatesTokenCount` 重复计数 |
@@ -100,7 +100,7 @@ Google 的形状与既有两种都不同：
 
 沿用 ADR-0028 的六个 `PriceDimension`。首批映射：
 
-- `promptTokenCount` → `INPUT`
+- `promptTokenCount − cachedContentTokenCount` → `INPUT`（见 D6 表：不减会双计）
 - `candidatesTokenCount` → `OUTPUT`
 - `cachedContentTokenCount` → `CACHE_READ`
 - `thoughtsTokenCount` → `OUTPUT`（Q4 待实测确认）

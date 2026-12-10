@@ -472,8 +472,15 @@ public final class SseUsageObserver {
      * </p>
      */
     private static TokenBucket geminiUsage(JsonNode usageMetadata) {
-        return new TokenBucket(longValue(usageMetadata, "promptTokenCount"),
-                longValue(usageMetadata, "candidatesTokenCount"), 0L,
+        // Gemini's promptTokenCount ALREADY includes the cached portion;
+        // cachedContentTokenCount is a subset of it, not an additive field. Our
+        // inputTokens means the uncached remainder (Anthropic reports the two
+        // additively), so subtracting here keeps every downstream consumer —
+        // pricing above all — from charging the same tokens twice.
+        Long prompt = longValue(usageMetadata, "promptTokenCount");
+        Long cached = longValue(usageMetadata, "cachedContentTokenCount");
+        Long uncachedInput = prompt == null ? null : (cached == null ? prompt : Math.max(0L, prompt - cached));
+        return new TokenBucket(uncachedInput, longValue(usageMetadata, "candidatesTokenCount"), 0L,
                 longValue(usageMetadata, "cachedContentTokenCount"), null, null,
                 longValue(usageMetadata, "totalTokenCount"), longValue(usageMetadata, "thoughtsTokenCount"), null, null,
                 null);

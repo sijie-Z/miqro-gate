@@ -497,7 +497,9 @@ class SseUsageObserverTest {
 
         TokenBucket bucket = SseUsageObserver.parseUsageJson(new tools.jackson.databind.ObjectMapper(), json);
 
-        assertThat(bucket.inputTokens()).isEqualTo(100L);
+        // 100 is the provider total; 25 of it was served from cache, so the
+        // uncached remainder — what INPUT prices — is 75.
+        assertThat(bucket.inputTokens()).isEqualTo(75L);
         assertThat(bucket.outputTokens()).isEqualTo(40L);
         assertThat(bucket.cacheReadInputTokens()).isEqualTo(25L);
         assertThat(bucket.reasoningTokens()).isEqualTo(15L);
@@ -570,7 +572,9 @@ class SseUsageObserverTest {
 
         TokenBucket bucket = SseUsageObserver.parseUsageTail(new tools.jackson.databind.ObjectMapper(), response);
 
-        assertThat(bucket.inputTokens()).isEqualTo(100L);
+        // Same fixture as the streaming case: 100 includes the 25 cached tokens,
+        // so the uncached input is 75.
+        assertThat(bucket.inputTokens()).isEqualTo(75L);
         assertThat(bucket.outputTokens()).isEqualTo(40L);
         assertThat(bucket.cacheReadInputTokens()).isEqualTo(25L);
         assertThat(bucket.reasoningTokens()).isEqualTo(15L);
