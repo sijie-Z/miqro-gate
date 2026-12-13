@@ -267,6 +267,18 @@ Coding Plan 和 Token Plan 个人版均有专属 Key 与 OpenAI/Anthropic 兼容
 - [模型与价格、Base URL](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)
 - [列出模型](https://api-docs.deepseek.com/zh-cn/api/list-models)
 
+### 3.9 Google Gemini（AI Studio generateContent）
+
+产品预设：`google-ai-studio-gemini`（规划中的签名目录条目，**当前不在** `provider-catalog.json`）。
+
+- 上游协议：`GEMINI_GENERATE_CONTENT`（ADR-0030；不做跨协议转换）。
+- 入站路径：`POST /v1beta/models/{model}:generateContent` 与 `:streamGenerateContent?alt=sse`；模型只取自 URL 路径。
+- Base URL（`DOCUMENTED` 设计值）：`https://generativelanguage.googleapis.com`。
+- 鉴权：`{"type":"header","header":"x-goog-api-key"}`（见 §7.2）；不支持 `?key=` 查询参数。
+- 用量：`usageMetadata` → 未缓存 `input_tokens`、thoughts 并入 `output_tokens`、`cachedContentTokenCount` → cache read、`cache_creation = 0`；口径与双计陷阱见 `usage-accounting.md` §3.1。
+
+**实现状态：代码管道 `IMPLEMENTED`（fixture 验证；ADR-0030 四步全部完成）；签名目录条目 `BLOCKED`（需发布者 Ed25519 私钥，见 §7.1/§7.2）。** 目录落地时该产品的 `implementation_status` 应为 `DOCUMENTED`（尚无真实凭证契约测试 → `WAITING_FOR_CREDENTIAL`）。在条目与签名发布前，真实部署对已识别的 Gemini 路径返回 **400 `PROTOCOL_MISMATCH`**——已知阻塞，不是回归。
+
 ## 4. P1 候选
 
 - 硅基流动 SiliconFlow 聚合 API；

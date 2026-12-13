@@ -39,6 +39,26 @@
 
 不能由一个协议可靠推导的字段保持为空，不用 0 冒充。保存供应商返回的脱敏 usage JSON，便于未来重新解析。
 
+### 3.1 Gemini `usageMetadata` 口径（ADR-0030）
+
+| Gemini 字段 | 规整后落库 | 口径 |
+|---|---|---|
+| `promptTokenCount` | `input_tokens` | **减去** `cachedContentTokenCount` 后写入：Gemini 的 prompt 计数**已含**缓存部分。 |
+| `cachedContentTokenCount` | `cache_read_input_tokens` | 按 `CACHE_READ` 维度计价。 |
+| `candidatesTokenCount` | `output_tokens`（与 thoughts 相加） | 见下一行。 |
+| `thoughtsTokenCount` | `output_tokens`（并入）+ `reasoning_tokens`（观测） | Google 按 output 价收 thinking，且 `candidatesTokenCount` 不含它；`reasoning_tokens` 只是 output 内的标记，**不是第二个计价维度**。 |
+| `toolUsePromptTokenCount` | 不映射 | 没有对应价格维度（ADR-0030 Q3）。 |
+| `totalTokenCount` | `total_tokens` | 只作完整性见证，不参与计价。 |
+| —（Gemini 无此维度） | `cache_creation_input_tokens = 0` | 缓存只读，不存在缓存创建计费。 |
+
+**双计陷阱（INPUT × CACHE_READ）**：`promptTokenCount` **包含** `cachedContentTokenCount`，两者是「整体与子集」而不是「相加」。若把 `promptTokenCount` 原值直接写进 `input_tokens`，同一批 token 会在 INPUT 与 CACHE_READ 两处各收一次钱。网关在 `SseUsageObserver.geminiUsage` 里先减后写，`input_tokens` 的语义始终是「未缓存输入」。官方 `totalTokenCount = prompt + candidates + toolUsePrompt + thoughts` 也印证了 thoughts 与 candidates 并列而不是包含关系。
+
+**thinking 只计一次**：`output_tokens` 已含 `thoughtsTokenCount`，计价侧只有 OUTPUT 一个维度读取它；`reasoning_tokens` 仅作观测，不参与任何乘法。
+
+**`cache_creation = 0` 与计价完整性**：Gemini 行没有 cache-creation 维度，该列是显式的 0。§6.2 的规则「某个维度没有 token 就不参与计价」同样覆盖 0：计价完整性判定只在计数**非 0** 时让维度参与，因此即使价目表没有 `CACHE_CREATION` 行，Gemini 行也**不会**被判成 `PARTIAL`；`price_cache_creation` 保持 NULL，`price_status` 仍为 `COMPLETE`。该行为由 `UsagePriceBackfillIntegrationTest#geminiZeroCacheCreationIsCompleteAndThinkingIsPricedOnce` 钉住。
+
+**模型与取价**：Gemini 的模型只来自 URL 路径（`/v1beta/models/{model}:generateContent`），`usage_event.model_id` 与 `price_snapshot.model_id` 都使用该值。token 维度的价目行必须精确匹配这个模型名（V83 禁止 token 维度使用 `'*'` 通配）；按次维度才允许产品级 `'*'` 行。
+
 ## 4. 数据权威等级
 
 每个 Token 与费用值记录来源：

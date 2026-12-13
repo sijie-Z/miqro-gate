@@ -13,8 +13,8 @@
 | `POST /v1/messages` | **Anthropic Messages** | `ProtocolFamily.ANTHROPIC_MESSAGES`（CC Switch 直连 Claude 系客户端） |
 | `POST /v1/responses` | **OpenAI Responses** | `ProtocolFamily.OPENAI_RESPONSES`（Codex 等） |
 | `POST /v1/chat/completions` | **OpenAI Chat Completions** | `ProtocolFamily.OPENAI_CHAT_COMPLETIONS`（广谱 OpenAI 风格客户端/上游） |
-| `POST /v1beta/models/{model}:generateContent` | **Google Gemini generateContent** | `ProtocolFamily.GEMINI_GENERATE_CONTENT`（ADR-0030 第 1 步已识别；第 2 步已实现 `usageMetadata` 用量提取；产品目录/鉴权/路由待第 3 步；定价待第 4 步；当前目录无 Google 产品，稳定返回 `400 PROTOCOL_MISMATCH`） |
-| `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` | **Google Gemini（流式）** | 同上；用量按累计值 overlay（后帧覆盖，绝不求和）；模型段由 `GeminiPath` 解析（仅 `v1beta`、模型限 128 字符 `[A-Za-z0-9._-]`） |
+| `POST /v1beta/models/{model}:generateContent` | **Google Gemini generateContent** | `ProtocolFamily.GEMINI_GENERATE_CONTENT`（ADR-0030 **四步代码全部完成**：协议族/路径、`usageMetadata` 用量提取、鉴权管道与路径模型、缓存键/定价/文档；签名目录尚无 Google 产品 → 生产仍稳定返回 `400 PROTOCOL_MISMATCH`，已知阻塞） |
+| `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` | **Google Gemini（流式）** | 同上（四步代码完成；目录条目待签名）；用量按累计值 overlay（后帧覆盖，绝不求和）；模型段由 `GeminiPath` 解析（仅 `v1beta`、模型限 128 字符 `[A-Za-z0-9._-]`） |
 
 - 单一 Virtual Key 同时可用任一路径；`/v1/models` 按 Key 权限返回允许模型（跨协议一致）。
 - 上游产品在 provider catalog 里按 `ProtocolFamily` 声明协议（seed 见
@@ -57,11 +57,7 @@
 - 红线：**不做跨协议转换**（`/v1/messages` → 上游 OpenAI Chat 之类）——这是 CC
   Switch 的职责；网关按 Key 所属产品直接寻址。
 - 已知开放项（记录待评估，不承诺实现）：
-  - Google Gemini `generateContent` 家族：**ADR-0030 已接受**。第 1 步（协议族、
-    路径识别、Google 错误信封）与第 2 步（`usageMetadata` 用量提取：prompt/
-    candidates/cached-read/thoughts/total 映射，流式累计值 overlay）已实现；
-    第 3–4 步（产品目录/鉴权/路由、缓存键/定价/矩阵行）未做。目录尚无 Google
-    产品，已识别路径当前稳定返回 `400 PROTOCOL_MISMATCH`。
+  - Google Gemini `generateContent` 家族：**ADR-0030 已接受，四步代码全部完成**（协议族/路径/错误信封；`usageMetadata` 用量提取；鉴权方案管道与路径模型；缓存键 family/整包回退、定价口径与端到端冒烟）。唯一未完成项是**签名目录条目**：目录尚无 Google 产品，且 Ed25519 私钥按设计不在仓库，因此真实部署对已识别路径仍稳定返回 `400 PROTOCOL_MISMATCH`（所有者需在提供私钥/轮换信任根/暂缓中选择）。
   - OpenAI Assistants/Realtime：与「工具正文/会话」边界待产品决策，默认不做。
   - MCP 作为协议面：MCP Server 管理/工具注册/ACL 已配置面化（F11/V25/V28）；
     MCP 经网关的**代理接线（F01）**后才成为完整协议面。

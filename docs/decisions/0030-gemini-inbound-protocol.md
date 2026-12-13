@@ -103,7 +103,7 @@ Google 的形状与既有两种都不同：
 - `promptTokenCount − cachedContentTokenCount` → `INPUT`（见 D6 表：不减会双计）
 - `candidatesTokenCount` → `OUTPUT`
 - `cachedContentTokenCount` → `CACHE_READ`
-- `thoughtsTokenCount` → `OUTPUT`（Q4 待实测确认）
+- `thoughtsTokenCount` → `OUTPUT`（Q4 已定：并入 `outputTokens` 按 output 价计一次，`reasoningTokens` 仅观测）
 - `toolUsePromptTokenCount` → 不单独计价（Q3）
 
 ## 3. 边界（本 ADR 明确不做）
@@ -116,16 +116,18 @@ Google 的形状与既有两种都不同：
 
 ## 4. 未决（实现前必须逐条定，不得默认）
 
-| # | 问题 | 影响 |
-|---|---|---|
-| Q1 | 协议族命名：`GEMINI_GENERATE_CONTENT` 还是 `GOOGLE_GENERATE_CONTENT` | 枚举、缓存键、文档 |
-| Q2 | 是否同时支持 `/v1/models/...`（Google 同时提供 v1 与 v1beta） | 路径匹配器 |
-| Q3 | `toolUsePromptTokenCount` 是否单独计价 | 定价维度 |
-| Q4 | `thoughtsTokenCount` 按 `OUTPUT` 还是单列维度 | 定价、报表口径 |
-| Q5 | Vertex AI 是否纳入、何时纳入 | 鉴权面、产品目录 |
-| Q6 | 模型白名单来源：产品目录的模型列表，还是允许路径任意值再由白名单拦 | 安全边界 |
+**结论（2026-12-13，四步实施收口）**：
 
-**Q6 的风险最高**：如果允许路径任意值，客户端可以拿一个不在目录里的模型名去请求上游。建议取「必须以产品目录声明的模型集合为准」——但这要求目录侧先有 Google 产品的模型清单。
+| # | 问题 | 结论 |
+|---|---|---|
+| Q1 | 协议族命名：`GEMINI_GENERATE_CONTENT` 还是 `GOOGLE_GENERATE_CONTENT` | 取 `GEMINI_GENERATE_CONTENT`，已实现（枚举、缓存键、文档一致）。 |
+| Q2 | 是否同时支持 `/v1/models/...`（Google 同时提供 v1 与 v1beta） | 首批只收 `v1beta`；`/v1/...` 形状仍返回 404 `unsupported_path`。`v1` 未纳入，属后续扩展。 |
+| Q3 | `toolUsePromptTokenCount` 是否单独计价 | **不单独计价**。`PriceDimension` 没有对应维度；该计数也未映射到观测列（第 2 步），本轮不新增维度。 |
+| Q4 | `thoughtsTokenCount` 按 `OUTPUT` 还是单列维度 | **按 `OUTPUT` 计价**。Gemini 的 `candidatesTokenCount` 不含 thoughts，而 Google 按 output 价收 thinking；`SseUsageObserver.geminiUsage` 把 thoughts 并入 `outputTokens`，`reasoningTokens` 只作观测标记，不参与计价。已由 `SseUsageObserverTest#geminiThinkingIsBilledAsOutput` 与 `UsagePriceBackfillIntegrationTest#geminiZeroCacheCreationIsCompleteAndThinkingIsPricedOnce` 钉住。 |
+| Q5 | Vertex AI 是否纳入、何时纳入 | 首批不纳入。Vertex 的 OAuth service account 与路径面是另一套边界，未在本 ADR 范围。 |
+| Q6 | 模型白名单来源：产品目录的模型列表，还是允许路径任意值再由白名单拦 | 路径模型必须通过 Key 的模型白名单（与 `/v1/models` 同源：Key 模型 ∩ grant 模型；`POLICY_ROUTED` 下再与策略 scope 相交），未通过返回 403 `model_not_allowed`。目录侧的 Google 模型清单仍待签名目录条目落地。 |
+
+**风险最高的 Q6 的落地状态**：路径里的任意模型名不能绕过白名单，但「产品目录声明的模型集合」这一层仍依赖尚不存在的 Google 目录条目（见 §6 第 3 步阻塞）。
 
 ## 5. 后果
 
@@ -137,11 +139,16 @@ Google 的形状与既有两种都不同：
 
 ## 6. 实施顺序
 
-1. `ProtocolFamily` + 路径匹配器 + 错误信封（含既有三条路径的回归）。
-2. 用量提取 + 契约测试（mock 上游，fixture 对齐官方文档）。
+1. `ProtocolFamily` + 路径匹配器 + 错误信封（含既有三条路径的回归）。**已完成**。
+2. 用量提取 + 契约测试（mock 上游，fixture 对齐官方文档）。**已完成**。
 3. 产品目录 + 鉴权头 + 路由（含 D3 的协议校验联动）。
    - **已完成（可做部分，`feat/gemini-auth-plumbing`）**：目录 schema 可选 `authScheme`（缺省仍 bearer）；`CatalogSeedService` 在插入时透传该值（`ON CONFLICT` 仍只更新 `implementation_status`，不覆盖 `auth_scheme`）；`JdbcCredentialInjector` 支持 `header` 类型并保留未知类型的 bearer 回退（WARN 写明请求会以错误鉴权头发出）；Gemini 路径的 `modelName` 取自路径（既有三条 `/v1/**` 路径仍取 body）；夹具产品的端到端测试覆盖上游头/路径/查询串与 `usage_event.model_id`。
    - **待签名目录阻塞（未完成）**：正式可用还要求 `provider-catalog.json` 出现声明 `GEMINI_GENERATE_CONTENT` 的 Google 产品并重新签名。Ed25519 私钥按设计不在仓库（`provider-catalog.md` §7.1），目录条目与签名只能由发布者完成。所有者的三条可选路径：提供私钥 / 轮换信任根 / 暂缓。在此之前，部署实例对已识别的 Gemini 路径返回 **400 `PROTOCOL_MISMATCH`**（已知、已登记，不是回归）。
-4. 缓存键 / 定价 / 文档 / `docs/protocol-agents.md` 矩阵行。
+4. 缓存键 / 定价 / 文档 / `docs/protocol-agents.md` 矩阵行。**已完成（2026-12-13，`feat/gemini-pricing-docs`）**：
+   - 缓存键：`CacheKeyFactory` 的 canonical 串含 `family=GEMINI_GENERATE_CONTENT`；Gemini 的 `contents/parts` 对 scope 提取器不可见，回退整包 body（D9）。由 `CacheKeyFactoryTest.GeminiGenerateContent` 钉住（family 维度、整包回退、canonical 串确含该 token）。
+   - 定价：`thoughtsTokenCount` 已并入 `outputTokens`，只按 OUTPUT 乘一次；`reasoningTokens` 不是计价维度。`cache_creation_input_tokens` 是显式 0，计价完整性只在计数非 0 时让维度参与，因此没有 `CACHE_CREATION` 价目也不会把 Gemini 行判成 `PARTIAL`。由 `UsagePriceBackfillIntegrationTest#geminiZeroCacheCreationIsCompleteAndThinkingIsPricedOnce` 与 `#priceLookupIsScopedToTheRowsModelId` 钉住（真实 PostgreSQL）。
+   - 冒烟：`GeminiAuthIntegrationTest#geminiUsageLandsWithNormalizedTokens` 从 Gemini 请求进来到 `usage_event` 落库，断言路径模型与归一化 token（未缓存 input、cache read、0 cache creation、thoughts 在 output 内）以及只按 INPUT/OUTPUT/CACHE_READ 计算的成本基数。
+   - 文档：`usage-accounting.md` §3.1（口径表与双计陷阱）、`provider-catalog.md` §3.9（Google 产品状态）、`protocol-agents.md` 矩阵行与 §4 已同步。
+   - **红证**：把 `geminiUsage` 的 `inputTokens` 临时改回 `promptTokenCount` → 冒烟用例失败（`expected: 70L but was: 100L`）；恢复后全类 6/6 绿。
 
-每一步独立可验证；任一步不通过不进入下一步。
+**四步状态**：代码侧四步全部完成并可独立验证；生产可用仍只差第 3 步的签名目录条目（Ed25519 私钥不在仓库）。
