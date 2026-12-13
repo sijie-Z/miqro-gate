@@ -28,25 +28,25 @@ import java.util.Set;
  * never replay into a buffered JSON request, or vice versa — #444),
  * {@code family} is the wire protocol family of the endpoint that received the
  * request ({@code OPENAI_CHAT_COMPLETIONS} / {@code ANTHROPIC_MESSAGES} /
- * {@code OPENAI_RESPONSES}) — one and the same body sent to two endpoints
- * yields two different response shapes, so a family-blind key replays a chat
- * answer into a messages client — #444's argument one level up (#1236),
- * {@code gen} is a fingerprint of the output-shaping generation parameters
- * present in the body (temperature / top_p / top_k / token budgets / stop
- * sequences / penalties / logprobs / reasoning effort / thinking budget / … —
- * chat bodies keep only the conversation scope below, so these must be an
- * explicit key dimension or two requests that differ only in sampling
- * configuration would share one entry — see {@link #GENERATION_FIELDS} for the
- * exact list and why every protocol's spelling of a knob has to be listed,
- * nested object spellings such as the Responses {@code text} /
- * {@code reasoning} included), and {@code scope} is the <em>semantic scope</em>
- * of the conversation: the system prompt plus the <b>last user message</b>
- * (aligned with Tencent's "latest user message" and Higress's GJSON content
- * extraction — see docs/ai-gateway-comparison.md). The system part covers chat
- * {@code system} messages, the Anthropic top-level {@code system} field, and
- * the OpenAI Responses {@code instructions} field; earlier conversation turns
- * do not change the key, so a repeated question inside different histories
- * still hits the cache.
+ * {@code OPENAI_RESPONSES} / {@code GEMINI_GENERATE_CONTENT}) — one and the
+ * same body sent to two endpoints yields two different response shapes, so a
+ * family-blind key replays a chat answer into a messages client — #444's
+ * argument one level up (#1236), {@code gen} is a fingerprint of the
+ * output-shaping generation parameters present in the body (temperature / top_p
+ * / top_k / token budgets / stop sequences / penalties / logprobs / reasoning
+ * effort / thinking budget / … — chat bodies keep only the conversation scope
+ * below, so these must be an explicit key dimension or two requests that differ
+ * only in sampling configuration would share one entry — see
+ * {@link #GENERATION_FIELDS} for the exact list and why every protocol's
+ * spelling of a knob has to be listed, nested object spellings such as the
+ * Responses {@code text} / {@code reasoning} included), and {@code scope} is
+ * the <em>semantic scope</em> of the conversation: the system prompt plus the
+ * <b>last user message</b> (aligned with Tencent's "latest user message" and
+ * Higress's GJSON content extraction — see docs/ai-gateway-comparison.md). The
+ * system part covers chat {@code system} messages, the Anthropic top-level
+ * {@code system} field, and the OpenAI Responses {@code instructions} field;
+ * earlier conversation turns do not change the key, so a repeated question
+ * inside different histories still hits the cache.
  * </p>
  *
  * <p>
