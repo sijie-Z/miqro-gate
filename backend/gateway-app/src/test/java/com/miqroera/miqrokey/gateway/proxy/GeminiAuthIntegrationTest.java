@@ -272,7 +272,8 @@ class GeminiAuthIntegrationTest {
         java.math.BigDecimal billable = java.math.BigDecimal.valueOf((Long) row.get("input_tokens"))
                 .multiply(INPUT_PRICE)
                 .add(java.math.BigDecimal.valueOf((Long) row.get("output_tokens")).multiply(OUTPUT_PRICE))
-                .add(java.math.BigDecimal.valueOf((Long) row.get("cache_read_input_tokens")).multiply(CACHE_READ_PRICE));
+                .add(java.math.BigDecimal.valueOf((Long) row.get("cache_read_input_tokens"))
+                        .multiply(CACHE_READ_PRICE));
         assertThat(billable).as("70 x 1.00 + 55 x 4.00 + 30 x 0.10").isEqualByComparingTo("293.00");
         assertThat(billable.divide(PER_MILLION)).isEqualByComparingTo("0.000293");
     }

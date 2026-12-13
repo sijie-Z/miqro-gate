@@ -273,11 +273,11 @@ class CacheKeyFactoryTest {
     }
 
     /**
-     * Gemini {@code generateContent} (ADR-0030 D1/D9): the protocol family is a
-     * key dimension, and the request's {@code contents[].parts[]} shape is opaque
-     * to the chat-scope extractor, so the key falls back to the whole normalized
-     * body. The fallback is the safe direction — it can cost a hit, never replay
-     * an answer across two different conversations.
+     * Gemini {@code generateContent} (ADR-0030 D1/D9): the protocol family is a key
+     * dimension, and the request's {@code contents[].parts[]} shape is opaque to
+     * the chat-scope extractor, so the key falls back to the whole normalized body.
+     * The fallback is the safe direction — it can cost a hit, never replay an
+     * answer across two different conversations.
      */
     @Nested
     @DisplayName("Gemini generateContent (ADR-0030 D1/D9)")
@@ -325,8 +325,8 @@ class CacheKeyFactoryTest {
             // The key is a digest, so the only way to observe the canonical string is
             // to rebuild it. The duplication is deliberate: this pins the family
             // token itself, not merely "two families produce different digests".
-            String canonical = ctx.tenantId() + "|" + ctx.projectId() + "|" + ctx.key().keyId() + "|"
-                    + ctx.productId() + "|" + ctx.binding().credentialId() + "|" + MODEL + "|" + ctx.key().purpose()
+            String canonical = ctx.tenantId() + "|" + ctx.projectId() + "|" + ctx.key().keyId() + "|" + ctx.productId()
+                    + "|" + ctx.binding().credentialId() + "|" + MODEL + "|" + ctx.key().purpose()
                     + "|stream=0|family=GEMINI_GENERATE_CONTENT||" + factory.normalize(body);
             assertThat(key.hex()).isEqualTo(sha256Hex(canonical));
         }
