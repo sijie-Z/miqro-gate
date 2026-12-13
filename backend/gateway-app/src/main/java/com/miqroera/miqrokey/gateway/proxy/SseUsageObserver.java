@@ -457,11 +457,14 @@ public final class SseUsageObserver {
      * D6).
      *
      * <p>
-     * {@code thoughtsTokenCount} is mapped to reasoning, never folded into output:
-     * Gemini's {@code candidatesTokenCount} already excludes thoughts, so adding
-     * them would double-count every thinking token. {@code toolUsePromptTokenCount}
-     * has no corresponding dimension yet and is deliberately not mapped (ADR-0030
-     * Q3); {@code totalTokenCount} is kept verbatim as the completeness witness.
+     * {@code thoughtsTokenCount} is folded into output <b>and</b> kept as the
+     * reasoning marker: Gemini's {@code candidatesTokenCount} excludes thoughts
+     * while Google bills them at the output rate, so charging candidates alone
+     * would under-bill. {@code reasoningTokens} is observation only — the shared
+     * pricing model has no separate reasoning dimension. {@code
+     * toolUsePromptTokenCount} has no corresponding dimension and is deliberately
+     * not mapped (ADR-0030 Q3); {@code totalTokenCount} is kept verbatim as the
+     * completeness witness.
      * </p>
      *
      * <p>
