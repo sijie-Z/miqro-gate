@@ -7,7 +7,7 @@
 - **验证（真实输出）**：`CacheKeyFactoryTest` + `SseUsageObserverTest` 78/78（新增 3 条 Gemini 缓存键用例）；`GeminiAuthIntegrationTest` 6/6（真实 PostgreSQL 17.12 / Testcontainers，87 个迁移；新增 1 条 usage 冒烟）；`UsagePriceBackfillIntegrationTest` 36/36（新增 2 条定价用例）。日志 `.scratch/logs/gemini-step4-*.log`；`spotless:check`（gateway-app、control-plane-app）BUILD SUCCESS。
 - **红证**：把 `geminiUsage` 的 `inputTokens` 临时改回原始 `promptTokenCount` → `GeminiAuthIntegrationTest#geminiUsageLandsWithNormalizedTokens` 失败（`expected: 70L but was: 100L`）；恢复后全类 6/6 绿（`.scratch/logs/gemini-step4-red-proof.log` / `...-e2e-restored.log`）。
 - **已知阻塞（不变）**：签名目录没有声明 `GEMINI_GENERATE_CONTENT` 的 Google 产品，Ed25519 私钥按设计不在仓库（`provider-catalog.md` §7.1/§7.2）。生产对已识别 Gemini 路径仍返回 400 `PROTOCOL_MISMATCH`；需所有者提供私钥/轮换信任根/暂缓。真实供应商 Key 契约测试仍 `WAITING_FOR_CREDENTIAL`。
-- **评审**：内部对抗评审（全新上下文 subagent）首轮 **REQUEST CHANGES、1 blocker**（progress 未收口 + 第 2 步历史表述与 Q4 矛盾），已在本条与第 2 步注记中修复；复审结论见 `.scratch/reports/gemini-step4-review.md`；实现报告 `.scratch/reports/gemini-step4-report.md`。
+- **评审**：内部对抗评审两轮（均为全新上下文 subagent）。首轮 **REQUEST CHANGES、1 blocker**（progress 未收口 + 第 2 步历史表述与 Q4 矛盾），已修复；复审 **APPROVE WITH MINORS、0 blocker、5/5 核对 PASS**（`totalTokenCount` 旧措辞 minor 已一并收口）。报告 `.scratch/reports/gemini-step4-review.md`；实现报告 `.scratch/reports/gemini-step4-report.md`。
 - **未做**：push/PR；签名目录；Vertex AI；`v1` 路径；未改 Flyway migration；未记录任何 prompt/响应正文。
 
 ## 会话交接点 2026-12-10（Gemini 第 3 步可做部分：鉴权方案管道 + 模型从路径取）

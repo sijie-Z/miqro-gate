@@ -48,7 +48,7 @@
 | `candidatesTokenCount` | `output_tokens`（与 thoughts 相加） | 见下一行。 |
 | `thoughtsTokenCount` | `output_tokens`（并入）+ `reasoning_tokens`（观测） | Google 按 output 价收 thinking，且 `candidatesTokenCount` 不含它；`reasoning_tokens` 只是 output 内的标记，**不是第二个计价维度**。 |
 | `toolUsePromptTokenCount` | 不映射 | 没有对应价格维度（ADR-0030 Q3）。 |
-| `totalTokenCount` | `total_tokens` | 只作完整性见证，不参与计价。 |
+| `totalTokenCount` | `total_tokens` | 原样落库作完整性见证，不参与计价；当前不做分项比对。 |
 | —（Gemini 无此维度） | `cache_creation_input_tokens = 0` | 缓存只读，不存在缓存创建计费。 |
 
 **双计陷阱（INPUT × CACHE_READ）**：`promptTokenCount` **包含** `cachedContentTokenCount`，两者是「整体与子集」而不是「相加」。若把 `promptTokenCount` 原值直接写进 `input_tokens`，同一批 token 会在 INPUT 与 CACHE_READ 两处各收一次钱。网关在 `SseUsageObserver.geminiUsage` 里先减后写，`input_tokens` 的语义始终是「未缓存输入」。官方 `totalTokenCount = prompt + candidates + toolUsePrompt + thoughts` 也印证了 thoughts 与 candidates 并列而不是包含关系。

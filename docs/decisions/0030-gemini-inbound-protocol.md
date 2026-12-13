@@ -70,7 +70,7 @@ Gemini API 使用 `x-goog-api-key` 头（官方 curl 示例；已核实）。凭
 | `cachedContentTokenCount` | `cacheReadInputTokens` | 按 `CACHE_READ` 维度计价 |
 | `thoughtsTokenCount` | `reasoningTokens`，**并计入 output** | 官方 `totalTokenCount = prompt + candidates + toolUsePrompt + thoughts`，两者**并列不相交**；Google 按 output 价收 thinking。我们只按 `outputTokens` 计价、`reasoningTokens` 仅作观测列，所以必须把 thoughts 并进 output，否则**漏收**。与 Anthropic/OpenAI「reasoning ⊆ output」的口径一致。 |
 | `toolUsePromptTokenCount` | 不映射 | 未落库；无对应价格维度（Q3） |
-| `totalTokenCount` | 完整性见证 | 与分项之和比对；不一致时不改事实，只标记 |
+| `totalTokenCount` | 完整性见证 | 原样落库；当前不参与计价，也不做分项比对（若需交叉校验再实现） |
 
 **完整性规则沿用既有口径**：分项齐全才写总价；`totalTokenCount` 只用于交叉校验。
 
