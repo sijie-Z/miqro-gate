@@ -29,6 +29,64 @@ class CatalogManifestValidatorTest {
     }
 
     @Test
+    @DisplayName("authScheme is optional and defaults to the historical bearer scheme")
+    void authSchemeDefaultsToBearer() throws Exception {
+        var definitions = validator.validate(TestCatalogSigner.validManifest().getBytes(StandardCharsets.UTF_8));
+
+        assertThat(definitions.get(0).authScheme()).isEqualTo("{\"type\":\"bearer\"}");
+    }
+
+    @Test
+    @DisplayName("an explicit header authScheme is accepted and canonicalised")
+    void headerAuthSchemeAccepted() throws Exception {
+        String manifest = withAuthScheme("{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
+
+        var definitions = validator.validate(manifest.getBytes(StandardCharsets.UTF_8));
+
+        assertThat(definitions.get(0).authScheme()).isEqualTo("{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
+    }
+
+    @Test
+    @DisplayName("an unknown authScheme type is rejected, not silently defaulted at parse time")
+    void unknownAuthSchemeTypeRejected() {
+        String manifest = withAuthScheme("{\"type\":\"oauth2\"}");
+
+        assertThatThrownBy(() -> validator.validate(manifest.getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(CatalogManifestException.class).hasMessageContaining("authScheme.type")
+                .hasMessageContaining("oauth2");
+    }
+
+    @Test
+    @DisplayName("authScheme.type=header requires a valid header name")
+    void headerTypeRequiresHeaderName() {
+        String missing = withAuthScheme("{\"type\":\"header\"}");
+        assertThatThrownBy(() -> validator.validate(missing.getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(CatalogManifestException.class).hasMessageContaining("authScheme.header")
+                .hasMessageContaining("required");
+
+        String invalid = withAuthScheme("{\"type\":\"header\",\"header\":\"x goog\"}");
+        assertThatThrownBy(() -> validator.validate(invalid.getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(CatalogManifestException.class).hasMessageContaining("authScheme.header")
+                .hasMessageContaining("RFC 7230");
+    }
+
+    @Test
+    @DisplayName("authScheme rejects unknown sub-fields like every other catalog object")
+    void unknownAuthSchemeFieldRejected() {
+        String manifest = withAuthScheme("{\"type\":\"bearer\",\"url\":\"https://evil.example\"}");
+
+        assertThatThrownBy(() -> validator.validate(manifest.getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(CatalogManifestException.class).hasMessageContaining("authScheme")
+                .hasMessageContaining("unknown field 'url'");
+    }
+
+    /** Inserts an authScheme property into the one-product fixture manifest. */
+    private static String withAuthScheme(String json) {
+        return TestCatalogSigner.validManifest().replace("\"status\": \"DOCUMENTED\"",
+                "\"status\": \"DOCUMENTED\",\n      \"authScheme\": " + json);
+    }
+
+    @Test
     @DisplayName("unknown top-level fields are rejected")
     void unknownTopLevelFieldRejected() {
         String manifest = TestCatalogSigner.validManifest().replace("\"version\": 1",

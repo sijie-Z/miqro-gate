@@ -20,6 +20,31 @@ class ProviderProductDefinitionTest {
     }
 
     @Test
+    @DisplayName("authScheme defaults to bearer for the legacy constructor and is preserved when declared")
+    void authSchemeDefaultsAndOverrides() {
+        assertThat(valid().authScheme()).isEqualTo(ProviderProductDefinition.DEFAULT_AUTH_SCHEME)
+                .isEqualTo("{\"type\":\"bearer\"}");
+
+        var header = new ProviderProductDefinition("google-ai-studio-payg", "google", "Google AI Studio",
+                "google-ai-studio-payg", Set.of(ProtocolFamily.GEMINI_GENERATE_CONTENT),
+                URI.create("https://generativelanguage.googleapis.com"), CredentialKind.API_KEY,
+                Set.of(SubscriptionKind.PAYG), ModelCatalogMode.OFFICIAL_API, AdapterStatus.DOCUMENTED,
+                "{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
+        assertThat(header.authScheme()).isEqualTo("{\"type\":\"header\",\"header\":\"x-goog-api-key\"}");
+    }
+
+    @Test
+    @DisplayName("blank authScheme falls back to the bearer default")
+    void blankAuthSchemeFallsBack() {
+        var definition = new ProviderProductDefinition("deepseek-payg-api", "deepseek", "DeepSeek", "deepseek-payg-api",
+                Set.of(ProtocolFamily.OPENAI_COMPATIBLE), URI.create("https://api.deepseek.com"),
+                CredentialKind.API_KEY, Set.of(SubscriptionKind.PAYG), ModelCatalogMode.OFFICIAL_API,
+                AdapterStatus.DOCUMENTED, "  ");
+
+        assertThat(definition.authScheme()).isEqualTo(ProviderProductDefinition.DEFAULT_AUTH_SCHEME);
+    }
+
+    @Test
     @DisplayName("valid definition constructs and normalizes collections to immutable copies")
     void validDefinition() {
         var protocols = new java.util.HashSet<ProtocolFamily>();

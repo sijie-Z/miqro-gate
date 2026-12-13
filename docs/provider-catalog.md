@@ -329,6 +329,31 @@ Coding Plan 和 Token Plan 个人版均有专属 Key 与 OpenAI/Anthropic 兼容
 
 目录是纯数据：schema 拒绝所有未知字段（含 `class`/`code` 等可执行字段），适配器解析只按 `adapterId` 查编译期注册表（`BuiltInAdapterRegistry`），被篡改或远程目录不可能加载代码。Base URL 为 `DOCUMENTED` 设计值，正式确认以 G3.x 真实凭证契约测试为准。
 
+### 7.2 产品鉴权方案 `authScheme`（可选）
+
+目录产品可声明可选对象 `authScheme`，描述网关把上游凭证放入哪个请求头：
+
+| 字段 | 必填 | 含义 |
+|---|---|---|
+| `type` | 是 | `bearer`、`raw` 或 `header` |
+| `header` | `type=header` 时必填 | 目标 HTTP 头名（RFC 7230 token，如 `x-goog-api-key`） |
+
+```json
+{"type":"bearer"}                                  // 缺省行为：Authorization: Bearer <secret>
+{"type":"raw","header":"x-api-key"}                // 自定义头，secret 原样
+{"type":"header","header":"x-goog-api-key"}        // Google AI Studio 的 API key 头
+```
+
+- **缺省零变化**：条目不带 `authScheme` 时解析为 `{"type":"bearer"}`，与既有目录和既有部署逐字节一致；未知类型、未知子字段、非法头名在加载时被严格 schema 拒绝。
+- **种子只插入、不覆盖**：`CatalogSeedService` 把声明值写入 `provider_products.auth_scheme`，但既有 `ON CONFLICT (provider_id, product_code)` 仍只更新 `implementation_status`。已有产品的鉴权方案不会在启动时被目录静默改写（那会影响所有存量凭证的呈现方式）；新增产品走 INSERT 并获得声明值。修改既有产品的方案需要显式 migration/运维操作。
+- **运行时**：路由快照从 `provider_products.auth_scheme` 读取原样 jsonb 文本，`JdbcCredentialInjector` 据此决定头名与值前缀。未知类型仍回退 bearer 语义以兼容旧数据，但会打 WARN：secret 会带 `Bearer ` 前缀放进配置的头（缺省 `authorization`），通常会被期望其他鉴权方案的供应商拒绝。
+
+**签名边界（关键事实与影响）**：`provider-catalog.json` 受 Ed25519 签名保护，而**签名私钥按设计不在本仓库**（只存在于发布者安全环境，见 §7.1）。因此：
+
+- 任何新增产品（包括声明 `GEMINI_GENERATE_CONTENT` 的 Google 产品）或修改 `authScheme`，都不能由代码实施者在本仓库直接完成——改了 JSON 就验签失败，网关/控制面启动即 `CatalogLoadException`。
+- 目录下一版必须由发布者（持有私钥者）修改 JSON 并重签，然后把 `.json` 与 `.sig` 一起发布。所有者需在三条路径中决定：提供私钥、轮换信任根，或暂缓该产品。
+- 在此之前，代码侧只能做到「管线就绪 + 夹具验证」；真实部署仍会因目录中没有 Google 产品而在已识别的 Gemini 路径上返回 **400 `PROTOCOL_MISMATCH`**。这是已知阻塞（见 `progress.md` 与 ADR-0030 §6），不是半成品事故。
+
 ## 8. 供应商适配器验收模板
 
 每个 ProviderProduct 必须完成：

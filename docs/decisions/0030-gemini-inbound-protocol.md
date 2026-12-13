@@ -140,6 +140,8 @@ Google 的形状与既有两种都不同：
 1. `ProtocolFamily` + 路径匹配器 + 错误信封（含既有三条路径的回归）。
 2. 用量提取 + 契约测试（mock 上游，fixture 对齐官方文档）。
 3. 产品目录 + 鉴权头 + 路由（含 D3 的协议校验联动）。
+   - **已完成（可做部分，`feat/gemini-auth-plumbing`）**：目录 schema 可选 `authScheme`（缺省仍 bearer）；`CatalogSeedService` 在插入时透传该值（`ON CONFLICT` 仍只更新 `implementation_status`，不覆盖 `auth_scheme`）；`JdbcCredentialInjector` 支持 `header` 类型并保留未知类型的 bearer 回退（WARN 写明请求会以错误鉴权头发出）；Gemini 路径的 `modelName` 取自路径（既有三条 `/v1/**` 路径仍取 body）；夹具产品的端到端测试覆盖上游头/路径/查询串与 `usage_event.model_id`。
+   - **待签名目录阻塞（未完成）**：正式可用还要求 `provider-catalog.json` 出现声明 `GEMINI_GENERATE_CONTENT` 的 Google 产品并重新签名。Ed25519 私钥按设计不在仓库（`provider-catalog.md` §7.1），目录条目与签名只能由发布者完成。所有者的三条可选路径：提供私钥 / 轮换信任根 / 暂缓。在此之前，部署实例对已识别的 Gemini 路径返回 **400 `PROTOCOL_MISMATCH`**（已知、已登记，不是回归）。
 4. 缓存键 / 定价 / 文档 / `docs/protocol-agents.md` 矩阵行。
 
 每一步独立可验证；任一步不通过不进入下一步。

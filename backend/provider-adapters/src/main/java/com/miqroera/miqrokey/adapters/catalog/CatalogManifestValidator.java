@@ -42,7 +42,13 @@ public final class CatalogManifestValidator {
     private static final Pattern SLUG = Pattern.compile("[a-z0-9][a-z0-9-]*");
     private static final Set<String> TOP_LEVEL_FIELDS = Set.of("version", "products");
     private static final Set<String> PRODUCT_FIELDS = Set.of("id", "vendor", "displayName", "adapterId", "protocols",
-            "baseUrlTemplate", "credentialKind", "subscriptionKinds", "modelCatalogMode", "status");
+            "baseUrlTemplate", "credentialKind", "subscriptionKinds", "modelCatalogMode", "status", "authScheme");
+    private static final Set<String> AUTH_SCHEME_FIELDS = Set.of("type", "header");
+    private static final Set<String> AUTH_SCHEME_TYPES = Set.of("bearer", "raw", "header");
+    /**
+     * RFC 7230 field-name token; the header name is copied verbatim into a request.
+     */
+    private static final Pattern HTTP_HEADER_TOKEN = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
 
     private final ObjectMapper objectMapper;
 
@@ -122,6 +128,7 @@ public final class CatalogManifestValidator {
                 errors);
         AdapterStatus status = requireEnum(product, "status", AdapterStatus.class, loc, errors);
         URI baseUrlTemplate = requireHttpsUri(product, "baseUrlTemplate", loc, errors);
+        String authScheme = parseAuthScheme(product.get("authScheme"), loc, errors);
 
         // The record's compact constructor is the final gate; it re-checks the
         // invariants so validation stays in one authoritative place. Its
@@ -132,11 +139,63 @@ public final class CatalogManifestValidator {
                 && modelCatalogMode != null && status != null) {
             try {
                 definitions.add(new ProviderProductDefinition(id, vendor, displayName, adapterId, protocols,
-                        baseUrlTemplate, credentialKind, subscriptionKinds, modelCatalogMode, status));
+                        baseUrlTemplate, credentialKind, subscriptionKinds, modelCatalogMode, status, authScheme));
             } catch (IllegalArgumentException e) {
                 errors.add(loc + ": " + e.getMessage());
             }
         }
+    }
+
+    /**
+     * Validates the optional {@code authScheme} object and returns its canonical
+     * JSON text. Absent (or explicit {@code null}) keeps the historical bearer
+     * default, so every pre-existing signed manifest behaves exactly as before.
+     * Only the shape is checked here; the injector interprets the type.
+     */
+    private static String parseAuthScheme(JsonNode value, String loc, List<String> errors) {
+        if (value == null || value.isNull()) {
+            return ProviderProductDefinition.DEFAULT_AUTH_SCHEME;
+        }
+        String authLoc = loc + ".authScheme";
+        if (!value.isObject()) {
+            errors.add(authLoc + ": must be a JSON object");
+            return ProviderProductDefinition.DEFAULT_AUTH_SCHEME;
+        }
+        rejectUnknownFields(value, AUTH_SCHEME_FIELDS, authLoc, errors);
+
+        JsonNode typeNode = value.get("type");
+        String type = null;
+        if (typeNode == null || !typeNode.isTextual() || typeNode.asText().isBlank()) {
+            errors.add(authLoc + ".type: required");
+        } else if (!AUTH_SCHEME_TYPES.contains(typeNode.asText())) {
+            errors.add(authLoc + ".type: unknown value '" + typeNode.asText() + "', expected one of "
+                    + new java.util.TreeSet<>(AUTH_SCHEME_TYPES));
+        } else {
+            type = typeNode.asText();
+        }
+
+        JsonNode headerNode = value.get("header");
+        String header = null;
+        if (headerNode != null && !headerNode.isNull()) {
+            if (!headerNode.isTextual() || headerNode.asText().isBlank()) {
+                errors.add(authLoc + ".header: must be a non-blank HTTP header name");
+            } else if (!HTTP_HEADER_TOKEN.matcher(headerNode.asText()).matches()) {
+                errors.add(authLoc + ".header: is not a valid HTTP header name (RFC 7230 token)");
+            } else {
+                header = headerNode.asText();
+            }
+        }
+        if ("header".equals(type) && header == null) {
+            errors.add(authLoc + ".header: required when authScheme.type is 'header'");
+        }
+        if (type == null) {
+            return ProviderProductDefinition.DEFAULT_AUTH_SCHEME;
+        }
+        // type is from the allow-list and header matched the token pattern, so
+        // neither can contain JSON metacharacters; a plain concatenation is safe.
+        return header == null
+                ? "{\"type\":\"" + type + "\"}"
+                : "{\"type\":\"" + type + "\",\"header\":\"" + header + "\"}";
     }
 
     private static void rejectUnknownFields(JsonNode node, Set<String> allowed, String loc, List<String> errors) {

@@ -76,7 +76,7 @@ public final class JdbcCredentialInjector implements CredentialInjector {
                 byte[] secret = crypto.decrypt(encrypted, ctx.tenantId(), ctx.binding().credentialId());
                 try {
                     String value = switch (scheme.type()) {
-                        case "raw" -> new String(secret, StandardCharsets.UTF_8);
+                        case "raw", "header" -> new String(secret, StandardCharsets.UTF_8);
                         default -> "Bearer " + new String(secret, StandardCharsets.UTF_8);
                     };
                     return new InjectedCredential(credential.baseUrl(), scheme.header(), value);
@@ -89,10 +89,16 @@ public final class JdbcCredentialInjector implements CredentialInjector {
 
     /**
      * Parses the product's {@code auth_scheme} jsonb, e.g.
-     * {@code {"type":"bearer","header":"authorization"}} or
-     * {@code {"type":"raw","header":"x-api-key"}}. Unknown types default to bearer;
-     * missing headers default to {@code authorization} (bearer) or
-     * {@code x-api-key} (raw).
+     * {@code {"type":"bearer","header":"authorization"}},
+     * {@code {"type":"raw","header":"x-api-key"}} or
+     * {@code {"type":"header","header":"x-goog-api-key"}}. Types {@code bearer} and
+     * {@code raw} apply the historical prefix rules; {@code header} sends the
+     * secret verbatim in the named header. Unknown types fall back to bearer for
+     * backward compatibility, but that fallback sends
+     * {@code Authorization: Bearer <secret>} where the product expected another
+     * header, so the request will normally be rejected upstream; the WARN says so.
+     * Missing headers default to {@code authorization} (bearer) or
+     * {@code x-api-key} (raw/header).
      */
     private AuthScheme parseAuthScheme(String authSchemeJson) {
         if (authSchemeJson == null || authSchemeJson.isBlank()) {
@@ -101,13 +107,22 @@ public final class JdbcCredentialInjector implements CredentialInjector {
         try {
             JsonNode node = objectMapper.readTree(authSchemeJson);
             String type = node.path("type").asText("bearer");
-            if (!"bearer".equals(type) && !"raw".equals(type)) {
-                log.warn("Unknown auth_scheme type '{}'; falling back to bearer", type);
+            String header = node.path("header").asText(null);
+            boolean known = "bearer".equals(type) || "raw".equals(type) || "header".equals(type);
+            if (!known) {
+                String effectiveHeader = header == null || header.isBlank() ? "authorization" : header;
+                log.warn(
+                        "Unknown auth_scheme type '{}'; falling back to bearer semantics. "
+                                + "The secret will be sent with a Bearer prefix in header '{}' instead of the scheme "
+                                + "this product expects, so the request will most likely be rejected by the provider.",
+                        type, effectiveHeader);
                 type = "bearer";
             }
-            String header = node.path("header").asText(null);
             if (header == null || header.isBlank()) {
-                header = "raw".equals(type) ? "x-api-key" : "authorization";
+                if ("header".equals(type)) {
+                    log.warn("auth_scheme type 'header' has no header name; falling back to x-api-key");
+                }
+                header = "raw".equals(type) || "header".equals(type) ? "x-api-key" : "authorization";
             }
             return new AuthScheme(type, header);
         } catch (Exception e) {

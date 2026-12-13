@@ -476,7 +476,7 @@ public final class GatewayTestKeys {
     public record KeyFixture(String presented, String publicKeyId, byte[] rawSecret, byte[] digest, UUID keyId,
             String projectTag, UUID projectId, UUID productId, UUID credentialId, Set<String> models, UUID grantId,
             String productCode, Set<String> grantModels, Set<String> upstreamModels, UUID userId, UUID providerId,
-            String cacheInjectionPolicy) {
+            String cacheInjectionPolicy, String authScheme) {
 
         /**
          * Happy-path fixture: all authorization layers allow {@code models}.
@@ -494,7 +494,7 @@ public final class GatewayTestKeys {
                 return new KeyFixture(presented, material.publicKeyId(), material.rawSecret(), material.digest(),
                         UUID.randomUUID(), projectTag, projectId, productId, credentialId, Set.copyOf(models),
                         UUID.randomUUID(), productCode, Set.copyOf(grantModels), Set.copyOf(upstreamModels),
-                        UUID.randomUUID(), UUID.randomUUID(), "OFF");
+                        UUID.randomUUID(), UUID.randomUUID(), "OFF", AUTH_SCHEME);
             } finally {
                 material.destroy();
             }
@@ -503,8 +503,27 @@ public final class GatewayTestKeys {
         /** Same key fixture with the ADR-0023 per-key breakpoint switch set. */
         public KeyFixture withCacheInjectionPolicy(String policy) {
             return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId,
+                    credentialId, models, grantId, productCode, grantModels, upstreamModels, userId, providerId, policy,
+                    authScheme);
+        }
+
+        /**
+         * Same key material with every model-authorization layer (key, grant and
+         * upstream catalog) aligned to {@code models} — the happy-path shape used by
+         * protocol contract tests.
+         */
+        public KeyFixture withModels(Set<String> models) {
+            Set<String> copy = Set.copyOf(models);
+            return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId,
+                    credentialId, copy, grantId, productCode, copy, copy, userId, providerId, cacheInjectionPolicy,
+                    authScheme);
+        }
+
+        /** Same key material with a different product auth scheme (jsonb text). */
+        public KeyFixture withAuthScheme(String scheme) {
+            return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId,
                     credentialId, models, grantId, productCode, grantModels, upstreamModels, userId, providerId,
-                    policy);
+                    cacheInjectionPolicy, scheme);
         }
 
         public RouteSnapshot.KeyRecord keyRecord(UUID tenantId) {
@@ -520,13 +539,13 @@ public final class GatewayTestKeys {
         public KeyFixture rebound(String tag, UUID reboundProjectId, UUID reboundCredentialId, UUID reboundGrantId) {
             return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, tag, reboundProjectId, productId,
                     reboundCredentialId, models, reboundGrantId, productCode, grantModels, upstreamModels, userId,
-                    providerId, cacheInjectionPolicy);
+                    providerId, cacheInjectionPolicy, authScheme);
         }
 
         public RouteSnapshot.CredentialRecord credentialRecord(String baseUrl) {
             // Synthetic ciphertext/nonce (the fixture injector never decrypts):
             // the snapshot contract requires the ACTIVE version's EncryptedSecret.
-            return new RouteSnapshot.CredentialRecord(credentialId, TENANT_ID, productId, baseUrl, AUTH_SCHEME,
+            return new RouteSnapshot.CredentialRecord(credentialId, TENANT_ID, productId, baseUrl, authScheme,
                     new EncryptedSecret(new byte[]{1, 2, 3}, new byte[]{4, 5, 6}, "v1"), java.util.Map.of());
         }
     }

@@ -34,10 +34,31 @@ import java.util.Set;
  *            how the model catalog is obtained
  * @param status
  *            verification lifecycle status
+ * @param authScheme
+ *            how the upstream credential is presented, as canonical JSON text
+ *            ({@code {"type":"bearer"}}, {@code {"type":"raw"}} or
+ *            {@code {"type":"header","header":"x-goog-api-key"}}); a catalog
+ *            entry that omits it keeps the historical bearer default
  */
 public record ProviderProductDefinition(String id, String vendor, String displayName, String adapterId,
         Set<ProtocolFamily> protocols, URI baseUrlTemplate, CredentialKind credentialKind,
-        Set<SubscriptionKind> subscriptionKinds, ModelCatalogMode modelCatalogMode, AdapterStatus status) {
+        Set<SubscriptionKind> subscriptionKinds, ModelCatalogMode modelCatalogMode, AdapterStatus status,
+        String authScheme) {
+
+    /**
+     * Historical default and the value an existing catalog entry gets when it does
+     * not declare {@code authScheme}: the downstream injector sends
+     * {@code Authorization: Bearer <secret>}.
+     */
+    public static final String DEFAULT_AUTH_SCHEME = "{\"type\":\"bearer\"}";
+
+    /** Legacy shape: catalog entries that predate the optional auth scheme. */
+    public ProviderProductDefinition(String id, String vendor, String displayName, String adapterId,
+            Set<ProtocolFamily> protocols, URI baseUrlTemplate, CredentialKind credentialKind,
+            Set<SubscriptionKind> subscriptionKinds, ModelCatalogMode modelCatalogMode, AdapterStatus status) {
+        this(id, vendor, displayName, adapterId, protocols, baseUrlTemplate, credentialKind, subscriptionKinds,
+                modelCatalogMode, status, DEFAULT_AUTH_SCHEME);
+    }
 
     public ProviderProductDefinition {
         requireNonBlank(id, "id");
@@ -67,6 +88,13 @@ public record ProviderProductDefinition(String id, String vendor, String display
         }
         if (status == null) {
             throw new IllegalArgumentException("status must not be null");
+        }
+        // Optional in the catalog: an entry (and every pre-existing manifest)
+        // that omits authScheme keeps the historical bearer behaviour. The
+        // manifest validator performs the strict structural check; this is the
+        // last-resort default for direct callers.
+        if (authScheme == null || authScheme.isBlank()) {
+            authScheme = DEFAULT_AUTH_SCHEME;
         }
         protocols = Set.copyOf(protocols);
         subscriptionKinds = Set.copyOf(subscriptionKinds);
