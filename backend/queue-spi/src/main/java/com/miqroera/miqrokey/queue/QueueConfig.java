@@ -32,7 +32,7 @@ import java.time.Duration;
  * </ul>
  *
  * <p>
- * The coalescer is DISABLED by default (ADR-0008): it is only created when
+ * The coalescer is DISABLED by default (ADR-0009): it is only created when
  * {@code miqrokey.gateway.coalescer.enabled=true}.
  * </p>
  */
@@ -101,7 +101,7 @@ public class QueueConfig {
         return new InMemoryUsageEventBus(props.capacity());
     }
 
-    /** Coalescer: opt-in only (ADR-0008). */
+    /** Coalescer: opt-in only (ADR-0009). */
     @Bean
     @ConditionalOnProperty(name = "miqrokey.gateway.coalescer.enabled", havingValue = "true")
     @ConditionalOnMissingBean

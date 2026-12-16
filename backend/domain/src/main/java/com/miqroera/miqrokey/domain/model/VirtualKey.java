@@ -15,7 +15,7 @@ import java.util.UUID;
  * </p>
  *
  * <p>
- * {@code cachePolicy} is the per-key opt-in for response caching (ADR-0008):
+ * {@code cachePolicy} is the per-key opt-in for response caching (ADR-0009):
  * {@code "DISABLED"} (default) or {@code "ENABLED"}. The gateway only serves
  * cached responses for keys that opted in.
  * </p>

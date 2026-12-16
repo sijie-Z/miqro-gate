@@ -65,7 +65,7 @@ public class GatewayFeatureConfig {
     }
 
     /**
-     * Null-object cache fallback for when the cache subsystem is disabled (ADR-0008
+     * Null-object cache fallback for when the cache subsystem is disabled (ADR-0009
      * default): every lookup is a miss, every store is a no-op, and the proxy
      * pipeline stays identical.
      */

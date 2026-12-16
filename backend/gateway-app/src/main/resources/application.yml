@@ -55,7 +55,7 @@ miqrokey:
       flush-interval: ${MIQROKEY_GATEWAY_QUEUE_FLUSH_INTERVAL:1s}
       writer-threads: ${MIQROKEY_GATEWAY_QUEUE_WRITER_THREADS:4}
     coalescer:
-      # Request coalescing (single-flight): DISABLED by default (ADR-0008).
+      # Request coalescing (single-flight): DISABLED by default (ADR-0009).
       enabled: ${MIQROKEY_GATEWAY_COALESCER_ENABLED:false}
       wait-timeout: ${MIQROKEY_GATEWAY_COALESCER_WAIT_TIMEOUT:2s}
     upstream:

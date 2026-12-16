@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * ADR-0008 request coalescing (opt-in): what a <em>waiter</em> receives when
+ * ADR-0009 request coalescing (opt-in): what a <em>waiter</em> receives when
  * the leader's response is not replayable.
  *
  * <p>

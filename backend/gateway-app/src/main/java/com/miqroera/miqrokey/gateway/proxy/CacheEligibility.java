@@ -3,7 +3,7 @@ package com.miqroera.miqrokey.gateway.proxy;
 import com.miqroera.miqrokey.gateway.vkey.AuthContext;
 
 /**
- * Cache engagement decision (ADR-0008): the gateway cache is DISABLED by
+ * Cache engagement decision (ADR-0009): the gateway cache is DISABLED by
  * default. A request is cacheable only when ALL of:
  * <ul>
  * <li>the virtual key's {@code cachePolicy} is {@code ENABLED},</li>

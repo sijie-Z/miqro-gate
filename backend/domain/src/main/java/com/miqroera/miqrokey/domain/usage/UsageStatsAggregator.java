@@ -240,7 +240,7 @@ public final class UsageStatsAggregator {
      * {@code tokens} counts every usage row the gateway observed, including the
      * waiters a single-flight merge folded onto one upstream call. {@code
      * upstreamTokens} counts only {@code UPSTREAM} rows — what actually reached the
-     * provider. The two are equal unless coalescing is engaged (ADR-0008, disabled
+     * provider. The two are equal unless coalescing is engaged (ADR-0009, disabled
      * by default). Quota watermarks read {@code upstreamTokens}, matching {@code
      * requests.upstream()} and {@code cost.upstreamPaid()}: a merged waiter did not
      * spend those tokens upstream, and counting it would charge one call N times
