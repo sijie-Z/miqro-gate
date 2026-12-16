@@ -8,7 +8,7 @@ import java.time.Duration;
 
 /**
  * In-process request coalescing SPI: identical in-flight requests share one
- * upstream call. DISABLED by default (ADR-0008); the gateway engages it only
+ * upstream call. DISABLED by default (ADR-0009); the gateway engages it only
  * when {@code miqrokey.gateway.coalescer.enabled=true}.
  *
  * <p>

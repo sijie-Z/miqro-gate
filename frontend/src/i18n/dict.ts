@@ -1906,11 +1906,32 @@ export const DICT_1238: Record<string, string> = {
   '作用域已失效': 'Scope inactive',
   '该密钥当前不可路由（已停用、已吊销、已过期或属主非活跃），规则保留作审计记录但不再参与网关评估与拦截。':
     'This key is not currently routable (disabled, revoked, expired, or owner inactive). The rule stays as an audit record and is skipped by gateway enforcement.',
+  // #1215 Playground streaming + parameter panel
+  '输出方式': 'Output mode',
+  '流式输出': 'Streaming',
+  '最大输出 (max_tokens)': 'Max output (max_tokens)',
+  '温度 (temperature)': 'Temperature (temperature)',
+  '默认不传 (0–2)': 'Omitted by default (0–2)',
+  '核采样 (top_p)': 'Top-p (top_p)',
+  '默认不传 (0–1)': 'Omitted by default (0–1)',
+  'temperature / top_p 留空时不发送，沿用上游默认；参数原样透传，不做改写。':
+    'Blank temperature / top_p are omitted to keep upstream defaults; parameters are forwarded verbatim without rewriting.',
+  '停止': 'Stop',
+  '当前为流式输出（SSE）': 'Streaming output (SSE)',
+  '当前为非流式输出': 'Non-streaming output',
+  '正在接收回复…': 'Receiving reply…',
+  '已停止生成（请求已中断，未完成）。': 'Generation stopped (request cancelled before completion).',
+  '未返回用量': 'Usage not returned',
+  'max_tokens 必须为 1 到 128000 之间的整数。': 'max_tokens must be an integer between 1 and 128000.',
+  'temperature 必须为 0 到 2 之间的数值。': 'temperature must be a number between 0 and 2.',
+  'top_p 必须为 0 到 1 之间的数值。': 'top_p must be a number between 0 and 1.',
 };
 
 Object.assign(DICT, DICT_1238);
 
 export const PATTERNS: Array<[RegExp, string]> = [
+  // #1215 Playground streaming TTFT
+  [/^首字 (.+?) ms$/, 'TTFT $1 ms'],
   // admin Virtual Key risk inventory: count line and the echoed stale window
   [/^共 (.+?) 个风险 Key$/, '$1 risky keys'],
   [/^判定窗口 (.+?) 天 · 即将过期 = 7 天内到期$/, 'Stale window: $1 days · expiring soon = due within 7 days'],

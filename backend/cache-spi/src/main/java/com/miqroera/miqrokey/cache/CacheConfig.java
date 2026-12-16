@@ -12,7 +12,7 @@ import java.time.Duration;
 
 /**
  * Cache subsystem wiring. Activated by {@code miqrokey.cache.enabled=true}
- * (DISABLED by default — ADR-0008).
+ * (DISABLED by default — ADR-0009).
  *
  * <p>
  * Levels: {@code miqrokey.cache.l1.enabled} (default true) and
