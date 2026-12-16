@@ -1902,6 +1902,10 @@ export const DICT_1238: Record<string, string> = {
     'No ACTIVE key currently hits the never-expires, stale or expiring-soon risk.',
   '只读清单：跨用户展示活跃 Virtual Key 中永不过期、长期未用与即将到期的风险项；不会修改或停用任何 Key。':
     'Read-only inventory across users: ACTIVE Virtual Keys that never expire, sit stale, or expire soon. It never modifies or disables any key.',
+  // ADR-0029 D7: non-routable virtual key quota scope indicator
+  '作用域已失效': 'Scope inactive',
+  '该密钥当前不可路由（已停用、已吊销、已过期或属主非活跃），规则保留作审计记录但不再参与网关评估与拦截。':
+    'This key is not currently routable (disabled, revoked, expired, or owner inactive). The rule stays as an audit record and is skipped by gateway enforcement.',
   // #1215 Playground streaming + parameter panel
   '输出方式': 'Output mode',
   '流式输出': 'Streaming',

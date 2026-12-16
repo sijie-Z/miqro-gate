@@ -267,6 +267,91 @@ class QuotaVirtualKeyScopeIntegrationTest {
                 .satisfies(e -> assertThat(((ApiException) e).getCode()).isEqualTo("SCOPE_NOT_FOUND"));
     }
 
+    @Test
+    @DisplayName("ADR-0029 D7：scopeInactive 与可路由性谓词逐态一致（含 list / listForUser / USER / PROJECT）")
+    void scopeInactiveMatchesRoutabilityPredicateAcrossAllStates() {
+        UUID activeKey = UUID.randomUUID();
+        UUID rotatingInGraceKey = UUID.randomUUID();
+        UUID rotatingExpiredKey = UUID.randomUUID();
+        UUID rotatingPastGraceKey = UUID.randomUUID();
+        UUID expiredActiveKey = UUID.randomUUID();
+        UUID disabledKey = UUID.randomUUID();
+        UUID revokedKey = UUID.randomUUID();
+        UUID disabledOwner = UUID.randomUUID();
+        UUID disabledOwnerKey = UUID.randomUUID();
+
+        insertUser(disabledOwner, "adr0029-disabled-owner", "USER", "DISABLED");
+        insertKey(activeKey, "ACTIVE", null, Instant.now().plusSeconds(3600), OWNER, "k-active", "mk_act");
+        insertKey(rotatingInGraceKey, "ROTATING", Instant.now().plusSeconds(3600), Instant.now().plusSeconds(7200),
+                OWNER, "k-rot-ok", "mk_rotok");
+        insertKey(rotatingExpiredKey, "ROTATING", Instant.now().plusSeconds(3600), Instant.now().minusSeconds(60),
+                OWNER, "k-rot-exp", "mk_rotexp");
+        insertKey(rotatingPastGraceKey, "ROTATING", Instant.now().minusSeconds(60), null, OWNER, "k-rot-past",
+                "mk_rotpast");
+        insertKey(expiredActiveKey, "ACTIVE", null, Instant.now().minusSeconds(60), OWNER, "k-exp", "mk_exp");
+        insertKey(disabledKey, "DISABLED", null, null, OWNER, "k-dis", "mk_dis");
+        insertKey(revokedKey, "REVOKED", null, null, OWNER, "k-rev", "mk_rev");
+        insertKey(disabledOwnerKey, "ACTIVE", null, null, disabledOwner, "k-own-dis", "mk_owndis");
+
+        UUID userRule = UUID.randomUUID();
+        UUID projectRule = UUID.randomUUID();
+        jdbc.update(
+                """
+                        INSERT INTO quota_rules (id, tenant_id, scope_type, scope_id, metric, period, action,
+                            limit_value, warn_percent, status, created_by, version, created_at, updated_at)
+                        VALUES (:id, :tenant, 'USER', :scopeId, 'TOKENS', 'DAILY', 'REJECT', 500, 80, 'ACTIVE', :admin, 0, now(), now())
+                        """,
+                new MapSqlParameterSource("id", userRule).addValue("tenant", TENANT).addValue("scopeId", OWNER)
+                        .addValue("admin", ADMIN));
+        jdbc.update(
+                """
+                        INSERT INTO quota_rules (id, tenant_id, scope_type, scope_id, metric, period, action,
+                            limit_value, warn_percent, status, created_by, version, created_at, updated_at)
+                        VALUES (:id, :tenant, 'PROJECT', :scopeId, 'TOKENS', 'DAILY', 'REJECT', 500, 80, 'ACTIVE', :admin, 0, now(), now())
+                        """,
+                new MapSqlParameterSource("id", projectRule).addValue("tenant", TENANT).addValue("scopeId", PROJECT)
+                        .addValue("admin", ADMIN));
+
+        UUID rActive = UUID.randomUUID();
+        UUID rRotOk = UUID.randomUUID();
+        UUID rRotExp = UUID.randomUUID();
+        UUID rRotPast = UUID.randomUUID();
+        UUID rExp = UUID.randomUUID();
+        UUID rDis = UUID.randomUUID();
+        UUID rRev = UUID.randomUUID();
+        UUID rOwnDis = UUID.randomUUID();
+        insertRejectRule(rActive, activeKey, 500L);
+        insertRejectRule(rRotOk, rotatingInGraceKey, 500L);
+        insertRejectRule(rRotExp, rotatingExpiredKey, 500L);
+        insertRejectRule(rRotPast, rotatingPastGraceKey, 500L);
+        insertRejectRule(rExp, expiredActiveKey, 500L);
+        insertRejectRule(rDis, disabledKey, 500L);
+        insertRejectRule(rRev, revokedKey, 500L);
+        insertRejectRule(rOwnDis, disabledOwnerKey, 500L);
+
+        var byId = adminQuotaRules.list(TENANT).stream()
+                .collect(java.util.stream.Collectors.toMap(QuotaRuleView::id, v -> v));
+
+        assertThat(byId.get(userRule).scopeInactive()).as("USER 规则恒为 false").isFalse();
+        assertThat(byId.get(projectRule).scopeInactive()).as("PROJECT 规则恒为 false").isFalse();
+        assertThat(byId.get(rActive).scopeInactive()).as("ACTIVE 且未过期 → 可路由").isFalse();
+        assertThat(byId.get(rRotOk).scopeInactive()).as("ROTATING 宽限期内且未过期 → 可路由").isFalse();
+        assertThat(byId.get(rRotExp).scopeInactive()).as("ROTATING 宽限期内但已过期 → 作用域已失效").isTrue();
+        assertThat(byId.get(rRotPast).scopeInactive()).as("ROTATING 宽限期已过 → 作用域已失效").isTrue();
+        assertThat(byId.get(rExp).scopeInactive()).as("ACTIVE 但已过期 → 作用域已失效").isTrue();
+        assertThat(byId.get(rDis).scopeInactive()).as("DISABLED → 作用域已失效").isTrue();
+        assertThat(byId.get(rRev).scopeInactive()).as("REVOKED → 作用域已失效").isTrue();
+        assertThat(byId.get(rOwnDis).scopeInactive()).as("属主 DISABLED → 作用域已失效").isTrue();
+
+        // Single-rule view and self-service listForUser agree with list().
+        assertThat(adminQuotaRules.view(TENANT, rRev).scopeInactive()).isTrue();
+        assertThat(adminQuotaRules.view(TENANT, rActive).scopeInactive()).isFalse();
+        var selfById = adminQuotaRules.listForUser(TENANT, OWNER).stream()
+                .collect(java.util.stream.Collectors.toMap(QuotaRuleView::id, v -> v));
+        assertThat(selfById.get(rActive).scopeInactive()).isFalse();
+        assertThat(selfById.get(rRev).scopeInactive()).isTrue();
+    }
+
     // ------------------------------------------------------------------
     // fixtures
     // ------------------------------------------------------------------
