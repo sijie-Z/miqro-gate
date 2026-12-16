@@ -59,6 +59,8 @@ class UsagePriceBackfillIntegrationTest {
     private static final UUID PROVIDER = UUID.fromString("00000000-0000-0000-0000-0000000000e1");
     private static final UUID PRODUCT = UUID.fromString("00000000-0000-0000-0000-0000000000e2");
     private static final String MODEL = "backfill-model";
+    /** The model name a Gemini request carries in its URL path (ADR-0030 D4). */
+    private static final String GEMINI_MODEL = "gemini-2.5-pro";
     private static final String OTHER_MODEL = "backfill-unpriced-model";
     private static final String ZERO_TOKEN_MODEL = "backfill-zero-token-model";
 
@@ -314,6 +316,78 @@ class UsagePriceBackfillIntegrationTest {
 
         // cache_creation tokens exist and have no price, so this one really is short.
         assertThat(priceColumnsOf(MODEL).get("price_status")).isEqualTo("PARTIAL");
+    }
+
+    /**
+     * Gemini's {@code usageMetadata} has no cache-creation counter, and the
+     * observer normalises the missing dimension to an explicit 0 (ADR-0030 D6). An
+     * explicit zero means "this dimension was not used", not "its price is
+     * unknown": the row must be COMPLETE with input/output/cache-read prices alone.
+     * The opposite — treating 0 as a participating dimension with no price — would
+     * mark every Gemini row PARTIAL.
+     *
+     * <p>
+     * The same row also pins the thinking accounting: the observer folds
+     * {@code thoughtsTokenCount} into {@code output_tokens} (Google bills it at the
+     * output rate and reports it outside {@code candidatesTokenCount}), and stores
+     * the same count in {@code reasoning_tokens} as an observation. Pricing must
+     * multiply the 55 output tokens once; counting reasoning again would yield
+     * 0.000353 instead of 0.000293.
+     * </p>
+     */
+    @Test
+    @DisplayName("Gemini row: cache_creation=0 is not a missing price, and thinking is priced once inside output")
+    void geminiZeroCacheCreationIsCompleteAndThinkingIsPricedOnce() throws Exception {
+        jdbc.update("""
+                INSERT INTO usage_event (id, tenant_id, virtual_key_id, project_id, provider_product_id, model_id,
+                    gateway_request_id, input_tokens, output_tokens, cache_read_input_tokens,
+                    cache_creation_input_tokens, reasoning_tokens, total_tokens,
+                    is_complete, usage_missing, occurred_at)
+                VALUES (:id, :tenantId, :keyId, :projectId, :productId, :modelId,
+                    'gw-gemini-pricing', 70, 55, 30, 0, 15, 160, TRUE, FALSE, :occurredAt)
+                """,
+                new MapSqlParameterSource("id", UUID.randomUUID()).addValue("tenantId", TENANT)
+                        .addValue("keyId", UUID.randomUUID()).addValue("projectId", UUID.randomUUID())
+                        .addValue("productId", PRODUCT).addValue("modelId", GEMINI_MODEL)
+                        .addValue("occurredAt", java.sql.Timestamp.from(EVENT_AT)));
+        // Exactly the dimensions Gemini can bill: no CACHE_CREATION price row on
+        // purpose, because Gemini has no cache-write dimension.
+        price(GEMINI_MODEL, "INPUT", PRICE_BEFORE_EVENT, "1.00");
+        price(GEMINI_MODEL, "OUTPUT", PRICE_BEFORE_EVENT, "4.00");
+        price(GEMINI_MODEL, "CACHE_READ", PRICE_BEFORE_EVENT, "0.10");
+
+        Map<String, Object> result = backfill();
+        assertThat(result.get("complete")).isEqualTo(1);
+        assertThat(result.get("partial")).isEqualTo(0);
+
+        Map<String, Object> row = priceColumnsOf(GEMINI_MODEL);
+        assertThat(row.get("price_status")).isEqualTo("COMPLETE");
+        assertThat(row.get("price_cache_creation"))
+                .as("the unused dimension stays unpriced, and does not block COMPLETE").isNull();
+        // (70 x 1.00 + 55 x 4.00 + 30 x 0.10) / 1e6. Output already includes the 15
+        // thinking tokens; adding reasoning_tokens again would make it 0.000353.
+        assertThat(row.get("base_cost_amount")).isEqualTo(new BigDecimal("0.0002930000"));
+    }
+
+    /**
+     * The price basis is looked up by the row's own {@code model_id} — for Gemini
+     * that is the model parsed from the URL path (ADR-0030 D4). A price row for a
+     * sibling model must not leak across, which is what a product-wide lookup would
+     * do.
+     */
+    @Test
+    @DisplayName("price lookup is scoped to the row's model id: a sibling model's price never applies")
+    void priceLookupIsScopedToTheRowsModelId() throws Exception {
+        seedEvent(GEMINI_MODEL, EVENT_AT);
+        price(OTHER_MODEL, "INPUT", PRICE_BEFORE_EVENT, "1.00");
+        price(OTHER_MODEL, "OUTPUT", PRICE_BEFORE_EVENT, "4.00");
+
+        Map<String, Object> result = backfill();
+        assertThat(result.get("unavailable")).isEqualTo(1);
+
+        Map<String, Object> row = priceColumnsOf(GEMINI_MODEL);
+        assertThat(row.get("price_status")).isEqualTo("UNAVAILABLE");
+        assertThat(row.get("price_input")).isNull();
     }
 
     // -------------------------------------------------------------------

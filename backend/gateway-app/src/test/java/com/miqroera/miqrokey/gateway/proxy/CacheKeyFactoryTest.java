@@ -34,6 +34,17 @@ class CacheKeyFactoryTest {
         return body.getBytes(StandardCharsets.UTF_8);
     }
 
+    /** Lowercase hex SHA-256, the same shape {@link CacheKey#hex()} produces. */
+    private static String sha256Hex(String value) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
     /**
      * The wire protocol family for tests that do not exercise the protocol
      * dimension itself — the chat endpoint's family (#1236).
@@ -258,6 +269,66 @@ class CacheKeyFactoryTest {
             byte[] b = json("{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"bye\"}]}");
             assertThat(factory.compute(ctx, "gpt-4o-mini", a, CHAT_FAMILY))
                     .isNotEqualTo(factory.compute(ctx, "gpt-4o-mini", b, CHAT_FAMILY));
+        }
+    }
+
+    /**
+     * Gemini {@code generateContent} (ADR-0030 D1/D9): the protocol family is a key
+     * dimension, and the request's {@code contents[].parts[]} shape is opaque to
+     * the chat-scope extractor, so the key falls back to the whole normalized body.
+     * The fallback is the safe direction — it can cost a hit, never replay an
+     * answer across two different conversations.
+     */
+    @Nested
+    @DisplayName("Gemini generateContent (ADR-0030 D1/D9)")
+    class GeminiGenerateContent {
+
+        private static final String MODEL = "gemini-2.5-pro";
+        private static final String BODY = "{\"contents\":[{\"parts\":[{\"text\":\"hello\"}]}]}";
+
+        @Test
+        @DisplayName("family=GEMINI_GENERATE_CONTENT is a key dimension")
+        void familyIsAKeyDimension() {
+            byte[] body = json(BODY);
+
+            // The same bytes sent to a Gemini endpoint and to a chat/messages endpoint
+            // produce different response shapes, so they must never share an entry.
+            assertThat(factory.compute(ctx, MODEL, body, ProtocolFamily.GEMINI_GENERATE_CONTENT))
+                    .isNotEqualTo(factory.compute(ctx, MODEL, body, ProtocolFamily.ANTHROPIC_MESSAGES))
+                    .isNotEqualTo(factory.compute(ctx, MODEL, body, ProtocolFamily.OPENAI_CHAT_COMPLETIONS));
+            // Same endpoint: still one key.
+            assertThat(factory.compute(ctx, MODEL, body, ProtocolFamily.GEMINI_GENERATE_CONTENT))
+                    .isEqualTo(factory.compute(ctx, MODEL, body, ProtocolFamily.GEMINI_GENERATE_CONTENT));
+        }
+
+        @Test
+        @DisplayName("contents are opaque to the scope extractor, so the key uses the whole body")
+        void scopeFallsBackToWholeBody() {
+            // No "messages" / "input" array: the extractor returns nothing and the
+            // caller falls back to the full normalized body.
+            assertThat(factory.semanticScope(json(BODY))).isEmpty();
+
+            byte[] hello = json("{\"contents\":[{\"parts\":[{\"text\":\"hello\"}]}]}");
+            byte[] goodbye = json("{\"contents\":[{\"parts\":[{\"text\":\"goodbye\"}]}]}");
+            // A scope extractor that mistook contents/parts for chat messages would
+            // collapse these two requests into one key.
+            assertThat(factory.compute(ctx, MODEL, hello, ProtocolFamily.GEMINI_GENERATE_CONTENT))
+                    .isNotEqualTo(factory.compute(ctx, MODEL, goodbye, ProtocolFamily.GEMINI_GENERATE_CONTENT));
+        }
+
+        @Test
+        @DisplayName("the canonical string carries family=GEMINI_GENERATE_CONTENT")
+        void canonicalCarriesTheFamilyToken() {
+            byte[] body = json(BODY);
+            CacheKey key = factory.compute(ctx, MODEL, body, ProtocolFamily.GEMINI_GENERATE_CONTENT);
+
+            // The key is a digest, so the only way to observe the canonical string is
+            // to rebuild it. The duplication is deliberate: this pins the family
+            // token itself, not merely "two families produce different digests".
+            String canonical = ctx.tenantId() + "|" + ctx.projectId() + "|" + ctx.key().keyId() + "|" + ctx.productId()
+                    + "|" + ctx.binding().credentialId() + "|" + MODEL + "|" + ctx.key().purpose()
+                    + "|stream=0|family=GEMINI_GENERATE_CONTENT||" + factory.normalize(body);
+            assertThat(key.hex()).isEqualTo(sha256Hex(canonical));
         }
     }
 

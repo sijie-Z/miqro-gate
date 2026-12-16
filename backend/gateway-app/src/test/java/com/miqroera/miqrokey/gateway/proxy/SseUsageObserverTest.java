@@ -526,7 +526,7 @@ class SseUsageObserverTest {
     }
 
     @Test
-    @DisplayName("Gemini thoughtsTokenCount is reasoning, never folded into output")
+    @DisplayName("Gemini thoughtsTokenCount is billed as output and marked as reasoning")
     void geminiThinkingIsBilledAsOutput() throws Exception {
         // totalTokenCount = prompt + candidates + toolUse + thoughts, i.e.
         // 10 + 40 + 0 + 15 = 65 — so candidates and thoughts are disjoint, not

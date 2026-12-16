@@ -84,6 +84,22 @@ class GeminiAuthIntegrationTest {
     private static final String GEMINI_UPSTREAM_SECRET = "test-gemini-upstream-key";
     private static final String HEADER_AUTH_SCHEME = "{\"type\":\"header\",\"header\":\"x-goog-api-key\"}";
 
+    /**
+     * Official-shaped {@code usageMetadata}: {@code promptTokenCount} includes the
+     * cached portion, and {@code thoughtsTokenCount} sits outside
+     * {@code candidatesTokenCount} (ADR-0030 D6).
+     */
+    private static final String GEMINI_USAGE_BODY = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]},"
+            + "\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":100,"
+            + "\"candidatesTokenCount\":40,\"cachedContentTokenCount\":30,\"thoughtsTokenCount\":15,"
+            + "\"toolUsePromptTokenCount\":5,\"totalTokenCount\":160}}";
+
+    /** Fixed unit prices used only to turn the row's token counts into a cost. */
+    private static final java.math.BigDecimal INPUT_PRICE = new java.math.BigDecimal("1.00");
+    private static final java.math.BigDecimal OUTPUT_PRICE = new java.math.BigDecimal("4.00");
+    private static final java.math.BigDecimal CACHE_READ_PRICE = new java.math.BigDecimal("0.10");
+    private static final java.math.BigDecimal PER_MILLION = new java.math.BigDecimal("1000000");
+
     /** Declared for the fixture product: all four inbound families we exercise. */
     private static final Set<String> FIXTURE_MODELS = Set.of(GEMINI_MODEL, "gpt-4o-mini");
 
@@ -216,6 +232,50 @@ class GeminiAuthIntegrationTest {
                 .expectStatus().isOk().expectBody().returnResult();
 
         assertThat(awaitUsageEvent(requestId(result))).containsEntry("model_id", GEMINI_MODEL);
+    }
+
+    /**
+     * The end-to-end accounting basis for one Gemini request: the upstream's
+     * {@code usageMetadata} is normalised (uncached input, thoughts inside output)
+     * and lands in {@code usage_event} under the <b>path</b> model. The fixed cost
+     * arithmetic at the end is the pricing contract — reverting the cache
+     * subtraction would push the billable input from 70 back to 100 and fail it.
+     */
+    @Test
+    @DisplayName("Gemini usageMetadata lands in usage_event with the ADR-0030 pricing basis")
+    void geminiUsageLandsWithNormalizedTokens() throws Exception {
+        mockProvider.configure(AnthropicMockProvider.ResponseConfig.builder().statusCode(200)
+                .contentType("application/json").body(GEMINI_USAGE_BODY).build());
+
+        EntityExchangeResult<byte[]> result = webTestClient.post().uri(GENERATE_PATH).bodyValue(GEMINI_REQUEST_BODY)
+                .exchange().expectStatus().isOk().expectBody().returnResult();
+
+        Map<String, Object> row = awaitUsageEvent(requestId(result));
+        assertThat(row).containsEntry("model_id", GEMINI_MODEL).containsEntry("usage_missing", false);
+        // promptTokenCount ALREADY includes cachedContentTokenCount; input_tokens is
+        // the uncached remainder so INPUT and CACHE_READ never bill the same tokens.
+        assertThat(row.get("input_tokens")).as("100 prompt tokens - 30 cached").isEqualTo(70L);
+        assertThat(row.get("cache_read_input_tokens")).isEqualTo(30L);
+        assertThat(row.get("cache_creation_input_tokens")).as("Gemini has no cache-creation dimension").isEqualTo(0L);
+        // Gemini bills thinking at the output rate and reports it outside
+        // candidatesTokenCount, so the observer folds thoughts into output; the same
+        // count stays in reasoning_tokens as an observation.
+        assertThat(row.get("output_tokens")).as("40 candidates + 15 thinking").isEqualTo(55L);
+        assertThat(row.get("reasoning_tokens")).as("observation only, not a second price dimension").isEqualTo(15L);
+        assertThat(row.get("total_tokens")).isEqualTo(160L);
+        assertThat(row.get("prompt_tokens")).isNull();
+        assertThat(row.get("completion_tokens")).isNull();
+
+        // The pricing path reads input/output/cache-read only. This fixed arithmetic
+        // is what the backfill would compute from these columns; treating the raw
+        // prompt as input would make the billable total 323 instead of 293.
+        java.math.BigDecimal billable = java.math.BigDecimal.valueOf((Long) row.get("input_tokens"))
+                .multiply(INPUT_PRICE)
+                .add(java.math.BigDecimal.valueOf((Long) row.get("output_tokens")).multiply(OUTPUT_PRICE))
+                .add(java.math.BigDecimal.valueOf((Long) row.get("cache_read_input_tokens"))
+                        .multiply(CACHE_READ_PRICE));
+        assertThat(billable).as("70 x 1.00 + 55 x 4.00 + 30 x 0.10").isEqualByComparingTo("293.00");
+        assertThat(billable.divide(PER_MILLION)).isEqualByComparingTo("0.000293");
     }
 
     @Test
