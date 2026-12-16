@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Contract tests for the normalized cache key derivation (ADR-0008): the key is
+ * Contract tests for the normalized cache key derivation (ADR-0009): the key is
  * a SHA-256 over the request identity, never the raw body.
  */
 @DisplayName("CacheKeyFactory")

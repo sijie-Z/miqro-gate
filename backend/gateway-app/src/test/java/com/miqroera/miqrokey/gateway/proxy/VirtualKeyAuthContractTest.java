@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Authentication and authorization contract of the gateway hot path: uniform
  * 401/404/403 failure semantics, credential header hygiene, model
- * allow-listing, {@code /v1/models}, and opt-in L1 caching (ADR-0008).
+ * allow-listing, {@code /v1/models}, and opt-in L1 caching (ADR-0009).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
@@ -463,7 +463,7 @@ class VirtualKeyAuthContractTest {
     }
 
     // -------------------------------------------------------------------
-    // Opt-in L1 caching (ADR-0008)
+    // Opt-in L1 caching (ADR-0009)
     // -------------------------------------------------------------------
 
     @Nested

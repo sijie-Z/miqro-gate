@@ -121,7 +121,7 @@ function tokenTotal(g: UsageGroup | null | undefined): number {
 
 /**
  * Sums one token breakdown. `upstreamTokens` has the same shape as `tokens`, and
- * the two are equal unless single-flight coalescing is enabled (ADR-0008): a
+ * the two are equal unless single-flight coalescing is enabled (ADR-0009): a
  * coalesced waiter repeats the leader's usage without spending it upstream.
  */
 function tokensSum(
