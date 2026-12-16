@@ -40,3 +40,9 @@ CVE-2026-56862
 CVE-2026-78667
 CVE-2026-78669
 CVE-2026-97031
+# 2026-12-16: newly disclosed Go 1.24.6 stdlib findings in the same /usr/local/bin/gosu binary.
+CVE-2026-97044
+CVE-2026-97047
+CVE-2026-97048
+CVE-2026-97049
+CVE-2026-97053

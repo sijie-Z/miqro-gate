@@ -84,7 +84,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * constant-time HMAC, snapshot binding) — uniform 401/404/403 failures.</li>
  * <li><b>Buffer</b> the request body (bounded; 413 over the limit) and
  * pre-check the requested model against the key's allowed set (403).</li>
- * <li><b>Cache</b> (opt-in per key + explicit header, ADR-0008): on hit, replay
+ * <li><b>Cache</b> (opt-in per key + explicit header, ADR-0009): on hit, replay
  * byte-identically and emit a {@link CacheHitEvent}; on miss, forward.</li>
  * <li><b>Forward</b>: resolve the upstream credential (decrypted off the event
  * loop), inject the real credential header, preserve exact request bytes and
@@ -509,7 +509,7 @@ public class ProxyController {
     }
 
     /**
-     * Forwards the request, or joins a coalescer flight when engaged (ADR-0008).
+     * Forwards the request, or joins a coalescer flight when engaged (ADR-0009).
      * The leader's work is shared with waiters; a waiter that times out or whose
      * leader failed falls back to its own upstream call.
      */

@@ -65,7 +65,7 @@ miqro-key-gateway/
 
 - `route-snapshot`：版本化只读快照——Gateway 在启动、定时刷新（默认 30s，失败保留 last-good）和 `miqrokey_route_refresh` NOTIFY 事件（见 §4.1）时把 Virtual Key 摘要（含 `grant_id`）、Key×项目绑定（ADR-0018：一把 Key 可绑多个项目，每行自带 `grant_id`；按 (Key, 标签) 索引）、Key 模型（`virtual_key_models`）、Grant 模型（`project_provider_grant_models`，仅 ACTIVE grant）、上游模型（`model_catalog`，仅 ACTIVE 行）、产品代码（`provider_products.product_code`）、项目标签、上游凭证密文（含 `EncryptedSecret` 密文与 keyVersion，永不含明文）加载为不可变快照；热路径零数据库访问，只做内存查询 + AES-256-GCM 解密。凭证解密后内存用完即清零。
 - `queue-spi`：有界用量写入队列契约 + 内存实现（容量默认 10000）。Gateway 观察器只产生不可变事件（含幂等键 `provider_request_id`），专用调度器批量写 PostgreSQL；队列满不静默丢弃，写失败保留重试，`INSERT ... ON CONFLICT DO NOTHING` 防双计。
-- `cache-spi`：`ResponseCache` 契约 + `NoOpResponseCache`。L1（Caffeine 风格内存）与 L2（PostgreSQL `cache_entry`）实现已存在但总开关默认关闭（ADR-0008）；只缓存 `cache_policy=ENABLED` 的 Key 且满足资格条件的响应，SSE 通过 `SseReplayEngine` 按字节重放。
+- `cache-spi`：`ResponseCache` 契约 + `NoOpResponseCache`。L1（Caffeine 风格内存）与 L2（PostgreSQL `cache_entry`）实现已存在但总开关默认关闭（ADR-0009）；只缓存 `cache_policy=ENABLED` 的 Key 且满足资格条件的响应，SSE 通过 `SseReplayEngine` 按字节重放。
 
 ## 4. 运行组件
 

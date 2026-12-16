@@ -64,7 +64,7 @@ class QuotaWatermarks {
             // (cost.upstreamPaid()): a coalesced waiter carries the leader's tokens but
             // never spent them upstream. Counting them would charge one call N times
             // against a TOKENS limit while charging it once against COST. The two views
-            // are identical unless single-flight coalescing is enabled (ADR-0008,
+            // are identical unless single-flight coalescing is enabled (ADR-0009,
             // disabled by default).
             case TOKENS -> BigDecimal.valueOf(summary.totals().upstreamTokens().total());
             case REQUESTS -> BigDecimal.valueOf(summary.totals().requests().upstream());
