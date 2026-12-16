@@ -11,7 +11,7 @@ import java.util.UUID;
  * are tenant-scoped: the cache key is only unique within a tenant.
  *
  * <p>
- * The cache is DISABLED by default (ADR-0008): it is only engaged for virtual
+ * The cache is DISABLED by default (ADR-0009): it is only engaged for virtual
  * keys with {@code cachePolicy=ENABLED} AND an explicit opt-in request header,
  * and only when the gateway's cache subsystem is enabled.
  * </p>

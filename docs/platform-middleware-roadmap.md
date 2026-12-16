@@ -41,7 +41,7 @@
 
 ## 关联
 
-- 报备平台用户对接需求（2026-08-28 记录，`future-kafka-and-reporting-users.md`）—— 本规划的用户同步是其具体化
+- 报备平台用户对接需求（2026-08-28 记录，内容已并入 `docs/feature-backlog.md` F32/F34）—— 本规划的用户同步是其具体化
 - 现有认证边界见 `security.md`；协议差异分析建议扒 CC Switch 源码（GitHub: lichman0405/cc-switch 相关或社区）
 
 ## 2026-09-01 文档研究补充（腾讯云 / 阿里云 AI 网关官方文档）

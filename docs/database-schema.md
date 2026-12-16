@@ -186,7 +186,7 @@ Key 创建时的授权快照，主键 `(virtual_key_id, model_id)`。实际可�
 ### `projects.project_tag` / `virtual_keys.cache_policy` (V4)
 
 - `projects.project_tag varchar(64) nullable`：路由标签，唯一 `(tenant_id, project_tag)`（部分索引，非 NULL 才唯一）。格式 `^[A-Za-z0-9_-]{1,64}$`。标签明文嵌入 Key 后缀（`mqk_live_<id>_<secret>.<projectTag>`）用于路由；鉴权权威是 `key_project_binding`。**ADR-0018**：创建项目未填标签时自动生成（code 的 slug，冲突退 `proj-<uuid>`）；V53 回填存量 NULL；标签**被任一绑定引用后不可修改**（服务层 409 `PROJECT_TAG_IN_USE`）。
-- `virtual_keys.cache_policy varchar(32) NOT NULL DEFAULT 'DISABLED'`，取值 `DISABLED|ENABLED`：显式开启才可能参与响应缓存（缓存子系统默认关闭，ADR-0008）。
+- `virtual_keys.cache_policy varchar(32) NOT NULL DEFAULT 'DISABLED'`，取值 `DISABLED|ENABLED`：显式开启才可能参与响应缓存（缓存子系统默认关闭，ADR-0009）。
 
 ### `key_project_binding` (V4)
 

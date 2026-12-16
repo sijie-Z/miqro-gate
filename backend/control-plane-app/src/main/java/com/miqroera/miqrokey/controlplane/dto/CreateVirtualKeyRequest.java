@@ -26,7 +26,7 @@ import java.util.UUID;
  *            model IDs to authorize on the key; empty/absent grants all models
  *            of the credential grant
  * @param cachePolicy
- *            {@code "DISABLED"} (default) or {@code "ENABLED"} (ADR-0008 opt-in
+ *            {@code "DISABLED"} (default) or {@code "ENABLED"} (ADR-0009 opt-in
  *            caching)
  * @param cacheInjectionPolicy
  *            {@code "OFF"} (default) or {@code "BREAKPOINTS"} (ADR-0023 opt-in
