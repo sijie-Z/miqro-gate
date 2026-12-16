@@ -72,7 +72,7 @@ public class AdminQuotaRuleService {
 
     /** All quota rules with live watermarks for their current windows. */
     public List<QuotaRuleView> list(UUID tenantId) {
-        return quotaRuleRepository.findAllByTenant(tenantId).stream().map(rule -> view(tenantId, rule)).toList();
+        return toViews(tenantId, quotaRuleRepository.findAllByTenant(tenantId));
     }
 
     /**
@@ -85,11 +85,13 @@ public class AdminQuotaRuleService {
     public List<QuotaRuleView> listForUser(UUID tenantId, UUID userId) {
         Set<UUID> ownKeyIds = virtualKeyRepository.findAllByTenantIdAndUserId(tenantId, userId).stream()
                 .map(VirtualKey::id).collect(Collectors.toSet());
-        return quotaRuleRepository.findAllByTenant(tenantId).stream().filter(rule -> switch (rule.scopeType()) {
-            case USER -> rule.scopeId().equals(userId);
-            case VIRTUAL_KEY -> ownKeyIds.contains(rule.scopeId());
-            case PROJECT -> false;
-        }).map(rule -> view(tenantId, rule)).toList();
+        List<QuotaRule> slice = quotaRuleRepository.findAllByTenant(tenantId).stream()
+                .filter(rule -> switch (rule.scopeType()) {
+                    case USER -> rule.scopeId().equals(userId);
+                    case VIRTUAL_KEY -> ownKeyIds.contains(rule.scopeId());
+                    case PROJECT -> false;
+                }).toList();
+        return toViews(tenantId, slice);
     }
 
     /**
@@ -183,18 +185,35 @@ public class AdminQuotaRuleService {
         }
     }
 
+    private List<QuotaRuleView> toViews(UUID tenantId, List<QuotaRule> rules) {
+        Set<UUID> keyIds = rules.stream().filter(r -> r.scopeType() == QuotaScopeType.VIRTUAL_KEY)
+                .map(QuotaRule::scopeId).collect(Collectors.toSet());
+        Set<UUID> routableKeyIds = VirtualKeyRoutability.routableKeyIds(jdbc, tenantId, keyIds, Instant.now());
+        return rules.stream().map(rule -> view(tenantId, rule, routableKeyIds)).toList();
+    }
+
     /**
      * Live watermark of the current UTC window — delegated to the shared
      * {@link QuotaWatermarks} so the page and the enforcement gate can never
      * disagree on the level (#684).
      */
     private QuotaRuleView view(UUID tenantId, QuotaRule rule) {
+        Set<UUID> routableKeyIds = rule.scopeType() == QuotaScopeType.VIRTUAL_KEY
+                ? VirtualKeyRoutability.routableKeyIds(jdbc, tenantId, Set.of(rule.scopeId()), Instant.now())
+                : Set.of();
+        return view(tenantId, rule, routableKeyIds);
+    }
+
+    private QuotaRuleView view(UUID tenantId, QuotaRule rule, Set<UUID> routableKeyIds) {
         QuotaWatermarks.Watermark watermark = watermarks.evaluate(tenantId, rule);
         ScopeInfo scope = scopeInfo(tenantId, rule.scopeType(), rule.scopeId());
-        return new QuotaRuleView(rule.id(), rule.scopeType(), rule.scopeId(), scope.name(), scope.tag(), rule.metric(),
-                rule.period(), rule.action(), rule.limitValue(), rule.warnPercent(), rule.status(), watermark.used(),
-                watermark.usedPct(), watermark.level(), watermark.pricingStatus(), watermark.unpriced(),
-                watermark.from(), watermark.to(), rule.createdAt(), rule.updatedAt(), rule.version());
+        boolean scopeInactive = rule.scopeType() == QuotaScopeType.VIRTUAL_KEY
+                && !routableKeyIds.contains(rule.scopeId());
+        return new QuotaRuleView(rule.id(), rule.scopeType(), rule.scopeId(), scope.name(), scope.tag(), scopeInactive,
+                rule.metric(), rule.period(), rule.action(), rule.limitValue(), rule.warnPercent(), rule.status(),
+                watermark.used(), watermark.usedPct(), watermark.level(), watermark.pricingStatus(),
+                watermark.unpriced(), watermark.from(), watermark.to(), rule.createdAt(), rule.updatedAt(),
+                rule.version());
     }
 
     private ScopeInfo scopeInfo(UUID tenantId, QuotaScopeType scopeType, UUID scopeId) {

@@ -738,7 +738,22 @@ onMounted(load);
         @retry="load"
       >
         <template #scope="{ row }">
-          <div class="next-quota__scope-name">{{ (row as QuotaRuleView).scopeName ?? '—' }}</div>
+          <div class="next-quota__scope-head">
+            <span class="next-quota__scope-name">{{
+              (row as QuotaRuleView).scopeName ?? '—'
+            }}</span>
+            <UiTooltip
+              v-if="(row as QuotaRuleView).scopeInactive"
+              text="该密钥当前不可路由（已停用、已吊销、已过期或属主非活跃），规则保留作审计记录但不再参与网关评估与拦截。"
+            >
+              <UiStatusBadge
+                variant="pill"
+                tone="neutral"
+                label="作用域已失效"
+                data-testid="quota-scope-inactive"
+              />
+            </UiTooltip>
+          </div>
           <div v-if="(row as QuotaRuleView).scopeTag" class="ui-mono next-quota__scope-tag">
             {{ (row as QuotaRuleView).scopeTag }}
           </div>
@@ -897,6 +912,13 @@ onMounted(load);
   display: flex;
   gap: var(--ui-space-2);
   align-self: end;
+}
+
+.next-quota__scope-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
 }
 
 .next-quota__scope-name {

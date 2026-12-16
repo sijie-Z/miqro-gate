@@ -771,11 +771,24 @@ function formatTime(iso?: string | null): string {
               >{{ quotaMetricText[rule.metric!] }} · {{ quotaPeriodText[rule.period!] }} ·
               {{ rule.action === 'REJECT' ? '超限拒绝' : '仅预警' }}</span
             >
-            <UiStatusBadge
-              variant="pill"
-              :tone="quotaLevelTone(rule.level, rule.status)"
-              :label="rule.status === 'DISABLED' ? '停用' : quotaLevelText[rule.level!]"
-            />
+            <div class="next-usage__quota-badges">
+              <UiTooltip
+                v-if="rule.scopeInactive"
+                text="该密钥当前不可路由（已停用、已吊销、已过期或属主非活跃），规则保留作审计记录但不再参与网关评估与拦截。"
+              >
+                <UiStatusBadge
+                  variant="pill"
+                  tone="neutral"
+                  label="作用域已失效"
+                  data-testid="my-quota-scope-inactive"
+                />
+              </UiTooltip>
+              <UiStatusBadge
+                variant="pill"
+                :tone="quotaLevelTone(rule.level, rule.status)"
+                :label="rule.status === 'DISABLED' ? '停用' : quotaLevelText[rule.level!]"
+              />
+            </div>
           </div>
           <div class="next-usage__quota-body">
             <span class="next-usage__quota-nums ui-num"
@@ -1276,6 +1289,13 @@ function formatTime(iso?: string | null): string {
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-space-3);
+}
+
+.next-usage__quota-badges {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
 }
 
 .next-usage__quota-dim {
