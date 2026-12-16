@@ -65,7 +65,7 @@ public class GatewayFeatureConfig {
     }
 
     /**
-     * Null-object cache fallback for when the cache subsystem is disabled (ADR-0008
+     * Null-object cache fallback for when the cache subsystem is disabled (ADR-0009
      * default): every lookup is a miss, every store is a no-op, and the proxy
      * pipeline stays identical.
      */
@@ -84,6 +84,15 @@ public class GatewayFeatureConfig {
     @Bean(destroyMethod = "dispose")
     public Scheduler credentialDecryptScheduler() {
         return Schedulers.newBoundedElastic(4, 100, "credential-decrypt");
+    }
+
+    /**
+     * Dedicated bounded scheduler for blocking L2 cache reads and async fills,
+     * isolated from {@link #credentialDecryptScheduler()}.
+     */
+    @Bean(destroyMethod = "dispose")
+    public CacheIoScheduler cacheIoScheduler() {
+        return new CacheIoScheduler();
     }
 
     /**

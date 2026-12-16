@@ -26,4 +26,11 @@ public record CachedResponse(int statusCode, String contentType, Map<String, Lis
     public byte[] body() {
         return body.clone();
     }
+
+    /**
+     * Returns the cached body length without copying the underlying array.
+     */
+    public int bodyLength() {
+        return body.length;
+    }
 }

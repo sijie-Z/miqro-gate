@@ -104,6 +104,7 @@ miqrokey:
     l1:
       enabled: ${MIQROKEY_CACHE_L1_ENABLED:true}
       ttl: ${MIQROKEY_CACHE_L1_TTL:300s}
+      max-bytes: ${MIQROKEY_CACHE_L1_MAX_BYTES:64MB}
     l2:
       enabled: ${MIQROKEY_CACHE_L2_ENABLED:true}
       ttl: ${MIQROKEY_CACHE_L2_TTL:300s}
