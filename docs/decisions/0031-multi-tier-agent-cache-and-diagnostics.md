@@ -1,10 +1,21 @@
 # ADR-0031：多级 Agent 响应缓存 2.0、流式大正文通路与零正文缓存诊断
 
 - 日期：2026-12-16
-- 状态：**Proposed（待所有者拍板）**——本文只做架构方案、选项权衡与合规边界留档；**拍板前不实施任何放宽现有红线的代码改动**。
-- 效力：**无**。Phase 1A 已在 [ADR-0009](0009-enable-response-cache.md) 现行边界内完成热点分离（`getL1` 事件循环无阻塞直读 + `cache-io` 有界线程池 + 按字节权重与项目隔离驱逐）；本文 D1–D7 任一项均需所有者明确拍板并落入对应实施批次后才可改变默认行为或红线。
+- 状态：**Accepted**（2026-12-16，所有者拍板采纳 D1/D2/D3/D5/D6/D7 推荐选项及 D4 亲和选路；D4 改体子项保留 Key 级显式 opt-in 默认 OFF；详见 §0 采纳条件）。
+- 效力：**生效（分批次交付）**。Phase 1A 已在 [ADR-0009](0009-enable-response-cache.md) 边界内交付 L1/L2 热点分离与字节上限；Phase 1B–1E 按 §0 边界与开关逐批交付并可独立回滚。
 - 关联：issue #1581；[ADR-0002](0002-transparent-proxy.md)（透明代理）、[ADR-0005](0005-no-redis-v1.md)（v1 不引 Redis 与 SPI 演进预留）、[ADR-0009](0009-enable-response-cache.md)（响应缓存双重 opt-in 基线）、[ADR-0021](0021-same-product-credential-failover.md)（同产品凭证回退）、[ADR-0022](0022-semantic-cache-evaluation.md)（语义缓存合规边界与三层口径）、[ADR-0023](0023-request-side-cache-breakpoint-injection.md)（Anthropic 断点注入例外）、[ADR-0024](0024-request-side-rectification-retry.md)（改体边界先例）、[ADR-0030](0030-gemini-inbound-protocol.md)（Gemini 入站）、`CLAUDE.md` §2/§3、`docs/security.md` §7.1。
 - 触发事件：面向内部高强度 Coding Agents（Claude Code / Codex / Gemini CLI）与自研自主业务 Agent（MiqroForge Agent）的多轮长上下文与工具调用场景，以及未来商业化/多副本演进诉求，现有响应缓存与 256KB 全缓冲流水线存在结构性瓶颈，需逐项对齐产品红线与收益权衡。
+
+---
+
+## 0. 采纳条件（2026-12-16 所有者拍板）
+
+1. **缓存继续默认关闭**：全局 `miqrokey.cache.enabled=false`、`miqrokey.gateway.coalescer.enabled=false` 与 Key 级 `cache_policy='DISABLED'` 保持默认不变；只有管理员或用户显式为 Key 选择 `POLICY_EXACT_WITH_TOOLS` 且部署开启缓存时才免除 `X-MiQroKey-Cacheable: 1` 头（客户端仍可用 `X-MiQroKey-Cacheable: 0` 强制绕过）。
+2. **绝不串台、绝不缓存工具调用响应**：启用 `POLICY_EXACT_WITH_TOOLS` 或请求含 `tools/tool_choice` 时强制绕过 `semanticScope`，改用完整规范化 JSON（Full Canonical Context SHA-256）构键；仍需响应零 `tool_call` 输出（`!containsToolCall()`）且采样参数确定性（未设 `temperature` / `temperature=0` 或显式携带 `seed`）。
+3. **零正文底线不变**：不记录 Prompt、代码、工具正文与模型回答；D3 缓存击穿诊断仅允许按开关保存 32 字节（4×8 字节）不可逆结构摘要哈希并在 `docs/security.md` §7.1 披露。
+4. **`cache_entry` 保持常规持久化表**：为保护 `UsageStatsRepositoryImpl` 中 `cache_hit_event JOIN cache_entry` 的历史 `savedByGatewayCache` ROI 口径，禁止将其改为 `UNLOGGED TABLE`；项目驱逐使用设置 `expires_at = now()`（或兼容方式）而非删除历史统计所需关联记录。
+5. **默认单机零中间件不动**：默认部署继续使用 Caffeine L1 + PostgreSQL L2 + PostgreSQL `LISTEN/NOTIFY` 跨副本 L1 失效广播，不强制引入 Redis；可选 Redis/Valkey L2 SPI 仅在企业集群显式配置 `miqrokey.cache.l2.provider=redis` 时生效。
+6. **两路径流式大正文通路默认 opt-in 关闭且 fail-closed**：Path B（>256KB 直通上游、上限 16MB）通过配置开关控制，默认保持现行 `max-proxy-buffer=256KB` → `413` 行为；开启后自动跳过响应缓存与断点注入，且在首窗无法解析出合法 `model` 时必须 fail-closed 拒收，不得绕过模型授权检查。
 
 ---
 
@@ -112,7 +123,8 @@
 
 ---
 
-## 4. 未拍板前的边界
+## 4. 拍板后分批演进与回滚开关
 
-- 本文件当前处于 **Proposed** 状态：**`CacheEligibility`、`CacheKeyFactory`、`CacheBreakpointInjector`、`McpProxyController` 及 `maxProxyBuffer=256KB` 行为全部维持原状**，不提前写任何突破红线的实现代码。
-- 拍板后将按模块逐项补充技术设计（含 Flyway migration 序号规划、契约测试清单与回滚开关），并同步修订 `CLAUDE.md` §2/§3、`docs/security.md` §7.1 及相关契约文档。
+- **Phase 1A**（PR #1580）：在 ADR-0009 边界内完成 `getL1` 无阻塞快路径、`CacheIoScheduler` 隔离、字节权重 Caffeine L1 与项目索引驱逐。
+- **Phase 1B**：交付 D1（`V88` + `POLICY_EXACT_WITH_TOOLS` + Full Canonical Key 防串台）、D2（解耦 `RequestCoalescer`）与 D7a（PostgreSQL `LISTEN/NOTIFY` 跨副本 L1 失效 + 保留历史 ROI 的 `expires_at = now()` L2 失效），保留独立开关与 `DISABLED` 默认态可瞬时回滚。
+- **Phase 1C–1E**：依次交付 D5（opt-in Path B >256KB 流式大正文直通）、D3（32 字节 4 段不可逆摘要 Cache-Bust 诊断，同步披露 `docs/security.md` §7.1）、D4/D6 与 D7b（可选 Redis/Valkey L2 SPI），每批均附完整 Flyway 规划、契约测试与 OpenAPI/文档同步。

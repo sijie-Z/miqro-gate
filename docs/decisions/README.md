@@ -37,6 +37,8 @@
 - [ADR-0028：服务端工具调用的计价单位（per-call pricing）（Accepted，2026-11-27；第 1 轮 V83 + 按种类采集已实现）](0028-per-call-pricing.md)
 - [ADR-0029：Key 级配额——每人可多把 Key 时的最后一道闸（Accepted，2026-11-29）](0029-virtual-key-quota.md)
 - [ADR-0030：Gemini 原生协议入站（Accepted，2026-12-09；协议面与红线边界已定，§4 的六项实现前必须逐条定）](0030-gemini-inbound-protocol.md)
+- [ADR-0031：多级 Agent 响应缓存 2.0、流式大正文通路与零正文缓存诊断（Accepted，2026-12-16：D1/D2/D3/D5/D6/D7 + D4 亲和选路；详见 §0）](0031-multi-tier-agent-cache-and-diagnostics.md)
+- [ADR-0032：双轨信任供应商目录——官方签名基线 + 租户自定义私有模型上游（Accepted，2026-12-16：选项 B；详见 §0）](0032-dual-trust-provider-catalog.md)
 
 ## 已被取代
 
@@ -45,7 +47,5 @@
 ## 待拍板（等一句话）
 
 - [ADR-0026：速率限流（TPM/RPM）评估与决策留档（Proposed，待所有者拍板；选项 D「只告警」已作为观测一期交付：issue #706 / PR #1016，A/B/C 未动）](0026-rate-limiting-evaluation.md)
-- [ADR-0031：多级 Agent 响应缓存 2.0、流式大正文通路与零正文缓存诊断（Proposed，待所有者拍板）](0031-multi-tier-agent-cache-and-diagnostics.md)
-- [ADR-0032：双轨信任供应商目录——官方签名基线 + 租户自定义私有模型上游（Proposed，待所有者拍板）](0032-dual-trust-provider-catalog.md)
 
 - （非独立提案）ADR-0024 的二期选项 C/D/E：正文已「部分 Accepted」，二期未拍板——按文件 §3 的触发条件、等一期观察数据支持。

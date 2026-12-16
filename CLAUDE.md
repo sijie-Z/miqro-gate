@@ -38,7 +38,7 @@
 - 默认不限流、不因预算阻断，只做 Webhook 告警。**已由 [ADR-0020](docs/decisions/0020-quota-soft-landing.md) 修订**：标记为 `REJECT` 的配额规则在超限后拒绝请求（返回 429 + `Retry-After`），其余仍不限流、不做预算熔断。
 - 不保存 prompt、代码、工具正文和模型回答。
 - 原始用量永久保留，直到管理员手动删除。
-- 响应缓存已实现但默认关闭（ADR-0009 双重 opt-in，另需网关总开关）；语义缓存不启用；不部署 Redis（ADR-0005）。
+- 响应缓存已实现但默认关闭（ADR-0009 双重 opt-in，另需网关总开关）；语义缓存不启用；不部署 Redis（ADR-0005）。**已由 [ADR-0031](docs/decisions/0031-multi-tier-agent-cache-and-diagnostics.md) 扩展**：支持 Key 级 `POLICY_EXACT_WITH_TOOLS`（默认仍 `DISABLED`）与解耦 Single-Flight 请求合并（默认关）；默认部署仍不依赖 Redis（PG L2 + PG `LISTEN/NOTIFY` 跨副本 L1 失效），可选 Redis L2 SPI 仅企业集群按需启用。
 - `/v1/models` 必须按 Virtual Key 权限返回模型。
 - 支持 PAYG、个人 Plan、团队 Plan、企业 Plan；团队 Plan 不能简化为单一共享 Key。
 - 不依赖 LiteLLM/Bifrost 运行时。
@@ -53,7 +53,7 @@
 - Gateway 的路由和凭证使用版本化只读快照；热路径不同步查询控制面。
 - usage 持久化在专用有界执行器中批量写入 PostgreSQL；队列必须有容量、指标和告警，不能无界增长。
 - 透明代理不得重排、标准化或补写推理请求 JSON。**唯一例外**：[ADR-0023](docs/decisions/0023-request-side-cache-breakpoint-injection.md) 的 prompt 缓存断点注入——仅在该 Key 显式开启 `cacheInjectionPolicy=BREAKPOINTS` 且请求为 `POST /v1/messages` 时，允许**只新增** `cache_control` 断点（总数 ≤4）；不删除既有标记、不重排、不改写既有内容。开关关闭时（默认）仍逐字节透明，且本条不得被引作「网关可以改请求」的先例。
-- 所有上游 URL 必须来自编译期适配器或已签名数据目录，禁止用用户输入构造任意代理目标。
+- 所有上游 URL 必须来自编译期适配器或已签名数据目录，禁止用用户输入构造任意代理目标。**[ADR-0032](docs/decisions/0032-dual-trust-provider-catalog.md) 双轨例外**：仅当部署级总开关 `MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED=true`（默认 `false`）时，允许 `SYSTEM_ADMIN` 在独立 `TENANT_CUSTOM` 轨道下注册自定义上游端点，强制受 `UpstreamTargetValidator`、DNS 防重绑定与追加审计哈希链约束；`OFFICIAL_SIGNED` 官方基线永不可被管理接口改写。
 - Virtual Key 只保存 HMAC 摘要；真实上游 Key 使用 AES-256-GCM 加密。
 - 禁止记录或测试快照中出现完整 Secret。
 

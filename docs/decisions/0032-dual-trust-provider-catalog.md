@@ -1,10 +1,20 @@
 # ADR-0032：双轨信任供应商目录——官方签名基线 + 租户自定义私有模型上游
 
 - 日期：2026-12-16
-- 状态：**Proposed（待所有者拍板）**——本文只做安全边界、选项权衡与审计模型留档；**拍板前不新增任何绕过签名目录的管理员建产品写接口**。
-- 效力：**无**。在所有者明确同意并修改 `CLAUDE.md` §3「所有上游 URL 必须来自编译期适配器或已签名数据目录」及 `docs/security.md` §6 前，生产 `provider_products` 表的唯一写入者维持为 `CatalogSeedService`。
+- 状态：**Accepted**（2026-12-16，所有者拍板采纳选项 B 双轨信任目录；详见 §0 采纳条件）。
+- 效力：**生效（等对应实施批次交付）**。仅当部署级总开关 `MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED=true`（默认 `false`）且满足 §0 全部护栏时，才允许 `SYSTEM_ADMIN` 在独立的 `TENANT_CUSTOM` 轨道创建受控自定义上游产品；`OFFICIAL_SIGNED` 官方签名基线永久保持只读。
 - 关联：issue #1581；[ADR-0002](0002-transparent-proxy.md)（透明代理）、[ADR-0030](0030-gemini-inbound-protocol.md)（Gemini 原生协议入站与目录阻塞）、`CatalogSeedService.java`、`ProviderCatalog.java`、`UpstreamTargetValidator.java`、`docs/security.md` §6/§9、`docs/provider-catalog.md`。
 - 触发事件：两项长期实践矛盾同时收敛至此——① 官方公有云目录采用离线 Ed25519 私钥签名防供应链篡改，但私钥按设计不在代码库内，导致新协议（如 ADR-0030 Gemini 产品上线）在未签发新目录前受阻；② 内部与未来企业客户存在大量自有私有推理端点（vLLM / SGLang / Ollama / 企业内网网关 / Azure 专有域名），无法每次靠更新静态签名包上线。
+
+---
+
+## 0. 采纳条件（2026-12-16 所有者拍板）
+
+1. **官方签名轨道（`OFFICIAL_SIGNED`）永久不可变**：`CatalogSeedService` 仅管理 `trust_tier='OFFICIAL_SIGNED'` 行；任何管理端 API 均禁止创建、编辑、覆盖或删除官方产品及其内置 `product_code` 命名空间。
+2. **默认总开关关闭**：部署级环境变量 `MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED` 必须默认 `false`；未显式开启时，`TENANT_CUSTOM` 写入接口 fail-closed 拒绝。
+3. **严格最小权限**：即使开启全局开关，也仅限 `SYSTEM_ADMIN` 操作（绝不对普通用户开放），且命名强制使用 `custom:*` 独立前缀与 UI 显式非签名警示。
+4. **SSRF 与协议红线不降级**：录入、更新与转发全链路强制校验 `UpstreamTargetValidator` 与 `ValidatingAddressResolverGroup`（默认 `https` + 公网地址，内网需运维 `MIQROKEY_UPSTREAM_ALLOWED_CIDRS` 显式放行）；必须显式声明受支持的 `ProtocolFamily` 与白名单 `auth_scheme`（`BEARER` 或受控请求头），继续坚守 ADR-0002 零跨协议转换原则。
+5. **不可抵赖全量审计与官方目录独立性**：全部变更写入 `admin_audit_events` 追加哈希链；官方 Google Gemini 产品目录依然遵循 [ADR-0030](0030-gemini-inbound-protocol.md) 离线签名流程，不由本 ADR 替代或绕过。
 
 ---
 
@@ -72,17 +82,8 @@
 
 ---
 
-## 5. 待所有者拍板清单
+## 5. 拍板结论与文档/测试交付约束
 
-1. **是否采纳选项 B（双轨信任目录）**，还是**采纳选项 A（维持纯离线签名目录、禁止控制台自定义上游）**？
-2. **若采纳选项 B，默认开关与权限边界**：
-   - 是否锁定部署级环境变量总开关（如 `MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED=false` 默认关），仅授权部署开启？
-   - 是否锁定只有 `SYSTEM_ADMIN`（在开启全局开关后）可创建/管理 `TENANT_CUSTOM` 产品？
-3. **关于 ADR-0030 官方 Gemini 产品签名目录**：所有者是选择 ① 提供/授权官方目录签名更新，② 仅先依靠 `TENANT_CUSTOM`（若采纳选项 B）验证私有端点，还是 ③ 维持暂缓？
-
----
-
-## 6. 未拍板前的边界
-
-- 本 ADR 处于 **Proposed** 状态：**仓库内不新增任何创建/编辑 `provider_products` 的接口、表结构变更或目录绕过逻辑**。
-- 若拍板采纳选项 B，将同步更新 `CLAUDE.md` §3、`docs/security.md` §6、`docs/database-schema.md` 及 `docs/api-contract.md`，并附带完整的权限隔离、SSRF 阻断与审计哈希链契约测试。
+- **拍板结论**：采纳选项 B（双轨信任目录），总开关 `MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED=false` 默认关闭，且仅授权 `SYSTEM_ADMIN` 管理 `TENANT_CUSTOM` 条目。
+- **官方 Gemini 签名目录**：继续维持按 ADR-0030 离线签名流程等待所有者私钥/信任根发布；私有 Gemini 反代或内部推理网关可在对应实施批次通过 `TENANT_CUSTOM` 合规接入。
+- **实施与文档同步要求**：交付该能力的 PR 必须同步更新 `docs/security.md` §6、`docs/database-schema.md` 及 `docs/api-contract.md`，并附带权限隔离（普通用户 403）、`OFFICIAL_SIGNED` 不可变保护、SSRF 阻断与审计哈希链契约测试。
