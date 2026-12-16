@@ -1,10 +1,13 @@
 package com.miqroera.miqrokey.controlplane.controller;
 
+import com.miqroera.miqrokey.controlplane.dto.ProjectCacheInvalidateView;
 import com.miqroera.miqrokey.controlplane.security.UserContext;
 import com.miqroera.miqrokey.controlplane.service.AdminOrgService;
 import com.miqroera.miqrokey.controlplane.service.AdminOrgService.ProjectMemberView;
+import com.miqroera.miqrokey.controlplane.service.ProjectCacheInvalidationService;
 import com.miqroera.miqrokey.domain.model.Project;
 import com.miqroera.miqrokey.domain.model.ProjectStatus;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -26,10 +29,13 @@ import java.util.UUID;
 public class AdminProjectController {
 
     private final AdminOrgService orgService;
+    private final ProjectCacheInvalidationService cacheInvalidationService;
     private final UserContext userContext;
 
-    public AdminProjectController(AdminOrgService orgService, UserContext userContext) {
+    public AdminProjectController(AdminOrgService orgService, ProjectCacheInvalidationService cacheInvalidationService,
+            UserContext userContext) {
         this.orgService = orgService;
+        this.cacheInvalidationService = cacheInvalidationService;
         this.userContext = userContext;
     }
 
@@ -68,6 +74,16 @@ public class AdminProjectController {
         orgService.removeProjectMember(admin.tenantId(), admin.id(), projectId, userId);
     }
 
+    /**
+     * Expires cached L2 responses for a project while preserving historical ROI
+     * rows and broadcasts L1 invalidation to gateway replicas (ADR-0031 D7a).
+     */
+    @PostMapping("/{projectId}/cache/invalidate")
+    public ProjectCacheInvalidateView invalidateCache(@PathVariable UUID projectId, HttpServletRequest httpReq) {
+        var admin = userContext.getUser();
+        return cacheInvalidationService.invalidateProject(admin.tenantId(), admin.id(), projectId, requestId(httpReq));
+    }
+
     // -------------------------------------------------------------------
     // CAA Project Registry (V56, Spec v1.1 §7.4)
     // -------------------------------------------------------------------
@@ -88,6 +104,11 @@ public class AdminProjectController {
     public void removeRepository(@PathVariable UUID projectId, @PathVariable UUID mappingId) {
         var admin = userContext.getUser();
         orgService.removeProjectRepository(admin.tenantId(), admin.id(), projectId, mappingId);
+    }
+
+    private static String requestId(HttpServletRequest request) {
+        String header = request.getHeader("X-Request-Id");
+        return header != null && !header.isBlank() ? header : UUID.randomUUID().toString();
     }
 
     /**

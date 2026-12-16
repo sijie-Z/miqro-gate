@@ -50,7 +50,11 @@ import {
 } from '@/ui';
 import type { UiSelectOption } from '@/ui';
 import { KEYS_GUIDE } from '@/content/pageGuides';
-import type { VirtualKeyCacheInjectionPolicy, VirtualKeyPurpose } from '@/types/api';
+import type {
+  VirtualKeyCacheInjectionPolicy,
+  VirtualKeyCachePolicy,
+  VirtualKeyPurpose,
+} from '@/types/api';
 import type {
   CreateVirtualKeyResponse,
   MeGrantsResponse,
@@ -71,7 +75,7 @@ const createProjectId = ref('');
 const createGrantId = ref('');
 const createPurpose = ref<VirtualKeyPurpose>('CLAUDE_CODE');
 const createModels = ref<string[]>([]);
-const createCachePolicy = ref<'DISABLED' | 'ENABLED'>('DISABLED');
+const createCachePolicy = ref<VirtualKeyCachePolicy>('DISABLED');
 // ADR-0023: per-key request-side cache breakpoint injection (default OFF).
 const createCacheInjectionPolicy = ref<VirtualKeyCacheInjectionPolicy>('OFF');
 // V81: optional hard expiry. `datetime-local` yields "YYYY-MM-DDTHH:mm" with no
@@ -576,6 +580,16 @@ function codexConfigSnippet(): string {
     : codexTomlSnippet(gatewayBaseUrl(), usageModel());
 }
 
+function isCachePolicyActive(policy?: string | null): boolean {
+  return policy === 'ENABLED' || policy === 'POLICY_EXACT_WITH_TOOLS';
+}
+
+function cachePolicyLabel(policy?: string | null): string {
+  if (policy === 'POLICY_EXACT_WITH_TOOLS') return 'Agent 精确';
+  if (policy === 'ENABLED') return '开启';
+  return '关闭';
+}
+
 function gatewayBaseUrl(): string {
   return (revealData.value?.baseUrl ?? usageKey.value?.baseUrl ?? '').replace(/\/+$/, '');
 }
@@ -984,10 +998,26 @@ function statusTone(
                 />
                 <span>开启</span>
               </label>
+              <label
+                class="next-keys__seg"
+                :class="{
+                  'next-keys__seg--on': createCachePolicy === 'POLICY_EXACT_WITH_TOOLS',
+                }"
+              >
+                <input
+                  v-model="createCachePolicy"
+                  type="radio"
+                  name="cache-policy"
+                  value="POLICY_EXACT_WITH_TOOLS"
+                  class="next-keys__seg-input"
+                />
+                <span>Agent 精确（含 Tools）</span>
+              </label>
             </div>
             <p class="next-keys__field-hint">
-              开启后网关会缓存该密钥的响应（需客户端声明 X-MiQroKey-Cacheable:
-              1；工具调用永不缓存）。
+              开启需客户端声明 X-MiQroKey-Cacheable: 1（工具调用不缓存）；「Agent
+              精确」免请求头并允许工具定义（按完整正文构键、响应含 tool_call
+              不缓存，X-MiQroKey-Cacheable: 0 可跳过）。
             </p>
           </div>
           <div v-if="createGrantId" class="next-keys__field">
@@ -1217,12 +1247,13 @@ function statusTone(
         </template>
         <template #cachePolicy="{ row }">
           <span
+            data-testid="key-cache-policy"
             :class="
-              (row as VirtualKeyView).cachePolicy === 'ENABLED'
+              isCachePolicyActive((row as VirtualKeyView).cachePolicy)
                 ? 'next-keys__cache next-keys__cache--on'
                 : 'next-keys__cache'
             "
-            >{{ (row as VirtualKeyView).cachePolicy === 'ENABLED' ? '开启' : '关闭' }}</span
+            >{{ cachePolicyLabel((row as VirtualKeyView).cachePolicy) }}</span
           >
         </template>
         <template #cacheInjectionPolicy="{ row }">
