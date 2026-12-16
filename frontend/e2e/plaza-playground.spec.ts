@@ -96,7 +96,7 @@ test('模型广场 explains an empty plaza instead of two blank tables', async (
   await expect(page.getByTestId('plaza-table')).toHaveCount(0);
 });
 
-test("试调台 reads the key's models and sends one real call over /v1/", async ({ page }) => {
+test("试调台 reads the key's models and streams one real call over /v1/", async ({ page }) => {
   await mockSession(page);
   await page.route('**/api/v1/me/plaza/models', (route) => route.fulfill({ json: PLAZA }));
 
@@ -113,10 +113,14 @@ test("试调台 reads the key's models and sends one real call over /v1/", async
     chatAuth = route.request().headers()['authorization'] ?? '';
     chatBody = route.request().postDataJSON() as Record<string, unknown>;
     return route.fulfill({
-      json: {
-        choices: [{ message: { content: '你好，这是一次真实调用。' } }],
-        usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
-      },
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      body: [
+        'data: {"choices":[{"delta":{"content":"你好，"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"这是一次真实调用。"}}]}\n\n',
+        'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}}\n\n',
+        'data: [DONE]\n\n',
+      ].join(''),
     });
   });
 
@@ -125,13 +129,13 @@ test("试调台 reads the key's models and sends one real call over /v1/", async
   await page.getByTestId('playground-load-models').click();
   await expect(page.getByTestId('playground-models-count')).toContainText('2');
 
-  // Pick the model through the real select, write a prompt, send.
+  // Pick the model through the real select, write a prompt, send (streaming default).
   await page.getByTestId('playground-model').click();
   await page.getByRole('option', { name: 'deepseek-v4-flash' }).click();
   await page.getByTestId('playground-prompt').fill('用一句话解释 API 网关');
   await page.getByTestId('playground-send').click();
 
-  await expect(page.getByTestId('playground-reply')).toContainText('一次真实调用');
+  await expect(page.getByTestId('playground-reply')).toContainText('你好，这是一次真实调用。');
   const meta = page.getByTestId('playground-meta');
   await expect(meta).toContainText('输入 12 tokens');
   await expect(meta).toContainText('输出 8 tokens');
@@ -142,6 +146,10 @@ test("试调台 reads the key's models and sends one real call over /v1/", async
   expect(chatAuth).toBe('Bearer mqk_live_demo_secret');
   expect(chatBody?.model).toBe('deepseek-v4-flash');
   expect(chatBody?.max_tokens).toBe(512);
+  expect(chatBody?.stream).toBe(true);
+  expect(chatBody?.stream_options).toEqual({ include_usage: true });
+  expect('temperature' in (chatBody ?? {})).toBe(false);
+  expect('top_p' in (chatBody ?? {})).toBe(false);
 
   // …and stayed out of browser storage (页面内存 only, 不保存).
   const storage = await page.evaluate(() =>
@@ -151,6 +159,44 @@ test("试调台 reads the key's models and sends one real call over /v1/", async
     }),
   );
   expect(storage).not.toContain('mqk_live_demo_secret');
+});
+
+test('试调台 forwards custom generation params verbatim and handles missing usage', async ({
+  page,
+}) => {
+  await mockSession(page);
+  await page.route('**/api/v1/me/plaza/models', (route) => route.fulfill({ json: PLAZA }));
+  await page.route('**/v1/models', (route) =>
+    route.fulfill({ json: { object: 'list', data: [{ id: 'deepseek-v4-flash' }] } }),
+  );
+  let chatBody: Record<string, unknown> | null = null;
+  await page.route('**/v1/chat/completions', (route) => {
+    chatBody = route.request().postDataJSON() as Record<string, unknown>;
+    return route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      body: 'data: {"choices":[{"delta":{"content":"无用量帧回复"}}]}\n\ndata: [DONE]\n\n',
+    });
+  });
+
+  await page.goto('/app/playground');
+  await page.locator('[data-testid="playground-key"]').fill('mqk_live_demo_secret');
+  await page.getByTestId('playground-load-models').click();
+  await expect(page.getByTestId('playground-models-count')).toContainText('1');
+  await page.getByTestId('playground-model').click();
+  await page.getByRole('option', { name: 'deepseek-v4-flash' }).click();
+
+  await page.getByTestId('playground-max-tokens').fill('1024');
+  await page.getByTestId('playground-temperature').fill('0.7');
+  await page.getByTestId('playground-top-p').fill('0.9');
+  await page.getByTestId('playground-prompt').fill('参数透传验证');
+  await page.getByTestId('playground-send').click();
+
+  await expect(page.getByTestId('playground-reply')).toContainText('无用量帧回复');
+  await expect(page.getByTestId('playground-usage-missing')).toContainText('未返回用量');
+  expect(chatBody?.max_tokens).toBe(1024);
+  expect(chatBody?.temperature).toBe(0.7);
+  expect(chatBody?.top_p).toBe(0.9);
 });
 
 test('试调台 surfaces the gateway envelope on rejection', async ({ page }) => {
