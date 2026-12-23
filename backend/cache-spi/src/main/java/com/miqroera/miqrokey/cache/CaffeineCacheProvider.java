@@ -97,6 +97,17 @@ public final class CaffeineCacheProvider implements GatewayResponseCache {
     }
 
     @Override
+    public void invalidateL1Project(UUID tenantId, UUID projectId) {
+        if (tenantId == null) {
+            return;
+        }
+        if (projectId != null) {
+            evictScope(new ProjectScope(tenantId, projectId));
+        }
+        evictScope(new ProjectScope(tenantId, null));
+    }
+
+    @Override
     public long l1Size() {
         return cache.estimatedSize();
     }

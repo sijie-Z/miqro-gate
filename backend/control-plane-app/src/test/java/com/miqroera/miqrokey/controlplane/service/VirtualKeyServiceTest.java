@@ -199,6 +199,39 @@ class VirtualKeyServiceTest {
     }
 
     @Test
+    void createAcceptsPolicyExactWithTools() {
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(TENANT, TAG)));
+        when(grantRepository.findById(GRANT_ID)).thenReturn(Optional.of(activeGrant()));
+        when(membershipRepository.exists(PROJECT_ID, USER_ID)).thenReturn(true);
+        when(grantRepository.findModelIds(GRANT_ID)).thenReturn(Set.of());
+        when(keyCrypto.generate(TENANT, TAG)).thenReturn(material());
+
+        var req = new CreateVirtualKeyRequest("agent-key", PROJECT_ID, null, PRODUCT_ID, GRANT_ID,
+                VirtualKeyPurpose.CLAUDE_CODE, List.of(), "POLICY_EXACT_WITH_TOOLS");
+        service.create(user, req, "req");
+
+        ArgumentCaptor<VirtualKey> inserted = ArgumentCaptor.forClass(VirtualKey.class);
+        verify(keyRepository).insert(inserted.capture());
+        assertThat(inserted.getValue().cachePolicy()).isEqualTo("POLICY_EXACT_WITH_TOOLS");
+    }
+
+    @Test
+    void createRejectsInvalidCachePolicy() {
+        when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(TENANT, TAG)));
+        when(grantRepository.findById(GRANT_ID)).thenReturn(Optional.of(activeGrant()));
+        when(membershipRepository.exists(PROJECT_ID, USER_ID)).thenReturn(true);
+        when(grantRepository.findModelIds(GRANT_ID)).thenReturn(Set.of());
+
+        var req = new CreateVirtualKeyRequest("bad-cache-key", PROJECT_ID, null, PRODUCT_ID, GRANT_ID,
+                VirtualKeyPurpose.CLAUDE_CODE, List.of(), "BOGUS");
+        assertThatThrownBy(() -> service.create(user, req, "req")).isInstanceOfSatisfying(ApiException.class, e -> {
+            assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(e.getCode()).isEqualTo("CACHE_POLICY_INVALID");
+        });
+        verify(keyRepository, never()).insert(any());
+    }
+
+    @Test
     void createRejectsProjectOutsideTenant() {
         when(projectRepository.findById(PROJECT_ID)).thenReturn(Optional.of(activeProject(OTHER_TENANT, TAG)));
 

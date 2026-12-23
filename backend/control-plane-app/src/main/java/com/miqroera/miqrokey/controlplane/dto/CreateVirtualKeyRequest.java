@@ -26,8 +26,9 @@ import java.util.UUID;
  *            model IDs to authorize on the key; empty/absent grants all models
  *            of the credential grant
  * @param cachePolicy
- *            {@code "DISABLED"} (default) or {@code "ENABLED"} (ADR-0009 opt-in
- *            caching)
+ *            {@code "DISABLED"} (default), {@code "ENABLED"} (ADR-0009 header
+ *            opt-in caching), or {@code "POLICY_EXACT_WITH_TOOLS"} (ADR-0031 D1
+ *            headerless tool-aware deterministic caching)
  * @param cacheInjectionPolicy
  *            {@code "OFF"} (default) or {@code "BREAKPOINTS"} (ADR-0023 opt-in
  *            request-side prompt-cache breakpoint injection on
@@ -35,8 +36,9 @@ import java.util.UUID;
  */
 public record CreateVirtualKeyRequest(@Size(max = 200) String name, @NotNull UUID projectId, List<UUID> projectIds,
         @NotNull UUID providerProductId, @NotNull UUID credentialGrantId, @NotNull VirtualKeyPurpose purpose,
-        List<@Size(max = 128) String> allowedModels, @Pattern(regexp = "DISABLED|ENABLED") String cachePolicy,
-        Instant expiresAt, @Pattern(regexp = "OFF|BREAKPOINTS") String cacheInjectionPolicy) {
+        List<@Size(max = 128) String> allowedModels,
+        @Pattern(regexp = "DISABLED|ENABLED|POLICY_EXACT_WITH_TOOLS") String cachePolicy, Instant expiresAt,
+        @Pattern(regexp = "OFF|BREAKPOINTS") String cacheInjectionPolicy) {
 
     /** The shape every caller had before cache-injection policy existed. */
     public CreateVirtualKeyRequest(String name, UUID projectId, List<UUID> projectIds, UUID providerProductId,

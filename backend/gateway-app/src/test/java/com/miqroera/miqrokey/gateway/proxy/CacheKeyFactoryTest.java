@@ -711,4 +711,76 @@ class CacheKeyFactoryTest {
                     .isNotEqualTo(factory.compute(ctx, "gpt-5.2", secondConversation, CHAT_FAMILY));
         }
     }
+
+    @Nested
+    @DisplayName("Full canonical context (ADR-0031 D1) and decoupled coalesce key (D2)")
+    class AgentFullContextAndCoalesce {
+
+        @Test
+        @DisplayName("fullContext bypasses semanticScope so multi-turn histories with the same last user turn never collide")
+        void multiTurnWithSameLastUserTurnDoesNotCollideUnderFullContext() {
+            byte[] turnA = json(
+                    "{\"model\":\"gpt-4o-mini\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"ls\"}}],"
+                            + "\"messages\":[{\"role\":\"system\",\"content\":\"agent\"},{\"role\":\"user\",\"content\":\"step 1\"},"
+                            + "{\"role\":\"assistant\",\"content\":\"reply 1\"},{\"role\":\"user\",\"content\":\"继续\"}]}");
+            byte[] turnB = json(
+                    "{\"model\":\"gpt-4o-mini\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"ls\"}}],"
+                            + "\"messages\":[{\"role\":\"system\",\"content\":\"agent\"},{\"role\":\"user\",\"content\":\"step 2\"},"
+                            + "{\"role\":\"assistant\",\"content\":\"reply 2\"},{\"role\":\"user\",\"content\":\"继续\"}]}");
+
+            // Semantic mode only looks at system + last user turn ("继续"), so it would share
+            // a key.
+            assertThat(factory.compute(ctx, "gpt-4o-mini", turnA, CHAT_FAMILY, false))
+                    .isEqualTo(factory.compute(ctx, "gpt-4o-mini", turnB, CHAT_FAMILY, false));
+
+            // Full-context mode MUST split them and also isolate its namespace from
+            // semantic keys.
+            CacheKey fullA = factory.compute(ctx, "gpt-4o-mini", turnA, CHAT_FAMILY, true);
+            CacheKey fullB = factory.compute(ctx, "gpt-4o-mini", turnB, CHAT_FAMILY, true);
+            assertThat(fullA).isNotEqualTo(fullB);
+            assertThat(fullA).isNotEqualTo(factory.compute(ctx, "gpt-4o-mini", turnA, CHAT_FAMILY, false));
+        }
+
+        @Test
+        @DisplayName("fullContext hashes tool definition changes and preserves key-order normalization")
+        void fullContextDistinguishesToolsAndNormalizesKeyOrder() {
+            byte[] withToolA = json(
+                    "{\"model\":\"gpt-4o-mini\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"read\"}}],"
+                            + "\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+            byte[] withToolAReordered = json(
+                    "{\"messages\":[{\"content\":\"hi\",\"role\":\"user\"}],\"tools\":[{\"function\":{\"name\":\"read\"},\"type\":\"function\"}],\"model\":\"gpt-4o-mini\"}");
+            byte[] withToolB = json(
+                    "{\"model\":\"gpt-4o-mini\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"write\"}}],"
+                            + "\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+
+            assertThat(factory.compute(ctx, "gpt-4o-mini", withToolA, CHAT_FAMILY, true))
+                    .isEqualTo(factory.compute(ctx, "gpt-4o-mini", withToolAReordered, CHAT_FAMILY, true));
+            assertThat(factory.compute(ctx, "gpt-4o-mini", withToolA, CHAT_FAMILY, true))
+                    .isNotEqualTo(factory.compute(ctx, "gpt-4o-mini", withToolB, CHAT_FAMILY, true));
+        }
+
+        @Test
+        @DisplayName("fullContext falls back to raw body digest on malformed JSON so distinct bad payloads do not collide")
+        void malformedJsonUsesRawDigestUnderFullContext() {
+            byte[] badA = json("{not-json-a");
+            byte[] badB = json("{not-json-b");
+            assertThat(factory.compute(ctx, "gpt-4o-mini", badA, CHAT_FAMILY, true))
+                    .isNotEqualTo(factory.compute(ctx, "gpt-4o-mini", badB, CHAT_FAMILY, true));
+        }
+
+        @Test
+        @DisplayName("computeCoalesceKey isolates coalescing namespace and distinguishes histories")
+        void coalesceKeyIsolation() {
+            byte[] bodyA = json(
+                    "{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"a\"},{\"role\":\"user\",\"content\":\"hi\"}]}");
+            byte[] bodyB = json(
+                    "{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"b\"},{\"role\":\"user\",\"content\":\"hi\"}]}");
+
+            CacheKey coalesceA = factory.computeCoalesceKey(ctx, "gpt-4o-mini", bodyA, CHAT_FAMILY);
+            CacheKey coalesceB = factory.computeCoalesceKey(ctx, "gpt-4o-mini", bodyB, CHAT_FAMILY);
+            assertThat(coalesceA).isNotEqualTo(coalesceB);
+            assertThat(coalesceA).isNotEqualTo(factory.compute(ctx, "gpt-4o-mini", bodyA, CHAT_FAMILY, true));
+            assertThat(coalesceA).isNotEqualTo(factory.compute(ctx, "gpt-4o-mini", bodyA, CHAT_FAMILY, false));
+        }
+    }
 }

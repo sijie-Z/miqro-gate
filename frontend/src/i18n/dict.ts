@@ -1925,6 +1925,11 @@ export const DICT_1238: Record<string, string> = {
   'max_tokens 必须为 1 到 128000 之间的整数。': 'max_tokens must be an integer between 1 and 128000.',
   'temperature 必须为 0 到 2 之间的数值。': 'temperature must be a number between 0 and 2.',
   'top_p 必须为 0 到 1 之间的数值。': 'top_p must be a number between 0 and 1.',
+  // ADR-0031 D1: agent-native exact cache policy
+  'Agent 精确（含 Tools）': 'Agent exact (with Tools)',
+  'Agent 精确': 'Agent exact',
+  '开启需客户端声明 X-MiQroKey-Cacheable: 1（工具调用不缓存）；「Agent 精确」免请求头并允许工具定义（按完整正文构键、响应含 tool_call 不缓存，X-MiQroKey-Cacheable: 0 可跳过）。':
+    'Enabled requires X-MiQroKey-Cacheable: 1 (no tools). "Agent exact" needs no header, allows tool definitions, keys on canonical full context, skips responses with tool_call, and honors X-MiQroKey-Cacheable: 0.',
 };
 
 Object.assign(DICT, DICT_1238);
