@@ -2132,6 +2132,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/usage/cache-bust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["diagnose"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/usage/cache-bust/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/usage-deletions/preview": {
         parameters: {
             query?: never;
@@ -4823,6 +4855,48 @@ export interface components {
             cacheCreationTokens?: number | null;
             /** Format: int64 */
             totalTokens?: number | null;
+        };
+        SessionCacheBustReport: {
+            sessionId?: string | null;
+            /** Format: int32 */
+            totalTurns?: number | null;
+            /** Format: int32 */
+            cacheHitTurns?: number | null;
+            /** Format: int32 */
+            bustTurns?: number | null;
+            turns?: components["schemas"]["TurnDiagnosis"][] | null;
+        };
+        TurnDiagnosis: {
+            /** Format: uuid */
+            usageEventId?: string | null;
+            /** Format: date-time */
+            occurredAt?: string | null;
+            modelId?: string | null;
+            /** Format: uuid */
+            credentialId?: string | null;
+            /** Format: int64 */
+            inputTokens?: number | null;
+            /** Format: int64 */
+            cacheReadTokens?: number | null;
+            /** Format: int64 */
+            cacheCreationTokens?: number | null;
+            /** Format: int64 */
+            deltaSeconds?: number | null;
+            /** @enum {string|null} */
+            reason?: "FIRST_TURN" | "CACHE_HIT" | "TOOLS_MUTATED" | "SYSTEM_PROMPT_DYNAMIC" | "PARAMS_CHANGED" | "CREDENTIAL_SWITCHED" | "HISTORY_REWRITTEN" | "TTL_EXPIRED" | "UNKNOWN_MISS" | null;
+            toolsHash?: string | null;
+            systemHash?: string | null;
+            prefixHash?: string | null;
+            paramsHash?: string | null;
+        };
+        ProfiledSessionSummary: {
+            sessionId?: string | null;
+            /** Format: int64 */
+            turns?: number | null;
+            /** Format: int64 */
+            cacheHitTurns?: number | null;
+            /** Format: date-time */
+            lastOccurredAt?: string | null;
         };
         Preview: {
             /** Format: int64 */
@@ -9527,6 +9601,50 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["HourlyUsageReport"];
+                };
+            };
+        };
+    };
+    diagnose: {
+        parameters: {
+            query: {
+                sessionId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["SessionCacheBustReport"];
+                };
+            };
+        };
+    };
+    sessions: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ProfiledSessionSummary"][];
                 };
             };
         };

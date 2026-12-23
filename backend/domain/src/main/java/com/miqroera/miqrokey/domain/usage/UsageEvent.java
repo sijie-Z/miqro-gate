@@ -29,7 +29,18 @@ import java.util.UUID;
 public record UsageEvent(UUID id, UUID tenantId, String providerRequestId, UUID virtualKeyId, UUID projectId,
         UUID providerProductId, UUID credentialId, String modelId, CacheLevel cacheLevel, TokenBucket tokens,
         Long latencyMs, Integer upstreamStatusCode, byte[] cacheKey, boolean isComplete, boolean usageMissing,
-        String gatewayRequestId, Instant occurredAt, String clientIp, ContextAttribution attribution) {
+        String gatewayRequestId, Instant occurredAt, String clientIp, ContextAttribution attribution,
+        CacheBustFingerprints fingerprints) {
+
+    /** Compatibility constructor (pre-ADR-0031 D3): no cache-bust fingerprints. */
+    public UsageEvent(UUID id, UUID tenantId, String providerRequestId, UUID virtualKeyId, UUID projectId,
+            UUID providerProductId, UUID credentialId, String modelId, CacheLevel cacheLevel, TokenBucket tokens,
+            Long latencyMs, Integer upstreamStatusCode, byte[] cacheKey, boolean isComplete, boolean usageMissing,
+            String gatewayRequestId, Instant occurredAt, String clientIp, ContextAttribution attribution) {
+        this(id, tenantId, providerRequestId, virtualKeyId, projectId, providerProductId, credentialId, modelId,
+                cacheLevel, tokens, latencyMs, upstreamStatusCode, cacheKey, isComplete, usageMissing, gatewayRequestId,
+                occurredAt, clientIp, attribution, null);
+    }
 
     /**
      * CAA per-request attribution metadata (Spec v1.1 §7.1): the client's CLAIMS
