@@ -472,9 +472,13 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 
 | 方法与路径 | 用途 |
 |---|---|
-| `GET /api/v1/admin/provider-products` | 产品实例列表（供应商名、productCode、协议、Base URL host、实现状态、余额权威级别） |
-| `GET /api/v1/admin/provider-products/{id}` | 产品详情 |
+| `GET /api/v1/admin/provider-products` | 产品实例列表（`OFFICIAL_SIGNED` + 当前租户 `TENANT_CUSTOM`；含 `trustTier`/`status`/`version`） |
+| `GET /api/v1/admin/provider-products/capabilities` | 双轨目录能力查询（`customProductsEnabled`、`allowedProtocols`；ADR-0032） |
+| `GET /api/v1/admin/provider-products/{id}` | 产品详情（跨租户自定义产品返回 404） |
 | `GET /api/v1/admin/provider-products/providers` | 供应商列表 |
+| `POST /api/v1/admin/provider-products/custom` | 创建 `TENANT_CUSTOM` 私有端点（须 `MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED=true`，否则 403 `CUSTOM_PRODUCTS_DISABLED`；ADR-0032） |
+| `PATCH /api/v1/admin/provider-products/custom/{id}` | 更新 `TENANT_CUSTOM` 端点（`OFFICIAL_SIGNED` 永久拒写 403 `OFFICIAL_PRODUCT_IMMUTABLE`；乐观锁 `version`） |
+| `POST /api/v1/admin/provider-products/custom/{id}/disable` / `/enable` | 停用/启用 `TENANT_CUSTOM` 端点（停用后移出网关路由快照） |
 | `GET /api/v1/admin/subscriptions` / `/{id}` | 订阅列表/详情（含产品名） |
 | `POST /api/v1/admin/subscriptions` | 创建（`providerProductId`/`name`/`billingMode`/`planScope`/价格/配额/账期 `periodStart`+`periodEnd`+`renewalAt`） |
 | `PATCH /api/v1/admin/subscriptions/{id}` | 更新（价格/币种/配额/状态/账期三字段）；未提交或 `null` 的字段保留原值（本 PATCH 无清空入口） |
@@ -482,7 +486,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | `POST /api/v1/admin/subscriptions/{id}/seats` | 创建席位（`externalSeatRef`/`displayName`/`assignedUserId`） |
 | `PATCH /api/v1/admin/subscriptions/{id}/seats/{seatId}` | 分配/释放/禁用席位 |
 
-错误码：`PRODUCT_NOT_FOUND`（404）、`SUBSCRIPTION_NOT_FOUND`（404）、`SEAT_NOT_FOUND`（404）、`TIME_RANGE_INVALID`（400，账期须成对提交且 start 严格早于 end；PATCH 按合并后的最终值判定）。写操作审计 `SUBSCRIPTION_CREATE/UPDATE`、`SEAT_CREATE/UPDATE`。成员 Key（席位凭证）继续由 `/api/v1/admin/credentials` 管理（`seat_id` 关联）。
+错误码：`PRODUCT_NOT_FOUND`（404）、`PRODUCT_DISABLED`（409）、`CUSTOM_PRODUCTS_DISABLED`（403）、`OFFICIAL_PRODUCT_IMMUTABLE`（403）、`CUSTOM_PRODUCT_CODE_INVALID` / `CUSTOM_PRODUCT_PROTOCOL_INVALID` / `CUSTOM_PRODUCT_AUTH_INVALID` / `CUSTOM_PRODUCT_URL_REJECTED`（400）、`CUSTOM_PRODUCT_CODE_TAKEN` / `CONCURRENT_MODIFICATION`（409）、`SUBSCRIPTION_NOT_FOUND`（404）、`SEAT_NOT_FOUND`（404）、`TIME_RANGE_INVALID`（400，账期须成对提交且 start 严格早于 end；PATCH 按合并后的最终值判定）。写操作审计 `CUSTOM_PRODUCT_CREATE/UPDATE/DISABLE/ENABLE`、`SUBSCRIPTION_CREATE/UPDATE`、`SEAT_CREATE/UPDATE`。成员 Key（席位凭证）继续由 `/api/v1/admin/credentials` 管理（`seat_id` 关联）。
 
 ### 5.1 上游凭证
 

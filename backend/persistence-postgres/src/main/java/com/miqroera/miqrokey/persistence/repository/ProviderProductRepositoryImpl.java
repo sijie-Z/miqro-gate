@@ -31,8 +31,11 @@ public class ProviderProductRepositoryImpl implements ProviderProductRepository 
                     ? BalanceAuthority.valueOf(rs.getString("balance_authority"))
                     : null,
             ImplementationStatus.valueOf(rs.getString("implementation_status")), rs.getString("catalog_version"),
-            rs.getLong("version"), rs.getTimestamp("created_at").toInstant(),
-            rs.getTimestamp("updated_at").toInstant());
+            rs.getLong("version"), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(),
+            rs.getString("trust_tier") != null
+                    ? ProductTrustTier.valueOf(rs.getString("trust_tier"))
+                    : ProductTrustTier.OFFICIAL_SIGNED,
+            (UUID) rs.getObject("tenant_id"), rs.getString("status"));
 
     private final NamedParameterJdbcTemplate jdbc;
     public ProviderProductRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
@@ -75,7 +78,7 @@ public class ProviderProductRepositoryImpl implements ProviderProductRepository 
     @Transactional
     public ProviderProduct insert(ProviderProduct product) {
         jdbc.update(
-                "INSERT INTO provider_products (id, provider_id, product_code, display_name, billing_mode, plan_scope, credential_topology, quota_topology, supported_wire_protocols, base_url_templates, auth_scheme, model_catalog_strategy, plan_status_strategy, balance_authority, implementation_status, catalog_version, version, created_at, updated_at) VALUES (:id, :providerId, :productCode, :displayName, :billingMode, :planScope, :credentialTopology, :quotaTopology, :supportedWireProtocols::jsonb, :baseUrlTemplates::jsonb, :authScheme::jsonb, :modelCatalogStrategy, :planStatusStrategy, :balanceAuthority, :implementationStatus, :catalogVersion, :version, :createdAt, :updatedAt)",
+                "INSERT INTO provider_products (id, provider_id, product_code, display_name, billing_mode, plan_scope, credential_topology, quota_topology, supported_wire_protocols, base_url_templates, auth_scheme, model_catalog_strategy, plan_status_strategy, balance_authority, implementation_status, catalog_version, trust_tier, tenant_id, status, version, created_at, updated_at) VALUES (:id, :providerId, :productCode, :displayName, :billingMode, :planScope, :credentialTopology, :quotaTopology, :supportedWireProtocols::jsonb, :baseUrlTemplates::jsonb, :authScheme::jsonb, :modelCatalogStrategy, :planStatusStrategy, :balanceAuthority, :implementationStatus, :catalogVersion, :trustTier, :tenantId, :status, :version, :createdAt, :updatedAt)",
                 toParams(product));
         return product;
     }
@@ -87,10 +90,11 @@ public class ProviderProductRepositoryImpl implements ProviderProductRepository 
         var params = toParams(product).addValue("expectedVersion", expectedVersion);
         // Full-replace semantics (#1151): every mutable column the entity carries
         // belongs in this SET. A missing one is dropped in silence while the call
-        // still reports success. id/provider_id/created_at stay out — they are
-        // immutable.
+        // still reports success. id/provider_id/trust_tier/tenant_id/created_at stay
+        // out
+        // — they are immutable trust/identity columns (ADR-0032).
         int rows = jdbc.update(
-                "UPDATE provider_products SET product_code = :productCode, display_name = :displayName, billing_mode = :billingMode, plan_scope = :planScope, credential_topology = :credentialTopology, quota_topology = :quotaTopology, supported_wire_protocols = :supportedWireProtocols::jsonb, base_url_templates = :baseUrlTemplates::jsonb, auth_scheme = :authScheme::jsonb, model_catalog_strategy = :modelCatalogStrategy, plan_status_strategy = :planStatusStrategy, balance_authority = :balanceAuthority, implementation_status = :implementationStatus, catalog_version = :catalogVersion, version = version + 1, updated_at = :updatedAt WHERE id = :id AND version = :expectedVersion",
+                "UPDATE provider_products SET product_code = :productCode, display_name = :displayName, billing_mode = :billingMode, plan_scope = :planScope, credential_topology = :credentialTopology, quota_topology = :quotaTopology, supported_wire_protocols = :supportedWireProtocols::jsonb, base_url_templates = :baseUrlTemplates::jsonb, auth_scheme = :authScheme::jsonb, model_catalog_strategy = :modelCatalogStrategy, plan_status_strategy = :planStatusStrategy, balance_authority = :balanceAuthority, implementation_status = :implementationStatus, catalog_version = :catalogVersion, status = :status, version = version + 1, updated_at = :updatedAt WHERE id = :id AND version = :expectedVersion",
                 params);
         if (rows != 1)
             throw new OptimisticLockingFailureException("Optimistic lock failure: product " + product.id());
@@ -110,7 +114,8 @@ public class ProviderProductRepositoryImpl implements ProviderProductRepository 
                 .addValue("planStatusStrategy", p.planStatusStrategy())
                 .addValue("balanceAuthority", p.balanceAuthority() != null ? p.balanceAuthority().name() : null)
                 .addValue("implementationStatus", p.implementationStatus().name())
-                .addValue("catalogVersion", p.catalogVersion()).addValue("version", p.version())
+                .addValue("catalogVersion", p.catalogVersion()).addValue("trustTier", p.trustTier().name())
+                .addValue("tenantId", p.tenantId()).addValue("status", p.status()).addValue("version", p.version())
                 .addValue("createdAt", Timestamp.from(p.createdAt()))
                 .addValue("updatedAt", Timestamp.from(p.updatedAt()));
     }

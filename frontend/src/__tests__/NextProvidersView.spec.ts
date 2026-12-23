@@ -17,6 +17,10 @@ vi.mock('@/api', () => ({
   adminModelProbeStatus: vi.fn(),
   adminDeleteModel: vi.fn(),
   adminTestRunModel: vi.fn(),
+  getProviderCatalogCapabilities: vi.fn(),
+  createCustomProduct: vi.fn(),
+  disableCustomProduct: vi.fn(),
+  enableCustomProduct: vi.fn(),
 }));
 
 const mockApi = vi.mocked(api);
@@ -58,6 +62,10 @@ describe('NextProvidersView', () => {
     mockApi.listCredentials.mockResolvedValue([]);
     mockApi.listGrants.mockResolvedValue([]);
     mockApi.adminListModels.mockResolvedValue([]);
+    mockApi.getProviderCatalogCapabilities.mockResolvedValue({
+      customProductsEnabled: false,
+      allowedProtocols: ['OPENAI_COMPATIBLE', 'ANTHROPIC_MESSAGES', 'GEMINI_GENERATE_CONTENT'],
+    });
   });
 
   function mountView() {
@@ -629,5 +637,71 @@ describe('NextProvidersView', () => {
 
     expect(mockApi.adminProbeModels).toHaveBeenCalledWith('0190-0000-0000-0020');
     expect(rowCount()).toContain('5 个模型');
+  });
+
+  it('ADR-0032: hides custom create button when disabled and shows CUSTOM warning badge', async () => {
+    mockApi.listProviderProducts.mockResolvedValue([
+      product({
+        id: 'custom-1',
+        providerSlug: 'custom-tenant',
+        providerName: 'Custom (Tenant)',
+        productCode: 'custom:vllm-internal',
+        displayName: 'Internal vLLM',
+        trustTier: 'TENANT_CUSTOM',
+        status: 'ACTIVE',
+      }),
+    ]);
+    mockApi.getProviderCatalogCapabilities.mockResolvedValue({
+      customProductsEnabled: false,
+      allowedProtocols: ['OPENAI_COMPATIBLE'],
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="product-custom-badge"]').text()).toContain('CUSTOM');
+    expect(wrapper.find('[data-testid="custom-product-create-open"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="custom-product-toggle-status"]').exists()).toBe(false);
+  });
+
+  it('ADR-0032: submits a new TENANT_CUSTOM endpoint when enabled', async () => {
+    mockApi.getProviderCatalogCapabilities.mockResolvedValue({
+      customProductsEnabled: true,
+      allowedProtocols: ['OPENAI_COMPATIBLE', 'GEMINI_GENERATE_CONTENT'],
+    });
+    mockApi.createCustomProduct.mockResolvedValue({});
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('[data-testid="custom-product-create-open"]').trigger('click');
+    await flushPromises();
+
+    const codeInput = document.querySelector(
+      '[data-testid="custom-product-code"]',
+    ) as HTMLInputElement;
+    const nameInput = document.querySelector(
+      '[data-testid="custom-product-name"]',
+    ) as HTMLInputElement;
+    const urlInput = document.querySelector(
+      '[data-testid="custom-product-url"]',
+    ) as HTMLInputElement;
+    codeInput.value = 'custom:vllm-lab';
+    codeInput.dispatchEvent(new Event('input'));
+    nameInput.value = 'Lab vLLM';
+    nameInput.dispatchEvent(new Event('input'));
+    urlInput.value = 'https://vllm.example.com';
+    urlInput.dispatchEvent(new Event('input'));
+    await flushPromises();
+
+    (document.querySelector('[data-testid="custom-product-submit"]') as HTMLButtonElement).click();
+    await flushPromises();
+
+    expect(mockApi.createCustomProduct).toHaveBeenCalledWith({
+      productCode: 'custom:vllm-lab',
+      displayName: 'Lab vLLM',
+      baseUrl: 'https://vllm.example.com',
+      supportedWireProtocols: ['OPENAI_COMPATIBLE'],
+      authSchemeType: 'bearer',
+      authHeaderName: undefined,
+    });
   });
 });

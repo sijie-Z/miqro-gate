@@ -15,6 +15,11 @@ spring:
     enabled: false
 
 miqrokey:
+  # 双轨信任供应商目录（ADR-0032）：默认关闭；只有显式置 true 时，网关
+  # /v1/models 才放行属于当前租户且 ACTIVE 的 TENANT_CUSTOM 产品。
+  catalog:
+    custom-products:
+      enabled: ${MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED:false}
   crypto:
     # Key encryption + virtual key HMAC. Required when persistence is enabled.
     enabled: ${MIQROKEY_CRYPTO_ENABLED:true}

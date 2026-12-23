@@ -51,12 +51,21 @@ public class ModelsController {
     private final VirtualKeyResolver keyResolver;
     private final ObjectMapper objectMapper;
     private final ProviderCatalog providerCatalog;
+    private final boolean customProductsEnabled;
 
-    public ModelsController(VirtualKeyResolver keyResolver, ObjectMapper objectMapper,
-            ProviderCatalog providerCatalog) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public ModelsController(VirtualKeyResolver keyResolver, ObjectMapper objectMapper, ProviderCatalog providerCatalog,
+            @org.springframework.beans.factory.annotation.Value("${miqrokey.catalog.custom-products.enabled:false}") boolean customProductsEnabled) {
         this.keyResolver = keyResolver;
         this.objectMapper = objectMapper;
         this.providerCatalog = providerCatalog;
+        this.customProductsEnabled = customProductsEnabled;
+    }
+
+    /** Compatibility constructor: TENANT_CUSTOM products disabled (default). */
+    public ModelsController(VirtualKeyResolver keyResolver, ObjectMapper objectMapper,
+            ProviderCatalog providerCatalog) {
+        this(keyResolver, objectMapper, providerCatalog, false);
     }
 
     @GetMapping("/v1/models")
@@ -98,8 +107,11 @@ public class ModelsController {
     private Set<String> allowedModels(AuthContext ctx) {
         RouteSnapshot snapshot = ctx.snapshot();
         String productCode = snapshot.productCode(ctx.productId());
-        if (productCode == null || providerCatalog.findById(productCode).isEmpty()) {
-            // Product unknown to the signed catalog: nothing is authorized.
+        boolean official = productCode != null && providerCatalog.findById(productCode).isPresent();
+        boolean tenantCustom = customProductsEnabled && snapshot.isTenantCustomProduct(ctx.productId(), ctx.tenantId());
+        if (!official && !tenantCustom) {
+            // Product unknown to the signed catalog (and not an enabled TENANT_CUSTOM
+            // product owned by this tenant): nothing is authorized.
             return Set.of();
         }
         Set<String> allowed = new TreeSet<>(ctx.models());
