@@ -414,11 +414,19 @@ public class ProxyController {
                 return writeError(exchange, contextLimit, requestId);
             }
 
-            boolean cacheable = CacheEligibility.isCacheable(ctx,
-                    exchange.getRequest().getHeaders().getFirst(CacheEligibility.CACHEABLE_HEADER), body,
-                    hasToolFields);
+            String cacheableHeader = exchange.getRequest().getHeaders().getFirst(CacheEligibility.CACHEABLE_HEADER);
+            boolean cacheable = CacheEligibility.isCacheable(ctx, cacheableHeader, body, hasToolFields, root);
+            boolean fullContextKey = CacheEligibility.POLICY_EXACT_WITH_TOOLS.equals(ctx.key().cachePolicy())
+                    || hasToolFields;
+            ProtocolFamily wireProtocol = wireProtocolOf(exchange);
             CacheKey cacheKey = cacheable
-                    ? cacheKeyFactory.compute(ctx, modelName, body, wireProtocolOf(exchange))
+                    ? cacheKeyFactory.compute(ctx, modelName, body, wireProtocol, fullContextKey)
+                    : null;
+            RequestCoalescer coalescer = coalescerProvider.getIfAvailable();
+            CacheKey coalesceKey = (coalescer != null && body.length > 0 && !"0".equals(cacheableHeader))
+                    ? (cacheKey != null
+                            ? cacheKey
+                            : cacheKeyFactory.computeCoalesceKey(ctx, modelName, body, wireProtocol))
                     : null;
 
             // #444: the cache lookup is blocking I/O (L2 hits PostgreSQL) — it
@@ -437,10 +445,10 @@ public class ProxyController {
                                     return sseReplayEngine.replay(lookup.response().get(), exchange.getResponse(),
                                             requestId, hitLevelName(lookup.level()));
                                 }
-                                return forward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis,
-                                        streaming, upstreamStartNanos);
+                                return forward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId,
+                                        startMillis, streaming, upstreamStartNanos);
                             })
-                    : forward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis, streaming,
+                    : forward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId, startMillis, streaming,
                             upstreamStartNanos);
 
             // #1000: every upstream failure has to end in an envelope here instead
@@ -494,20 +502,21 @@ public class ProxyController {
     }
 
     /**
-     * Forwards the request, or joins a coalescer flight when engaged (ADR-0009).
-     * The leader's work is shared with waiters; a waiter that times out or whose
-     * leader failed falls back to its own upstream call.
+     * Forwards the request, or joins a coalescer flight when engaged (ADR-0009,
+     * decoupled by ADR-0031 D2). The leader's work is shared with waiters; a waiter
+     * that times out or whose leader failed falls back to its own upstream call.
      */
     private Mono<Void> forward(ServerWebExchange exchange, AuthContext ctx, byte[] body, String modelName,
-            CacheKey cacheKey, String requestId, long startMillis, boolean streaming, long upstreamStartNanos) {
-        RequestCoalescer coalescer = cacheKey != null ? coalescerProvider.getIfAvailable() : null;
-        Mono<CachedResponse> work = doForward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis,
-                streaming, upstreamStartNanos);
+            CacheKey cacheKey, CacheKey coalesceKey, String requestId, long startMillis, boolean streaming,
+            long upstreamStartNanos) {
+        RequestCoalescer coalescer = coalesceKey != null ? coalescerProvider.getIfAvailable() : null;
+        Mono<CachedResponse> work = doForward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId,
+                startMillis, streaming, upstreamStartNanos);
         if (coalescer == null) {
             return work.then();
         }
         Duration wait = coalescerWaitTimeoutProvider.getIfAvailable(() -> Duration.ofSeconds(2));
-        RequestCoalescer.Flight flight = coalescer.join(cacheKey, work, wait);
+        RequestCoalescer.Flight flight = coalescer.join(coalesceKey, work, wait);
         if (flight.leader()) {
             return flight.shared().then();
         }
@@ -522,8 +531,8 @@ public class ProxyController {
                 // upstream. Do our own call instead, as the SPI contract promises.
                 log.debug("Coalescer leader had nothing replayable (requestId={}); falling back to own upstream call",
                         requestId);
-                return doForward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis, streaming,
-                        upstreamStartNanos).then();
+                return doForward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId, startMillis,
+                        streaming, upstreamStartNanos).then();
             }
             publishCoalescedUsage(ctx, modelName, cached, cacheKey, requestId,
                     clientAddressResolver.resolve(exchange.getRequest()));
@@ -531,7 +540,7 @@ public class ProxyController {
         }).onErrorResume(e -> {
             log.debug("Coalescer wait failed (requestId={}); falling back to own upstream call: {}", requestId,
                     e.getMessage());
-            return doForward(exchange, ctx, body, modelName, cacheKey, requestId, startMillis, streaming,
+            return doForward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId, startMillis, streaming,
                     upstreamStartNanos).then();
         });
     }
@@ -562,13 +571,14 @@ public class ProxyController {
      * </p>
      */
     private Mono<CachedResponse> doForward(ServerWebExchange exchange, AuthContext ctx, byte[] body, String modelName,
-            CacheKey cacheKey, String requestId, long startMillis, boolean streaming, long upstreamStartNanos) {
+            CacheKey cacheKey, CacheKey coalesceKey, String requestId, long startMillis, boolean streaming,
+            long upstreamStartNanos) {
         // #1388: the budget is read when this Mono is subscribed, not when it is
         // assembled — the coalescer keeps the returned Mono for waiters, and each
         // subscription is a separate upstream call.
         return Mono.defer(() -> resolveCredential(ctx, requestId).timeout(remainingOf(upstreamStartNanos))
                 .flatMap(cred -> forwardWithResolvedCredential(exchange, ctx, body, cred, modelName, cacheKey,
-                        requestId, startMillis, streaming, remainingOf(upstreamStartNanos))));
+                        coalesceKey, requestId, startMillis, streaming, remainingOf(upstreamStartNanos))));
     }
 
     /**
@@ -613,8 +623,8 @@ public class ProxyController {
     }
 
     private Mono<CachedResponse> forwardWithResolvedCredential(ServerWebExchange exchange, AuthContext ctx, byte[] body,
-            CredentialInjector.InjectedCredential cred, String modelName, CacheKey cacheKey, String requestId,
-            long startMillis, boolean streaming, Duration attemptBudget) {
+            CredentialInjector.InjectedCredential cred, String modelName, CacheKey cacheKey, CacheKey coalesceKey,
+            String requestId, long startMillis, boolean streaming, Duration attemptBudget) {
         // G3.x relay wiring: resolve the target through the product adapter so a
         // per-protocol base URL applies (/v1/messages may target the provider's
         // Anthropic entry while chat targets its OpenAI one); products without
@@ -691,7 +701,7 @@ public class ProxyController {
                     maxProxyBufferBytes, ttfbMetrics::record);
             attemptRef.set(attempt);
             return callUpstreamOnce(exchange, ctx, cred, upstreamBody, upstreamUri, filteredHeaders, cacheKey,
-                    modelName, requestId, startMillis, streaming, attempt);
+                    coalesceKey, modelName, requestId, startMillis, streaming, attempt);
         }).retryWhen(Retry.max(1).filter(error -> retryableConnectionFailure(error, attemptRef.get()))
                 .onRetryExhaustedThrow((spec, signal) -> signal.failure())).timeout(properties.firstByteTimeout())
                 .ofType(CachedResponse.class)
@@ -799,8 +809,8 @@ public class ProxyController {
      */
     private Flux<Object> callUpstreamOnce(ServerWebExchange exchange, AuthContext ctx,
             CredentialInjector.InjectedCredential cred, byte[] body, URI upstreamUri, HttpHeaders filteredHeaders,
-            CacheKey cacheKey, String modelName, String requestId, long startMillis, boolean streaming,
-            UpstreamAttempt attempt) {
+            CacheKey cacheKey, CacheKey coalesceKey, String modelName, String requestId, long startMillis,
+            boolean streaming, UpstreamAttempt attempt) {
         ServerHttpResponse clientResponse = exchange.getResponse();
         return webClient.post().uri(upstreamUri).headers(h -> h.addAll(filteredHeaders))
                 .body(BodyInserters.fromDataBuffers(Flux.just(exchange.getResponse().bufferFactory().wrap(body))))
@@ -894,21 +904,25 @@ public class ProxyController {
                                 // permanently truncated stream to every later caller (#1521
                                 // established `complete` is not "the write call returned";
                                 // the fill path needed the same rule).
-                                boolean cacheableResponse = cacheKey != null && successful && !clientLeft
-                                        && !attempt.collector.overflow() && !attempt.collector.containsToolCall();
-                                if (cacheableResponse) {
+                                boolean replayableResponse = (cacheKey != null || coalesceKey != null) && successful
+                                        && !clientLeft && !attempt.collector.overflow()
+                                        && !attempt.collector.containsToolCall();
+                                if (replayableResponse) {
                                     String contentType = outHeaders.getFirst(HttpHeaders.CONTENT_TYPE);
                                     cached = new CachedResponse(status, contentType, outHeaders.asMultiValueMap(),
                                             attempt.collector.bytes(), tokens, true);
-                                    // #444: the fill is best-effort and blocking I/O — run it
-                                    // on the bounded scheduler, never on the response-writing
-                                    // event loop; a failed fill only logs (the client already
-                                    // has its response).
-                                    CachedResponse toStore = cached;
-                                    Mono.fromRunnable(() -> responseCache.put(cacheKey, ctx.tenantId(),
-                                            ctx.key().keyId(), ctx.projectId(), ctx.productId(), modelName, toStore))
-                                            .subscribeOn(credentialDecryptScheduler).subscribe(null,
-                                                    error -> log.warn("aigw.cache.put_failed: {}", error.getMessage()));
+                                    if (cacheKey != null) {
+                                        // #444: the fill is best-effort and blocking I/O — run it
+                                        // on the bounded scheduler, never on the response-writing
+                                        // event loop; a failed fill only logs (the client already
+                                        // has its response).
+                                        CachedResponse toStore = cached;
+                                        Mono.fromRunnable(
+                                                () -> responseCache.put(cacheKey, ctx.tenantId(), ctx.key().keyId(),
+                                                        ctx.projectId(), ctx.productId(), modelName, toStore))
+                                                .subscribeOn(credentialDecryptScheduler).subscribe(null, error -> log
+                                                        .warn("aigw.cache.put_failed: {}", error.getMessage()));
+                                    }
                                 }
                                 return cached != null
                                         ? cached

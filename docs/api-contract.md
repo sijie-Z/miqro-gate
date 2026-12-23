@@ -216,7 +216,7 @@
 }
 ```
 
-`status` ∈ `ACTIVE | ROTATING | REVOKED | DISABLED`。`cachePolicy` 默认 `DISABLED`（显式开启才可参与响应缓存）。`cacheInjectionPolicy` 默认 `OFF`（ADR-0023；`BREAKPOINTS` 时网关只在该 Key 的 `/v1/messages` 转发副本中追加 `cache_control` 断点，请求不再字节透明——见 §4.3 的 PATCH 说明与 `proxy-and-cc-switch.md` §10）。
+`status` ∈ `ACTIVE | ROTATING | REVOKED | DISABLED`。`cachePolicy` ∈ `DISABLED | ENABLED | POLICY_EXACT_WITH_TOOLS`，默认 `DISABLED`（`ENABLED` 需客户端传 `X-MiQroKey-Cacheable: 1` 且无 `tools`；`POLICY_EXACT_WITH_TOOLS` 为 ADR-0031 D1 Agent 精确缓存——免请求头、允许 `tools`、要求确定性采样并按完整规范化正文构键、`X-MiQroKey-Cacheable: 0` 可跳过、含 `tool_call` 的响应仍不缓存；非法值 → 400 `CACHE_POLICY_INVALID`）。`cacheInjectionPolicy` 默认 `OFF`（ADR-0023；`BREAKPOINTS` 时网关只在该 Key 的 `/v1/messages` 转发副本中追加 `cache_control` 断点，请求不再字节透明——见 §4.3 的 PATCH 说明与 `proxy-and-cc-switch.md` §10）。
 
 **归属与例外**：`/api/v1/me/virtual-keys/**` 默认只作用于调用者自己的 Key——非属主请求 `/{id}` 一律 `404 KEY_NOT_FOUND`（不区分「不存在」与「不是你的」，反枚举）。唯一例外是 `SYSTEM_ADMIN`：安全闸按前缀放行后，管理员可对该面上**任意** Key 执行 `GET`/`PATCH`/`disable`/`enable`/`rotate`/`revoke`（实现为 `VirtualKeyService.ownedKey()` 的 `SYSTEM_ADMIN` 豁免；对应 `virtual-key-lifecycle.md` §4/§5「管理员可以禁用或吊销任意 Key」）。**注意这是 `{id}` 级运维面**：要「按用户列出某人的 Key」，会话面没有对应端点（§5 序言那条 `/api/v1/admin/virtual-keys` 仍未实现，见 #1377）；`GET /api/v1/me/virtual-keys` 对管理员也严格自限。管理员代为 `rotate` 会一次性拿到新明文 Secret（§4.3），需按凭证处置。
 
@@ -449,13 +449,14 @@
 | `GET/POST /api/v1/admin/teams`、`PATCH /{id}` | 团队列表/创建/更新 |
 | `GET/POST /api/v1/admin/teams/{id}/members`、`DELETE /members/{userId}` | 团队成员管理 |
 | `GET/POST /api/v1/admin/projects`、`PATCH /{id}` | 项目列表/创建（`code` 唯一，冲突 → 409 `PROJECT_CODE_TAKEN`；保留 code「UNATTRIBUTED」（未归属桶，精确匹配）→ 409 `PROJECT_CODE_RESERVED`，#1166）/更新 |
+| `POST /api/v1/admin/projects/{id}/cache/invalidate` | **按项目清除响应缓存（ADR-0031 D7a）**：将该项目下有效 `cache_entry` 行的 `expires_at` 置为 `now()`（保留行以维持历史 `savedByGatewayCache` ROI 统计，不 `DELETE`），在事务提交后发布 PostgreSQL `pg_notify`（`miqrokey_cache_invalidate`）广播全部网关副本驱逐本地 L1，写审计 `PROJECT_CACHE_INVALIDATE` 并返回 `{projectId, expiredEntries}`；项目不存在/跨租户 → `404 PROJECT_NOT_FOUND` |
 | `GET/POST /api/v1/admin/projects/{id}/members`、`DELETE /members/{userId}` | 项目成员管理 |
 | `GET/PUT/DELETE /api/v1/admin/unattributed-policy` | **未归属策略（V57，#647，Spec §7.3）**：`PUT {credentialId, providerProductId?, models?}`（产品缺省从凭证订阅推导；凭证须 ACTIVE，不匹配 → `400 UNAUTH_CREDENTIAL_PRODUCT_MISMATCH`；模型按 #498 目录语义校验 → `400 MODEL_NOT_IN_CATALOG`；凭证不存在/停用 → `404 CREDENTIAL_NOT_FOUND`）。首次配置懒建「未归属」系统项目（`projects.system=true`，不可被建 Key 选择 → `400 PROJECT_NOT_SELECTABLE`）；若该租户已存在同 code 的**非系统**项目（历史占用），配置显式失败 → `409 BUCKET_PROJECT_CONFLICT`（不静默收养；该占用行需先由平台运维在数据库改名或删除，产品面暂无改 code/删项目入口，#1166）。凭证被项目授权引用时响应带 `warning`（建议专用凭证，不阻断）。`DELETE` 仅删策略（桶项目保留供历史用量引用）。GET 未配置返回 `{configured:false}`。审计 `UNATTRIBUTED_POLICY_SET/CLEARED`，变更即刷快照。 |
 | `GET/POST /api/v1/admin/projects/{id}/repositories`、`DELETE /{mappingId}` | **CAA Project Registry（V56，#639）**：仓库→项目映射。`repoKey` 接受 `github.com/acme/rocket` / `https://github.com/acme/rocket(.git)` / `git@github.com:acme/rocket.git` / 裸 `acme/rocket`（默认 github.com），统一规范化为小写 `host/owner/repo`；租户内唯一，重复 → `409 REPO_KEY_TAKEN`；格式非法 → `400 REPO_KEY_INVALID`；项目不存在 → `404 PROJECT_NOT_FOUND`；删除不存在 → `404 REPOSITORY_NOT_FOUND`。写操作审计 `REPOSITORY_ADD`/`REPOSITORY_REMOVE`。Agent 经 §7 的 `/v1/context-registry` 消费 |
 | `GET/POST /api/v1/admin/grants` | Grant 列表/创建（`projectId`×`providerProductId`×`credentialId` + `models[]`；重复 → 409 `GRANT_EXISTS`；凭证订阅产品与声明产品不一致 → 400 `GRANT_CREDENTIAL_PRODUCT_MISMATCH`（数据库触发器同约束兜底）；`models[]` 必须存在于该产品 `model_catalog` → 否则 400 `MODEL_NOT_IN_CATALOG`） |
 | `GET/POST /api/v1/admin/grants/{id}/models`、`DELETE /{id}` | 模型范围查询/替换（替换同样校验目录，400 `MODEL_NOT_IN_CATALOG`）；禁用 Grant |
 
-错误码：`USER_NOT_FOUND`/`TEAM_NOT_FOUND`/`PROJECT_NOT_FOUND`/`GRANT_NOT_FOUND`（404）、`USERNAME_TAKEN`/`PROJECT_CODE_TAKEN`/`PROJECT_CODE_RESERVED`/`BUCKET_PROJECT_CONFLICT`/`GRANT_EXISTS`（409）、`USERNAME_INVALID`/`USER_UPDATE_EMPTY`/`DISPLAY_NAME_INVALID`（400）、`ADMIN_NOT_DISABLEABLE`（409）。所有写操作写审计事件（`USER_CREATE`/`USER_UPDATE`/`USER_PASSWORD_RESET`/`USER_SESSIONS_REVOKED`/`TEAM_*`/`PROJECT_*`/`GRANT_*`）。
+错误码：`USER_NOT_FOUND`/`TEAM_NOT_FOUND`/`PROJECT_NOT_FOUND`/`GRANT_NOT_FOUND`（404）、`USERNAME_TAKEN`/`PROJECT_CODE_TAKEN`/`PROJECT_CODE_RESERVED`/`BUCKET_PROJECT_CONFLICT`/`GRANT_EXISTS`（409）、`USERNAME_INVALID`/`USER_UPDATE_EMPTY`/`DISPLAY_NAME_INVALID`（400）、`ADMIN_NOT_DISABLEABLE`（409）。所有写操作写审计事件（`USER_CREATE`/`USER_UPDATE`/`USER_PASSWORD_RESET`/`USER_SESSIONS_REVOKED`/`TEAM_*`/`PROJECT_*`/`PROJECT_CACHE_INVALIDATE`/`GRANT_*`）。
 
 服务与集成族写操作（#315，对齐腾讯操作记录资源类型）：`CONSUMER_CREATE/DISABLE/JWT_KEY_SET/JWT_KEY_REMOVED`、
 `AGENT_CREATE/DISABLE`、`SERVICE_CREATE/DISABLE`、`MCP_SERVICE_CREATE/STATUS/HEALTH_UPDATE`、

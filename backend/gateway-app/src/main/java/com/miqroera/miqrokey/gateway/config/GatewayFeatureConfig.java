@@ -40,7 +40,7 @@ import java.time.Instant;
  */
 @Configuration
 @EnableScheduling
-@Import({RouteSnapshotConfig.class, CacheConfig.class, QueueConfig.class})
+@Import({RouteSnapshotConfig.class, CacheConfig.class, CacheInvalidationConfig.class, QueueConfig.class})
 public class GatewayFeatureConfig {
 
     /**

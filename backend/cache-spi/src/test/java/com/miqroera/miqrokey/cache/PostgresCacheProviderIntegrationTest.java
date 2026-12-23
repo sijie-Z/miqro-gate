@@ -148,8 +148,9 @@ class PostgresCacheProviderIntegrationTest {
     }
 
     @Test
-    void invalidateProjectRemovesOnlyThatProject() throws Exception {
+    void invalidateProjectExpiresOnlyThatProjectWhilePreservingRoiRow() throws Exception {
         var p = provider(Duration.ofMinutes(5));
+        var jdbc = new JdbcTemplate(ds);
         var a = key("inv-a");
         var b = key("inv-b");
         p.put(a, tenant, vk, project, product, "m", response("a"));
@@ -158,6 +159,12 @@ class PostgresCacheProviderIntegrationTest {
 
         assertEquals(GatewayResponseCache.LookupLevel.MISS, p.get(tenant, a).level());
         assertEquals(GatewayResponseCache.LookupLevel.L2_HIT, p.get(tenant, b).level());
+        // Row remains persisted for historical cache_hit_event ROI joins, marked
+        // expired.
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT expires_at <= now() AS expired FROM cache_entry WHERE tenant_id = ? AND cache_key = ?", tenant,
+                a.sha256());
+        assertEquals(Boolean.TRUE, row.get("expired"));
     }
 
     @Test
