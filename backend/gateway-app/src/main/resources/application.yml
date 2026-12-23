@@ -102,6 +102,14 @@ miqrokey:
     content-filter:
       enabled: ${MIQROKEY_GATEWAY_CONTENT_FILTER_ENABLED:false}
       vocabulary: ${MIQROKEY_GATEWAY_CONTENT_FILTER_VOCABULARY:}
+    # ADR-0031 D5 两路径自适应流式大正文通路（默认关）：关闭时保持 max-proxy-buffer=256KB
+    # 超限直接返回 413。开启后，> max-proxy-buffer 且 <= max-bytes 的请求走 Path B 零拷贝
+    # 流式直通上游，自动跳过响应缓存、Single-Flight 与断点注入；首窗未解析出 model 时
+    # fail-closed 返回 400。
+    streaming-passthrough:
+      enabled: ${MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_ENABLED:false}
+      max-bytes: ${MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_MAX_BYTES:16MB}
+      prefix-bytes: ${MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_PREFIX_BYTES:64KB}
 
   cache:
     # Response cache (L1 Caffeine + L2 PostgreSQL): DISABLED by default.
