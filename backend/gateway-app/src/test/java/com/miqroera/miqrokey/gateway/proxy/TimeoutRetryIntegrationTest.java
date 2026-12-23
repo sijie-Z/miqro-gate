@@ -97,7 +97,7 @@ class TimeoutRetryIntegrationTest {
 
     static {
         POSTGRES = new PostgreSQLContainer<>(DockerImageName
-                .parse("postgres:17.12-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0")
+                .parse("postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325")
                 .asCompatibleSubstituteFor("postgres")).withDatabaseName("miqrokey_test").withUsername("miqrokey_test")
                 .withPassword("miqrokey_test");
         POSTGRES.start();
