@@ -481,4 +481,32 @@ describe('NextQuotaRulesView', () => {
 
     expect(mockApi.deleteQuotaRule).toHaveBeenCalledWith('r1');
   });
+
+  it('marks non-routable VIRTUAL_KEY rules with the 作用域已失效 badge (ADR-0029 D7)', async () => {
+    mockApi.listQuotaRules.mockResolvedValue([
+      rule({
+        id: 'r-active-key',
+        scopeType: 'VIRTUAL_KEY',
+        scopeId: 'k1',
+        scopeName: 'live-key',
+        scopeTag: 'mqk_live_a',
+        scopeInactive: false,
+      }),
+      rule({
+        id: 'r-revoked-key',
+        scopeType: 'VIRTUAL_KEY',
+        scopeId: 'k2',
+        scopeName: 'revoked-key',
+        scopeTag: 'mqk_live_b',
+        scopeInactive: true,
+      }),
+    ]);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const badges = wrapper.findAll('[data-testid="quota-scope-inactive"]');
+    expect(badges).toHaveLength(1);
+    expect(badges[0]?.text()).toBe('作用域已失效');
+  });
 });

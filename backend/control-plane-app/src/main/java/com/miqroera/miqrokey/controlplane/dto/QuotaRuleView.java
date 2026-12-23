@@ -27,10 +27,16 @@ import java.util.UUID;
  * cost is the total, {@code PARTIAL} / {@code UNAVAILABLE} mean it is a lower
  * bound — the same two fields the usage API has sent since #766, so the pages
  * describe one window the same way. They are {@code null} for TOKENS/REQUESTS
- * rules, which make no claim about money.
+ * rules, which make no claim about money. For a {@code VIRTUAL_KEY} rule,
+ * {@code scopeInactive} is {@code true} when the target key is not currently
+ * routable under the ADR-0029 D7 predicate (revoked, disabled, expired, past
+ * its rotation grace window, or owned by a non-ACTIVE user); the rule stays
+ * visible as an audit fact but is skipped by enforcement. Always {@code false}
+ * for {@code USER} and {@code PROJECT} rules.
  */
 public record QuotaRuleView(UUID id, QuotaScopeType scopeType, UUID scopeId, String scopeName, String scopeTag,
-        QuotaMetric metric, QuotaPeriod period, QuotaAction action, long limitValue, int warnPercent,
-        QuotaRuleStatus status, BigDecimal used, BigDecimal usedPct, String level, PricingStatus pricingStatus,
-        PricingGap unpriced, Instant windowFrom, Instant windowTo, Instant createdAt, Instant updatedAt, long version) {
+        boolean scopeInactive, QuotaMetric metric, QuotaPeriod period, QuotaAction action, long limitValue,
+        int warnPercent, QuotaRuleStatus status, BigDecimal used, BigDecimal usedPct, String level,
+        PricingStatus pricingStatus, PricingGap unpriced, Instant windowFrom, Instant windowTo, Instant createdAt,
+        Instant updatedAt, long version) {
 }

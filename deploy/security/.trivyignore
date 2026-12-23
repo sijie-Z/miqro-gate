@@ -41,8 +41,13 @@ CVE-2026-78667
 CVE-2026-78669
 CVE-2026-97031
 # 2026-12-16: newly disclosed Go 1.24.6 stdlib findings in the same /usr/local/bin/gosu binary.
+# (2026-12-23: CVE-2026-97047 dropped after rebuilding onto postgres:17.12-alpine
+# @sha256:84962f84… / alpine 3.25.1, which also resolved krb5-libs CVE-2026-137717.)
 CVE-2026-97044
-CVE-2026-97047
 CVE-2026-97048
 CVE-2026-97049
 CVE-2026-97053
+# 2026-12-23: busybox/busybox-binsh/ssl_client 1.38.0-r9 (fixed in 1.38.0-r12)
+# heap buffer overflow in `wget` FTP resume. The Postgres container never invokes
+# wget FTP resume; remove once upstream rebuilds with busybox >= 1.38.0-r12.
+CVE-2026-124747

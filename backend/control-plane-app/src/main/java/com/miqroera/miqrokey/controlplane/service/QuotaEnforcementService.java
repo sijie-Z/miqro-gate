@@ -300,15 +300,7 @@ public class QuotaEnforcementService {
      * </p>
      */
     private Set<UUID> routableVirtualKeyIds(Instant now) {
-        List<UUID> ids = jdbc.query("""
-                SELECT vk.id
-                  FROM virtual_keys vk
-                  JOIN users u ON u.id = vk.user_id AND u.tenant_id = vk.tenant_id
-                 WHERE u.status = 'ACTIVE'
-                   AND (vk.expires_at IS NULL OR vk.expires_at > :now)
-                   AND (vk.status = 'ACTIVE' OR (vk.status = 'ROTATING' AND vk.revoked_at > :now))
-                """, new MapSqlParameterSource("now", Timestamp.from(now)), (rs, rowNum) -> (UUID) rs.getObject("id"));
-        return Set.copyOf(ids);
+        return VirtualKeyRoutability.routableKeyIds(jdbc, now);
     }
 
     private static Map<UUID, Verdict> verdicts(java.util.stream.Stream<Verdict> verdicts) {

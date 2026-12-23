@@ -2945,6 +2945,7 @@ export interface components {
             scopeId?: string | null;
             scopeName?: string | null;
             scopeTag?: string | null;
+            scopeInactive?: boolean | null;
             /** @enum {string|null} */
             metric?: "TOKENS" | "REQUESTS" | "COST" | null;
             /** @enum {string|null} */

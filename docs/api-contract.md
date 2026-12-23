@@ -1093,7 +1093,7 @@ MCP Server 注册、手动上下线与健康检查（对齐腾讯「MCP 上下�
 - **近似语义（必须知道）**：判定按周期刷新，不含评估间隔内新产生的用量——额度可能被超出一个评估周期内的量。**页面水位与网关判定会持续不一致，且这是粘性语义的一部分**（不是抖动）：页面按 `usage_event` 现算，网关按判定集放行，所以用量行被保留策略删掉之后，页面会显示低于限额而网关**继续返回 429 直到窗口滚过去**（#1316）；反过来，管理员提额超过记录读数、或停用/删除规则后，下一轮评估即恢复，页面水位先动、网关后动（一轮之内）。不承诺"恰好卡在 100%"，不做限流（速率语义另议）。
 - DISABLED 规则保留计划并展示水位，页面按停用渲染。
 - 审计：`QUOTA_RULE_CREATE` / `QUOTA_RULE_UPDATE` / `QUOTA_RULE_DELETE`（摘要含 `action`）。
-- 视图含 `scopeName`（用户显示名/项目名）与 `scopeTag`（用户名/项目 code）。
+- 视图含 `scopeName`（用户显示名/项目名/Key 名或前缀）、`scopeTag`（用户名/项目 code/Key 前缀）与 `scopeInactive`（boolean，ADR-0029 D7：`USER`/`PROJECT` 恒为 `false`；`VIRTUAL_KEY` 按与 `QuotaEnforcementService` 共享的可路由性谓词判定——当目标 Key 已停用、已吊销、已过期、轮换宽限期已过或属主非活跃时为 `true`，管理端与自助端展示「作用域已失效」标记，规则保留作审计记录但不再参与网关拦截）。
 - 错误码补充：body JSON 解析失败（未知枚举/类型错误）统一 `400 PARAM_INVALID`（GlobalExceptionHandler 对 `HttpMessageNotReadableException` 的映射，含字段名提示）。
 
 ### 5.20 缓存 ROI 报表 `GET /api/v1/admin/usage/roi`（P5.4）
