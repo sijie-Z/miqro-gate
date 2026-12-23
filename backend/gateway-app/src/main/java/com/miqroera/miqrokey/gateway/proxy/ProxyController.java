@@ -14,6 +14,7 @@ import com.miqroera.miqrokey.domain.usage.RequestStatus;
 import com.miqroera.miqrokey.domain.usage.TokenBucket;
 import com.miqroera.miqrokey.domain.usage.UsageEvent;
 import com.miqroera.miqrokey.domain.security.UpstreamTargetValidator;
+import com.miqroera.miqrokey.gateway.config.CacheIoScheduler;
 import com.miqroera.miqrokey.gateway.retention.RetentionSidecar;
 import com.miqroera.miqrokey.gateway.observability.GatewayTtfbMetrics;
 import com.miqroera.miqrokey.gateway.vkey.AuthContext;
@@ -64,6 +65,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongConsumer;
@@ -179,6 +181,7 @@ public class ProxyController {
      */
     private final CacheBreakpointInjector cacheBreakpointInjector;
     private final CacheInjectionMetrics cacheInjectionMetrics;
+    private final CacheIoScheduler cacheIoScheduler;
 
     public ProxyController(VirtualKeyResolver keyResolver, CredentialInjector credentialInjector,
             GatewayResponseCache responseCache, ObjectProvider<RequestCoalescer> coalescerProvider,
@@ -186,11 +189,12 @@ public class ProxyController {
             CacheKeyFactory cacheKeyFactory, SseReplayEngine sseReplayEngine, WebClient proxyWebClient, Clock clock,
             ObjectMapper objectMapper, ProxyTargetProperties properties,
             UpstreamTargetValidator upstreamTargetValidator, Scheduler credentialDecryptScheduler,
-            BuiltInAdapterRegistry adapterRegistry, ProviderCatalog providerCatalog, RetentionSidecar retentionSidecar,
-            GatewayTtfbMetrics ttfbMetrics, ClientAddressResolver clientAddressResolver,
-            ContextLimitGuard contextLimitGuard, LlmCircuitBreakerRegistry circuitBreaker,
-            UpstreamErrorClassifier upstreamErrorClassifier, ContentFilterShadow contentFilterShadow,
-            CacheBreakpointInjector cacheBreakpointInjector, CacheInjectionMetrics cacheInjectionMetrics) {
+            CacheIoScheduler cacheIoScheduler, BuiltInAdapterRegistry adapterRegistry, ProviderCatalog providerCatalog,
+            RetentionSidecar retentionSidecar, GatewayTtfbMetrics ttfbMetrics,
+            ClientAddressResolver clientAddressResolver, ContextLimitGuard contextLimitGuard,
+            LlmCircuitBreakerRegistry circuitBreaker, UpstreamErrorClassifier upstreamErrorClassifier,
+            ContentFilterShadow contentFilterShadow, CacheBreakpointInjector cacheBreakpointInjector,
+            CacheInjectionMetrics cacheInjectionMetrics) {
         this.retentionSidecar = retentionSidecar;
         this.clientAddressResolver = clientAddressResolver;
         this.ttfbMetrics = ttfbMetrics;
@@ -215,6 +219,7 @@ public class ProxyController {
         this.maxProxyBufferBytes = Math.toIntExact(properties.maxProxyBuffer().toBytes());
         this.upstreamTargetValidator = upstreamTargetValidator;
         this.credentialDecryptScheduler = credentialDecryptScheduler;
+        this.cacheIoScheduler = cacheIoScheduler;
         this.adapterRegistry = adapterRegistry;
         this.providerCatalog = providerCatalog;
     }
@@ -429,16 +434,23 @@ public class ProxyController {
                             : cacheKeyFactory.computeCoalesceKey(ctx, modelName, body, wireProtocol))
                     : null;
 
-            // #444: the cache lookup is blocking I/O (L2 hits PostgreSQL) — it
-            // must never run on the event loop. Reads go through the bounded
-            // scheduler; the cached-replay path continues on its thread.
+            // Non-blocking L1 lookup runs directly on the Reactor thread; only an
+            // L1 miss (blocking L2 PostgreSQL query, or test probe delegating
+            // both levels) hops off the event loop onto the dedicated cache-io
+            // bounded scheduler.
             // #1388: the lane wait counts against the upstream deadline, so a
             // wedged L2 read cannot hold a cacheable request open forever. The
             // timer covers the lookup alone and dies with it — the replay or the
             // forward below subscribes its own attempt budget.
-            Mono<Void> pipeline = cacheKey != null
-                    ? Mono.fromCallable(() -> responseCache.get(ctx.tenantId(), cacheKey))
-                            .subscribeOn(credentialDecryptScheduler).timeout(remainingOf(upstreamStartNanos))
+            Mono<Void> pipeline;
+            if (cacheKey != null) {
+                Optional<CachedResponse> l1Hit = responseCache.getL1(ctx.tenantId(), cacheKey);
+                if (l1Hit.isPresent()) {
+                    publishCacheHit(GatewayResponseCache.LookupLevel.L1_HIT, ctx, cacheKey, requestId);
+                    pipeline = sseReplayEngine.replay(l1Hit.get(), exchange.getResponse(), requestId, "L1");
+                } else {
+                    pipeline = Mono.fromCallable(() -> responseCache.getL2(ctx.tenantId(), ctx.projectId(), cacheKey))
+                            .subscribeOn(cacheIoScheduler.scheduler()).timeout(remainingOf(upstreamStartNanos))
                             .flatMap(lookup -> {
                                 if (lookup.response().isPresent()) {
                                     publishCacheHit(lookup.level(), ctx, cacheKey, requestId);
@@ -447,9 +459,12 @@ public class ProxyController {
                                 }
                                 return forward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId,
                                         startMillis, streaming, upstreamStartNanos);
-                            })
-                    : forward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId, startMillis, streaming,
-                            upstreamStartNanos);
+                            });
+                }
+            } else {
+                pipeline = forward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId, startMillis,
+                        streaming, upstreamStartNanos);
+            }
 
             // #1000: every upstream failure has to end in an envelope here instead
             // of escaping to the container's default 500 document. The clauses stay
@@ -913,14 +928,14 @@ public class ProxyController {
                                             attempt.collector.bytes(), tokens, true);
                                     if (cacheKey != null) {
                                         // #444: the fill is best-effort and blocking I/O — run it
-                                        // on the bounded scheduler, never on the response-writing
-                                        // event loop; a failed fill only logs (the client already
-                                        // has its response).
+                                        // on the bounded cache-io scheduler, never on the
+                                        // response-writing event loop; a failed fill only logs
+                                        // (the client already has its response).
                                         CachedResponse toStore = cached;
                                         Mono.fromRunnable(
                                                 () -> responseCache.put(cacheKey, ctx.tenantId(), ctx.key().keyId(),
                                                         ctx.projectId(), ctx.productId(), modelName, toStore))
-                                                .subscribeOn(credentialDecryptScheduler).subscribe(null, error -> log
+                                                .subscribeOn(cacheIoScheduler.scheduler()).subscribe(null, error -> log
                                                         .warn("aigw.cache.put_failed: {}", error.getMessage()));
                                     }
                                 }
