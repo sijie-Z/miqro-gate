@@ -97,6 +97,14 @@ miqrokey:
     content-filter:
       enabled: ${MIQROKEY_GATEWAY_CONTENT_FILTER_ENABLED:false}
       vocabulary: ${MIQROKEY_GATEWAY_CONTENT_FILTER_VOCABULARY:}
+    # ADR-0031 D6 只读 MCP 工具与 tools/list 网关内存缓存（默认关）：仅进程内字节上限
+    # Caffeine 缓存，零工具参数/结果落盘；tools/call 仍需管理员在 mcp_tools 显式标注
+    # cacheable_read_only=true 且 cache_ttl_seconds>0。
+    mcp-cache:
+      enabled: ${MIQROKEY_GATEWAY_MCP_CACHE_ENABLED:false}
+      tools-list-ttl: ${MIQROKEY_GATEWAY_MCP_CACHE_TOOLS_LIST_TTL:30s}
+      max-bytes: ${MIQROKEY_GATEWAY_MCP_CACHE_MAX_BYTES:16MB}
+      max-entry-bytes: ${MIQROKEY_GATEWAY_MCP_CACHE_MAX_ENTRY_BYTES:256KB}
 
   cache:
     # Response cache (L1 Caffeine + L2 PostgreSQL): DISABLED by default.

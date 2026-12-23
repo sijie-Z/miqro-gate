@@ -504,6 +504,7 @@ public final class JdbcRouteSnapshotLoader {
 
         jdbc.query("""
                 SELECT t.mcp_service_id AS service_id, t.id AS tool_id, t.tool_name, t.status, t.method,
+                       t.cacheable_read_only, t.cache_ttl_seconds,
                        g.mode AS override_mode, g.consumer_id AS override_consumer,
                        rp.retry_enabled, rp.retry_max, rp.retry_conditions, rp.retry_idempotency_confirmed,
                        rp.version AS retry_version
@@ -520,7 +521,8 @@ public final class JdbcRouteSnapshotLoader {
             Object[] state = byId.get(toolId);
             if (state == null) {
                 state = new Object[]{rs.getString("tool_name"), rs.getString("status"), rs.getString("override_mode"),
-                        rs.getString("method"), new LinkedHashSet<UUID>(), mapToolRetry(rs)};
+                        rs.getString("method"), new LinkedHashSet<UUID>(), mapToolRetry(rs),
+                        rs.getBoolean("cacheable_read_only"), rs.getInt("cache_ttl_seconds")};
                 byId.put(toolId, state);
             }
             UUID consumer = (UUID) rs.getObject("override_consumer");
@@ -540,7 +542,8 @@ public final class JdbcRouteSnapshotLoader {
                 @SuppressWarnings("unchecked")
                 Set<UUID> ids = (Set<UUID>) state[4];
                 tools.add(new RouteSnapshot.McpToolRecord((String) state[0], (String) state[1], (String) state[2], ids,
-                        (String) state[3], (com.miqroera.miqrokey.domain.model.McpToolRetryPolicy) state[5]));
+                        (String) state[3], (com.miqroera.miqrokey.domain.model.McpToolRetryPolicy) state[5],
+                        (Boolean) state[6], (Integer) state[7]));
             }
             result.put(service.name(),
                     new RouteSnapshot.McpServerRecord(service.id(), service.tenantId(), service.name(),

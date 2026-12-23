@@ -132,6 +132,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/mcp-services/{serviceId}/tools/{toolId}/cache-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["cachePolicy"];
+        put: operations["configureCachePolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/mcp-services/{serviceId}/resilience": {
         parameters: {
             query?: never;
@@ -3079,6 +3095,16 @@ export interface components {
             /** Format: int64 */
             version?: number | null;
         };
+        ToolCachePolicyRequest: {
+            cacheableReadOnly?: boolean | null;
+            /** Format: int32 */
+            cacheTtlSeconds?: number | null;
+        };
+        McpToolCachePolicy: {
+            cacheableReadOnly?: boolean | null;
+            /** Format: int32 */
+            cacheTtlSeconds?: number | null;
+        };
         ResiliencePolicyRequest: {
             retryEnabled?: boolean | null;
             /** Format: int32 */
@@ -5387,6 +5413,56 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["McpToolRetryPolicy"];
+                };
+            };
+        };
+    };
+    cachePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceId: string;
+                toolId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["McpToolCachePolicy"];
+                };
+            };
+        };
+    };
+    configureCachePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serviceId: string;
+                toolId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolCachePolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["McpToolCachePolicy"];
                 };
             };
         };

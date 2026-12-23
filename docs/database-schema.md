@@ -548,7 +548,7 @@ MCP Server 管理：`name`、`description`、`endpoint`（https）、`transport`
 
 ### `mcp_tools` (V21，P3.5)
 
-MCP Tools 管理：`tool_name`（AI Agent 调用唯一标识，snake_case）、`description`、`method`（`GET|POST|PUT|DELETE|PATCH`）、`path`（以 `/` 开头）、`status`（`ENABLED|DISABLED`）、绑定 `mcp_service_id`（ON DELETE CASCADE）。唯一 `(tenant_id, mcp_service_id, tool_name)`；`mcp_service_id` 索引。
+MCP Tools 管理：`tool_name`（AI Agent 调用唯一标识，snake_case）、`description`、`method`（`GET|POST|PUT|DELETE|PATCH`）、`path`（以 `/` 开头）、`status`（`ENABLED|DISABLED`）、绑定 `mcp_service_id`（ON DELETE CASCADE）。唯一 `(tenant_id, mcp_service_id, tool_name)`；`mcp_service_id` 索引。**V91（ADR-0031 D6）**增 `cacheable_read_only boolean NOT NULL DEFAULT false` 与 `cache_ttl_seconds integer NOT NULL DEFAULT 0`（CHECK `0..86400`，且开启 `cacheable_read_only` 时必须 `> 0`），用于管理员显式标注幂等只读工具的网关内存短 TTL 缓存资格。
 
 ### `mcp_service_access` / `mcp_access_grants` (V25，MCP 两级访问控制)
 

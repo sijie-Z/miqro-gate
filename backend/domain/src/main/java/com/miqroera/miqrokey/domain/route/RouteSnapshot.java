@@ -555,12 +555,21 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
      * by the F12 retry idempotency gate.
      */
     public record McpToolRecord(String toolName, String status, String overrideMode, Set<UUID> toolConsumerIds,
-            String method, McpToolRetryPolicy retry) {
+            String method, McpToolRetryPolicy retry, boolean cacheableReadOnly, int cacheTtlSeconds) {
 
-        /** Compatibility constructor: no tool-level retry override (#360). */
+        /**
+         * Compatibility constructor: no tool-level retry override (#360) or cache
+         * policy.
+         */
         public McpToolRecord(String toolName, String status, String overrideMode, Set<UUID> toolConsumerIds,
                 String method) {
-            this(toolName, status, overrideMode, toolConsumerIds, method, null);
+            this(toolName, status, overrideMode, toolConsumerIds, method, null, false, 0);
+        }
+
+        /** Compatibility constructor: no read-only cache policy (ADR-0031 D6). */
+        public McpToolRecord(String toolName, String status, String overrideMode, Set<UUID> toolConsumerIds,
+                String method, McpToolRetryPolicy retry) {
+            this(toolName, status, overrideMode, toolConsumerIds, method, retry, false, 0);
         }
 
         public McpToolRecord {
