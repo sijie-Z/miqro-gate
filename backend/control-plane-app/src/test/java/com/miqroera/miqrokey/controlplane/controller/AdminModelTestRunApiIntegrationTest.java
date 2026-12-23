@@ -274,7 +274,7 @@ class AdminModelTestRunApiIntegrationTest {
     }
 
     private void clean() {
-        for (String table : new String[]{"upstream_credential_versions", "upstream_credentials",
+        for (String table : new String[]{"upstream_credential_versions", "upstream_credentials", "plan_seats",
                 "upstream_subscriptions", "model_catalog", "user_sessions", "users", "admin_audit_events"}) {
             try {
                 jdbc.update("DELETE FROM " + table, new MapSqlParameterSource());
