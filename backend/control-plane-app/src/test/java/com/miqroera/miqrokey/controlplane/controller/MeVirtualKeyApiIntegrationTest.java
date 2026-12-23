@@ -764,6 +764,44 @@ class MeVirtualKeyApiIntegrationTest {
         assertThat(snapshot.binding(UUID.fromString(newKeyId), "qa-tag")).isNotNull();
     }
 
+    @Test
+    @DisplayName("create accepts POLICY_EXACT_WITH_TOOLS and exposes it in API and route snapshot (#1583)")
+    void createAcceptsPolicyExactWithTools() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant(TAG);
+
+        MvcResult created = postJson("/api/v1/me/virtual-keys",
+                Map.of("name", "agent-cache-main", "projectId", fx.projectId, "providerProductId", fx.productId,
+                        "credentialGrantId", fx.grantId, "purpose", "CLAUDE_CODE", "allowedModels", List.of(MODEL_A),
+                        "cachePolicy", "POLICY_EXACT_WITH_TOOLS"))
+                .andExpect(status().isCreated()).andReturn();
+
+        Map<?, ?> body = objectMapper.readValue(created.getResponse().getContentAsString(), Map.class);
+        UUID keyId = UUID.fromString((String) body.get("id"));
+        String secret = (String) body.get("secret");
+
+        assertThat(jdbc.queryForObject("SELECT cache_policy FROM virtual_keys WHERE id = :id",
+                new MapSqlParameterSource("id", keyId), String.class)).isEqualTo("POLICY_EXACT_WITH_TOOLS");
+
+        mockMvc.perform(get("/api/v1/me/virtual-keys/" + keyId).cookie(sessionCookie)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.cachePolicy").value("POLICY_EXACT_WITH_TOOLS"));
+
+        assertThat(snapshot().key(secretPublicKeyId(secret)).cachePolicy()).isEqualTo("POLICY_EXACT_WITH_TOOLS");
+    }
+
+    @Test
+    @DisplayName("create rejects unsupported cachePolicy values with 400 (#1583)")
+    void createRejectsInvalidCachePolicy() throws Exception {
+        fx.insertProviderCatalog();
+        fx.insertProjectWithGrant(TAG);
+
+        postJson("/api/v1/me/virtual-keys",
+                Map.of("name", "agent-cache-bad", "projectId", fx.projectId, "providerProductId", fx.productId,
+                        "credentialGrantId", fx.grantId, "purpose", "CLAUDE_CODE", "allowedModels", List.of(MODEL_A),
+                        "cachePolicy", "BOGUS"))
+                .andExpect(status().isBadRequest());
+    }
+
     private final class Fixture {
         final UUID tenantId = UUID.fromString("00000000-0000-0000-0000-000000000001");
         final UUID providerId = UUID.randomUUID();

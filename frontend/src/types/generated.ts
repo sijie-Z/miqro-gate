@@ -916,6 +916,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/projects/{projectId}/cache/invalidate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["invalidateCache"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/prices": {
         parameters: {
             query?: never;
@@ -3924,6 +3940,12 @@ export interface components {
         ProjectMemberRequest: {
             /** Format: uuid */
             userId?: string | null;
+        };
+        ProjectCacheInvalidateView: {
+            /** Format: uuid */
+            projectId?: string | null;
+            /** Format: int32 */
+            expiredEntries?: number | null;
         };
         PriceCreateRequest: {
             /** Format: uuid */
@@ -7113,6 +7135,28 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    invalidateCache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ProjectCacheInvalidateView"];
+                };
             };
         };
     };

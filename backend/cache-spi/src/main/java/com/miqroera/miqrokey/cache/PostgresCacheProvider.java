@@ -121,8 +121,21 @@ public final class PostgresCacheProvider implements GatewayResponseCache {
 
     @Override
     public void invalidateProject(UUID tenantId, UUID projectId) {
-        jdbc.update("DELETE FROM cache_entry WHERE tenant_id = :tenantId AND project_id = :projectId",
-                new MapSqlParameterSource().addValue("tenantId", tenantId).addValue("projectId", projectId));
+        // Expire in place rather than deleting rows: historical `cache_hit_event JOIN
+        // cache_entry` queries in UsageStatsRepositoryImpl rely on
+        // cache_entry.meta_json
+        // to preserve historical savedByGatewayCache ROI reporting (ADR-0031 §0/D7).
+        jdbc.update("""
+                UPDATE cache_entry
+                SET expires_at = now(), updated_at = now()
+                WHERE tenant_id = :tenantId AND project_id = :projectId
+                  AND (expires_at IS NULL OR expires_at > now())
+                """, new MapSqlParameterSource().addValue("tenantId", tenantId).addValue("projectId", projectId));
+    }
+
+    @Override
+    public void invalidateL1Project(UUID tenantId, UUID projectId) {
+        // L2-only provider holds no in-memory L1 state.
     }
 
     @Override

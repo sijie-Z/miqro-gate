@@ -50,10 +50,19 @@ public interface GatewayResponseCache {
             CachedResponse response);
 
     /**
-     * Removes all cached entries of a project (admin operation, audited on the
-     * control plane).
+     * Removes all cached entries of a project across L1 and L2 (admin operation,
+     * audited on the control plane).
      */
     void invalidateProject(UUID tenantId, UUID projectId);
+
+    /**
+     * Evicts only in-memory L1 entries for the given tenant/project without
+     * touching persistent L2 storage (used by cross-replica PostgreSQL
+     * {@code LISTEN/NOTIFY} invalidation).
+     */
+    default void invalidateL1Project(UUID tenantId, UUID projectId) {
+        invalidateProject(tenantId, projectId);
+    }
 
     /**
      * Reports the current in-memory entry count (metrics).

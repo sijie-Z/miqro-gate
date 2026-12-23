@@ -1046,4 +1046,50 @@ describe('NextKeysView', () => {
     // The unused key renders the muted dash placeholder.
     expect(wrapper.findAll('.next-keys__usage--empty').length).toBe(1);
   });
+
+  it('ADR-0031 D1: supports selecting POLICY_EXACT_WITH_TOOLS on create and rendering its badge in the table', async () => {
+    mockApi.listVirtualKeys.mockResolvedValue([
+      key(),
+      key({ id: 'k-agent', name: 'agent-key', cachePolicy: 'POLICY_EXACT_WITH_TOOLS' }),
+    ]);
+    mockApi.myGrants.mockResolvedValue(grants);
+    mockApi.createVirtualKey.mockResolvedValue(created);
+
+    const wrapper = mountView();
+    await flushPromises();
+
+    const badges = wrapper.findAll('[data-testid="key-cache-policy"]');
+    expect(badges).toHaveLength(2);
+    expect(badges[0]!.text()).toBe('关闭');
+    expect(badges[1]!.text()).toBe('Agent 精确');
+    expect(badges[1]!.classes()).toContain('next-keys__cache--on');
+
+    await wrapper.find('[data-testid="create-key-open"]').trigger('click');
+    await wrapper.find('[data-testid="create-name"]').setValue('agent-key');
+    await flushPromises();
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text().includes('Core AI'))!
+      .trigger('click');
+    await flushPromises();
+    await wrapper
+      .findAll('.stub-option')
+      .find((el) => el.text().includes('Claude API'))!
+      .trigger('click');
+    await flushPromises();
+
+    const agentRadio = wrapper.find(
+      '[data-testid="create-cache-policy"] input[value="POLICY_EXACT_WITH_TOOLS"]',
+    );
+    expect(agentRadio.exists()).toBe(true);
+    await agentRadio.setValue(true);
+    await wrapper.find('[data-testid="create-submit"]').trigger('click');
+    await flushPromises();
+
+    expect(mockApi.createVirtualKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cachePolicy: 'POLICY_EXACT_WITH_TOOLS',
+      }),
+    );
+  });
 });
