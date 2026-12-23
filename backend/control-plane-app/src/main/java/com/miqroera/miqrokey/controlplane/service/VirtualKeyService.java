@@ -69,6 +69,7 @@ public class VirtualKeyService {
 
     private static final String CACHE_POLICY_DISABLED = "DISABLED";
     private static final String CACHE_POLICY_ENABLED = "ENABLED";
+    private static final String CACHE_POLICY_EXACT_WITH_TOOLS = "POLICY_EXACT_WITH_TOOLS";
     private static final String CACHE_INJECTION_OFF = "OFF";
     private static final String CACHE_INJECTION_BREAKPOINTS = "BREAKPOINTS";
 
@@ -192,6 +193,11 @@ public class VirtualKeyService {
                     "One or more requested models are not granted to this project");
         }
         String cachePolicy = request.cachePolicy() == null ? CACHE_POLICY_DISABLED : request.cachePolicy();
+        if (!CACHE_POLICY_DISABLED.equals(cachePolicy) && !CACHE_POLICY_ENABLED.equals(cachePolicy)
+                && !CACHE_POLICY_EXACT_WITH_TOOLS.equals(cachePolicy)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CACHE_POLICY_INVALID",
+                    "cachePolicy 只能是 DISABLED、ENABLED 或 POLICY_EXACT_WITH_TOOLS。");
+        }
         // ADR-0023: request-side breakpoint injection is opt-in per key and OFF
         // by default. The API validates the enum; the service re-checks so a
         // direct caller can never trip the database CHECK constraint.

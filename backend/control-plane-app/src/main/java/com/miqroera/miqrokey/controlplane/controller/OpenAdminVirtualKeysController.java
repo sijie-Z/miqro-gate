@@ -65,8 +65,8 @@ public class OpenAdminVirtualKeysController {
     public record DelegatedCreateRequest(@NotNull UUID userId, @Size(max = 200) String name, @NotNull UUID projectId,
             List<UUID> projectIds, @NotNull UUID providerProductId, @NotNull UUID credentialGrantId,
             @NotNull VirtualKeyPurpose purpose, List<@Size(max = 128) String> allowedModels,
-            @Pattern(regexp = "DISABLED|ENABLED") String cachePolicy, java.time.Instant expiresAt,
-            @Pattern(regexp = "OFF|BREAKPOINTS") String cacheInjectionPolicy) {
+            @Pattern(regexp = "DISABLED|ENABLED|POLICY_EXACT_WITH_TOOLS") String cachePolicy,
+            java.time.Instant expiresAt, @Pattern(regexp = "OFF|BREAKPOINTS") String cacheInjectionPolicy) {
 
         CreateVirtualKeyRequest toCreateRequest() {
             // ADR-0018: delegation has the same multi-project surface as

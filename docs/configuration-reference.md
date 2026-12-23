@@ -215,6 +215,7 @@ Gateway 使用版本化只读路由快照 + 有界用量写入队列（G2.2/G2.4
 | `MIQROKEY_GATEWAY_COALESCER_ENABLED` | `false` | 请求合并（single-flight）：默认关闭（ADR-0009） |
 | `MIQROKEY_GATEWAY_COALESCER_WAIT_TIMEOUT` | `2s` | 合并等待窗口 |
 | `MIQROKEY_CACHE_ENABLED` | `false` | 响应缓存总开关（默认关闭，见 §9） |
+| `MIQROKEY_CACHE_INVALIDATION_NOTIFY_CHANNEL` | `miqrokey_cache_invalidate` | ADR-0031 D7a 跨副本 L1 缓存项目驱逐的 PostgreSQL `LISTEN/NOTIFY` 通道名；控制面按项目失效提交后发布 `<tenantId>:<projectId>`，网关专用监听连接（仅当 persistence 与 cache 均启用时启动）实时驱逐本地 L1 |
 | `MIQROKEY_CACHE_L1_ENABLED` | `true` | L1 内存缓存（总开关开启后生效） |
 | `MIQROKEY_CACHE_L1_TTL` | `300s` | L1 TTL |
 | `MIQROKEY_CACHE_L2_ENABLED` | `true` | L2 PostgreSQL 缓存 |
@@ -295,16 +296,15 @@ F15 MCP 访问日志队列（网关数据面）：`miqrokey.gateway.mcp-log.capa
 
 上游错误体分类（ADR-0024 选项 B / #770，**只观测**）：网关对**已经缓冲**的上游非 2xx 响应体做**有界**（前 8KB）子串分类，命中即计数 `miqrokey_gateway_upstream_error_class_total{class=…}`——`class` 是**有界枚举**（`SIGNATURE_INVALID` / `THINKING_BLOCK_MISMATCH` / `MISSING_SIGNATURE` / `BUDGET_INVALID` / `UNCLASSIFIED`），符合上一段「标签不得高基数」的规矩；HTTP 状态码只进日志、**不作标签**（上游可能返回任意整数码）。同时打一行 `status=… class=…` 日志。**不重试、不改写请求、不改变响应**——客户端收到的仍是上游原字节；错误体**只读不存**（不进日志正文、不落库、不进事件），被缓冲上限截断的响应体一律记 `UNCLASSIFIED`（不从不完整片段下结论）。该计数是「签名类错误是否为稳定模式」这一判定的证据来源。**升档已于 2026-09-22 拍板**（ADR-0024 转为 Accepted（部分））：实现首期**只允许 thinking / signature 整流**，且须满足该 ADR §0 的八条硬条件（白名单错误模式、仅首字节前、最多 1 次重试、不改 messages 正文、不记正文、计费语义明确、无副作用证明的供应商不整流）；**`budget_tokens` 留二期**。
 
-## 9. Cache（ADR-0009 已启用）
+## 9. Cache（ADR-0009 / ADR-0031 已启用）
 
-**实现（2026-08-29，ADR-0009 放行）**：L1 内存（Caffeine）+ L2 PostgreSQL（`cache_entry` 表）双级缓存。总开关 `MIQROKEY_CACHE_ENABLED` 默认 `false`（生产默认零行为变化）。只有同时满足以下条件才可能命中缓存：
+**实现（ADR-0009 放行，ADR-0031 Phase 1B 扩展）**：L1 内存（Caffeine）+ L2 PostgreSQL（`cache_entry` 表）双级缓存，配合 PostgreSQL `LISTEN/NOTIFY`（`MIQROKEY_CACHE_INVALIDATION_NOTIFY_CHANNEL`）实现跨副本 L1 按项目失效。总开关 `MIQROKEY_CACHE_ENABLED` 默认 `false`（生产默认零行为变化）。只有同时满足以下条件才可能命中缓存：
 
 - `MIQROKEY_CACHE_ENABLED=true` 且 L1/L2 各自开关开启；
-- Virtual Key `cache_policy=ENABLED`（创建时显式开启，默认 `DISABLED`；前端 KeysView 可选择）；
-- 客户端显式声明 `X-MiQroKey-Cacheable: 1`；
-- 请求满足缓存资格（无工具字段、非空 body，由 `CacheEligibility` 判定；工具调用永不缓存）。
+- **标准精确模式（`cache_policy=ENABLED`）**：客户端显式声明 `X-MiQroKey-Cacheable: 1` 且请求不含 `tools`/`tool_choice`、非空 body；
+- **Agent 精确模式（`cache_policy=POLICY_EXACT_WITH_TOOLS`，ADR-0031 D1）**：无需 `X-MiQroKey-Cacheable: 1` 头（客户端传 `X-MiQroKey-Cacheable: 0` 仍跳过），允许请求含 `tools`/`tool_choice` 且采样参数确定性（含 `seed` 或 `temperature` 缺省/`null`/`0`）；强制绕过 `semanticScope`，改用完整规范化 JSON（Full Canonical Context SHA-256）构键，且响应携带工具调用输出（`containsToolCall()`）时绝不缓存。
 
-缓存响应按字节重放（SSE 支持）；命中计数与节省成本在成本报表页展示（`savedByGatewayCache`）。缓存内容不解读、不进日志与审计。语义缓存（向量召回；本文旧称「L2 向量」，与代码的 L2=精确缓存撞名，见 ADR-0022 §10-8）不启用。
+另：**Single-Flight 请求合并（`MIQROKEY_GATEWAY_COALESCER_ENABLED`，默认 `false`）**已按 ADR-0031 D2 与完整响应落库资格解耦，仅在内存中并发复用且不污染 L1/L2 或伪造 `X-MiQroKey-Cache: miss`。缓存响应按字节重放（SSE 支持）；按项目失效采用将 `cache_entry.expires_at` 置为 `now()`（不删行），确保 `savedByGatewayCache` 历史节省报表完整；缓存内容不解读、不进日志与审计。语义缓存不启用。
 
 Gateway 必须透明保留供应商自己的 Prompt Cache Header/字段，并单独统计 cache token；这与本系统响应缓存无关。
 

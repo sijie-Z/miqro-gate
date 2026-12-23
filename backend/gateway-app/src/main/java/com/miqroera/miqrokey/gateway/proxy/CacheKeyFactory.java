@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -51,11 +52,14 @@ import java.util.Set;
  *
  * <p>
  * When the body is not a recognized chat shape (no extractable user message),
- * the scope falls back to the full normalized body — the previous behavior — so
- * non-chat payloads stay safe. The same fallback covers multimodal content: a
- * message part that is not text (an image, a document, an audio clip, …) cannot
- * be represented in the scope, and a key built from the surrounding text alone
- * would be identical for two requests whose non-text payloads differ.
+ * or when {@code fullContext} is forced (ADR-0031 D1 for
+ * {@code POLICY_EXACT_WITH_TOOLS} / requests containing {@code tools}), the
+ * semantic scope is bypassed in favor of the full normalized body (or raw body
+ * digest for non-JSON payloads) so multi-turn Agent requests cannot collide.
+ * The same fallback covers multimodal content: a message part that is not text
+ * (an image, a document, an audio clip, …) cannot be represented in the scope,
+ * and a key built from the surrounding text alone would be identical for two
+ * requests whose non-text payloads differ.
  * </p>
  *
  * <p>
@@ -138,13 +142,52 @@ public final class CacheKeyFactory {
      *            happens once here via {@link ProtocolFamily#name()}.
      */
     public CacheKey compute(AuthContext ctx, String modelName, byte[] body, ProtocolFamily wireProtocol) {
-        // Hot path: the body is already buffered by the caller and is never
-        // mutated here, so it is parsed exactly once and the tree is shared by
-        // every key dimension. Parsing per dimension made this method the most
-        // expensive step of a cacheable request.
+        return compute(ctx, modelName, body, wireProtocol, false);
+    }
+
+    /**
+     * Computes the cache key, optionally bypassing {@link #semanticScope} in favor
+     * of the full canonical body (ADR-0031 D1: mandatory for
+     * {@code POLICY_EXACT_WITH_TOOLS} and requests carrying tool definitions).
+     */
+    public CacheKey compute(AuthContext ctx, String modelName, byte[] body, ProtocolFamily wireProtocol,
+            boolean fullContext) {
         JsonNode root = parse(body);
-        String scope = semanticScope(root);
-        String normalized = scope.isEmpty() ? normalize(root) : scope;
+        String bodyDimension;
+        if (fullContext) {
+            bodyDimension = "full=1|" + fullNormalizedOrRaw(root, body);
+        } else {
+            String scope = semanticScope(root);
+            bodyDimension = scope.isEmpty() ? normalize(root) : scope;
+        }
+        return deriveKey(ctx, modelName, wireProtocol, root, bodyDimension);
+    }
+
+    /**
+     * Computes the decoupled single-flight coalescing flight key (ADR-0031 D2).
+     * Always hashes the full canonical request context with a distinct
+     * {@code coalesce=1|} namespace so coalescing never merges differing histories
+     * and stays independent of long-term cache eligibility.
+     */
+    public CacheKey computeCoalesceKey(AuthContext ctx, String modelName, byte[] body, ProtocolFamily wireProtocol) {
+        JsonNode root = parse(body);
+        String bodyDimension = "coalesce=1|" + fullNormalizedOrRaw(root, body);
+        return deriveKey(ctx, modelName, wireProtocol, root, bodyDimension);
+    }
+
+    private String fullNormalizedOrRaw(JsonNode root, byte[] body) {
+        String normalized = normalize(root);
+        if (!normalized.isEmpty()) {
+            return normalized;
+        }
+        if (body == null || body.length == 0) {
+            return "";
+        }
+        return "raw=" + HexFormat.of().formatHex(sha256(body));
+    }
+
+    private CacheKey deriveKey(AuthContext ctx, String modelName, ProtocolFamily wireProtocol, JsonNode root,
+            String bodyDimension) {
         String canonical = ctx.tenantId() + "|" + ctx.projectId() + "|" + ctx.key().keyId() + "|" + ctx.productId()
                 + "|"
                 + (ctx.binding() == null || ctx.binding().credentialId() == null ? "" : ctx.binding().credentialId())
@@ -152,7 +195,7 @@ public final class CacheKeyFactory {
                 + (ctx.key().purpose() == null ? "" : ctx.key().purpose()) + "|"
                 + (streamFlag(root) ? "stream=1" : "stream=0") + "|" + "family="
                 + (wireProtocol == null ? "" : wireProtocol.name()) + "|" + generationFingerprint(root) + "|"
-                + normalized;
+                + bodyDimension;
         return CacheKey.from(sha256(canonical.getBytes(StandardCharsets.UTF_8)));
     }
 
