@@ -106,6 +106,8 @@ miqrokey:
   cache:
     # Response cache (L1 Caffeine + L2 PostgreSQL): DISABLED by default.
     enabled: ${MIQROKEY_CACHE_ENABLED:false}
+    invalidation:
+      notify-channel: ${MIQROKEY_CACHE_INVALIDATION_NOTIFY_CHANNEL:miqrokey_cache_invalidate}
     l1:
       enabled: ${MIQROKEY_CACHE_L1_ENABLED:true}
       ttl: ${MIQROKEY_CACHE_L1_TTL:300s}

@@ -55,6 +55,11 @@ public final class CaffeineCacheProvider implements GatewayResponseCache {
     }
 
     @Override
+    public void invalidateL1Project(UUID tenantId, UUID projectId) {
+        cache.invalidateAll();
+    }
+
+    @Override
     public long l1Size() {
         return cache.estimatedSize();
     }

@@ -109,6 +109,20 @@ public final class GatewayTestKeys {
             .withCacheInjectionPolicy("BREAKPOINTS");
 
     /**
+     * ADR-0031 D1 fixture: key opted into {@code POLICY_EXACT_WITH_TOOLS}.
+     */
+    public static final KeyFixture AGENT_CACHE_KEY = KeyFixture
+            .create("agent-cache", PROJECT_ID, PRODUCT_ID, CREDENTIAL_ID, MODELS_ALLOWED)
+            .withCachePolicy("POLICY_EXACT_WITH_TOOLS");
+
+    /**
+     * Key with {@code cache_policy = DISABLED} (tests decoupled coalescing without
+     * response cache persistence).
+     */
+    public static final KeyFixture CACHE_DISABLED_KEY = KeyFixture
+            .create("cache-off", PROJECT_ID, PRODUCT_ID, CREDENTIAL_ID, MODELS_ALLOWED).withCachePolicy("DISABLED");
+
+    /**
      * #633 CAA: one key core with TWO project bindings (resolution-ladder tests).
      */
     public static final KeyFixture MULTI_BOUND_KEY = KeyFixture.create("demo-multi", PROJECT_ID, PRODUCT_ID,
@@ -476,7 +490,16 @@ public final class GatewayTestKeys {
     public record KeyFixture(String presented, String publicKeyId, byte[] rawSecret, byte[] digest, UUID keyId,
             String projectTag, UUID projectId, UUID productId, UUID credentialId, Set<String> models, UUID grantId,
             String productCode, Set<String> grantModels, Set<String> upstreamModels, UUID userId, UUID providerId,
-            String cacheInjectionPolicy, String authScheme) {
+            String cacheInjectionPolicy, String authScheme, String cachePolicy) {
+
+        public KeyFixture(String presented, String publicKeyId, byte[] rawSecret, byte[] digest, UUID keyId,
+                String projectTag, UUID projectId, UUID productId, UUID credentialId, Set<String> models, UUID grantId,
+                String productCode, Set<String> grantModels, Set<String> upstreamModels, UUID userId, UUID providerId,
+                String cacheInjectionPolicy, String authScheme) {
+            this(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId, credentialId,
+                    models, grantId, productCode, grantModels, upstreamModels, userId, providerId, cacheInjectionPolicy,
+                    authScheme, "ENABLED");
+        }
 
         /**
          * Happy-path fixture: all authorization layers allow {@code models}.
@@ -494,7 +517,7 @@ public final class GatewayTestKeys {
                 return new KeyFixture(presented, material.publicKeyId(), material.rawSecret(), material.digest(),
                         UUID.randomUUID(), projectTag, projectId, productId, credentialId, Set.copyOf(models),
                         UUID.randomUUID(), productCode, Set.copyOf(grantModels), Set.copyOf(upstreamModels),
-                        UUID.randomUUID(), UUID.randomUUID(), "OFF", AUTH_SCHEME);
+                        UUID.randomUUID(), UUID.randomUUID(), "OFF", AUTH_SCHEME, "ENABLED");
             } finally {
                 material.destroy();
             }
@@ -504,7 +527,17 @@ public final class GatewayTestKeys {
         public KeyFixture withCacheInjectionPolicy(String policy) {
             return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId,
                     credentialId, models, grantId, productCode, grantModels, upstreamModels, userId, providerId, policy,
-                    authScheme);
+                    authScheme, cachePolicy);
+        }
+
+        /**
+         * Same key fixture with explicit cache policy (DISABLED / ENABLED /
+         * POLICY_EXACT_WITH_TOOLS).
+         */
+        public KeyFixture withCachePolicy(String policy) {
+            return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId,
+                    credentialId, models, grantId, productCode, grantModels, upstreamModels, userId, providerId,
+                    cacheInjectionPolicy, authScheme, policy);
         }
 
         /**
@@ -516,19 +549,19 @@ public final class GatewayTestKeys {
             Set<String> copy = Set.copyOf(models);
             return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId,
                     credentialId, copy, grantId, productCode, copy, copy, userId, providerId, cacheInjectionPolicy,
-                    authScheme);
+                    authScheme, cachePolicy);
         }
 
         /** Same key material with a different product auth scheme (jsonb text). */
         public KeyFixture withAuthScheme(String scheme) {
             return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, projectTag, projectId, productId,
                     credentialId, models, grantId, productCode, grantModels, upstreamModels, userId, providerId,
-                    cacheInjectionPolicy, scheme);
+                    cacheInjectionPolicy, scheme, cachePolicy);
         }
 
         public RouteSnapshot.KeyRecord keyRecord(UUID tenantId) {
-            return new RouteSnapshot.KeyRecord(keyId, tenantId, userId, publicKeyId, digest, "ENABLED", "chat", grantId,
-                    null, cacheInjectionPolicy);
+            return new RouteSnapshot.KeyRecord(keyId, tenantId, userId, publicKeyId, digest, cachePolicy, "chat",
+                    grantId, null, cacheInjectionPolicy);
         }
 
         public RouteSnapshot.BindingRecord bindingRecord() {
@@ -539,7 +572,7 @@ public final class GatewayTestKeys {
         public KeyFixture rebound(String tag, UUID reboundProjectId, UUID reboundCredentialId, UUID reboundGrantId) {
             return new KeyFixture(presented, publicKeyId, rawSecret, digest, keyId, tag, reboundProjectId, productId,
                     reboundCredentialId, models, reboundGrantId, productCode, grantModels, upstreamModels, userId,
-                    providerId, cacheInjectionPolicy, authScheme);
+                    providerId, cacheInjectionPolicy, authScheme, cachePolicy);
         }
 
         public RouteSnapshot.CredentialRecord credentialRecord(String baseUrl) {

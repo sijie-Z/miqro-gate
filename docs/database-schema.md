@@ -186,7 +186,7 @@ Key 创建时的授权快照，主键 `(virtual_key_id, model_id)`。实际可�
 ### `projects.project_tag` / `virtual_keys.cache_policy` (V4)
 
 - `projects.project_tag varchar(64) nullable`：路由标签，唯一 `(tenant_id, project_tag)`（部分索引，非 NULL 才唯一）。格式 `^[A-Za-z0-9_-]{1,64}$`。标签明文嵌入 Key 后缀（`mqk_live_<id>_<secret>.<projectTag>`）用于路由；鉴权权威是 `key_project_binding`。**ADR-0018**：创建项目未填标签时自动生成（code 的 slug，冲突退 `proj-<uuid>`）；V53 回填存量 NULL；标签**被任一绑定引用后不可修改**（服务层 409 `PROJECT_TAG_IN_USE`）。
-- `virtual_keys.cache_policy varchar(32) NOT NULL DEFAULT 'DISABLED'`，取值 `DISABLED|ENABLED`：显式开启才可能参与响应缓存（缓存子系统默认关闭，ADR-0009）。
+- `virtual_keys.cache_policy varchar(32) NOT NULL DEFAULT 'DISABLED'`，取值 `DISABLED|ENABLED|POLICY_EXACT_WITH_TOOLS`（**V88 / ADR-0031 D1** 扩展）：显式开启才可能参与响应缓存（缓存子系统默认关闭，ADR-0009）。`POLICY_EXACT_WITH_TOOLS` 免 `X-MiQroKey-Cacheable: 1` 头（仍尊重 `X-MiQroKey-Cacheable: 0` 跳过）、允许请求体含 `tools` 与确定性采样参数、强制按完整规范化 JSON 构键且响应含工具调用时仍不缓存。
 
 ### `key_project_binding` (V4)
 
@@ -450,12 +450,13 @@ UNMATCHED_LOCAL 行含 `occurredAt/modelId`。jsonb 加键无需 migration；超
 
 ### `cache_entry` (V5，当前实现)
 
-PostgreSQL 响应缓存（L2），默认关闭（缓存子系统显式启用且 Key `cache_policy=ENABLED` 才参与）：
+PostgreSQL 响应缓存（L2），默认关闭（缓存子系统显式启用且 Key `cache_policy` 为 `ENABLED` 或 V88 `POLICY_EXACT_WITH_TOOLS` 才参与）：
 
 - `cache_key bytea`（归一化请求的 SHA-256）、`virtual_key_id`、`project_id`、`provider_product_id`、`model_id`
 - `provider_request_id`、`status_code`、`content_type`、`response_headers jsonb`、`body bytea`（原始字节，SSE 按字节重放）
 - `meta_json jsonb`、`hit_count_l1`、`hit_count_l2`、`expires_at`、时间戳
 - 唯一 `(tenant_id, cache_key)`；`project_id`、`expires_at`、`tenant_id` 索引
+- **保持常规持久化表 + 到期即失效（ADR-0031 §0/D7）**：按项目失效时只执行 `UPDATE cache_entry SET expires_at = now()`（不删除行），确保 `UsageStatsRepositoryImpl` 中 `cache_hit_event JOIN cache_entry` 读取 `meta_json` 的历史 `savedByGatewayCache` 成本节省核算完整不丢。
 
 ### `api_consumers` (V13/V14，ADR-0010/0011)
 
