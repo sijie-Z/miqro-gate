@@ -57,17 +57,40 @@ public class AdminProviderService {
     // ------------------------------------------------------------------
 
     public List<ProductView> listProducts() {
+        return listProducts(null);
+    }
+
+    public List<ProductView> listProducts(UUID tenantId) {
+        if (tenantId == null) {
+            return jdbc.query("""
+                    SELECT pp.*, p.slug AS provider_slug, p.display_name AS provider_name
+                    FROM provider_products pp
+                    JOIN providers p ON p.id = pp.provider_id
+                    WHERE pp.trust_tier = 'OFFICIAL_SIGNED'
+                    ORDER BY p.display_name, pp.display_name
+                    """, new MapSqlParameterSource(), PRODUCT_ROW_MAPPER);
+        }
         return jdbc.query("""
                 SELECT pp.*, p.slug AS provider_slug, p.display_name AS provider_name
                 FROM provider_products pp
                 JOIN providers p ON p.id = pp.provider_id
+                WHERE pp.trust_tier = 'OFFICIAL_SIGNED' OR pp.tenant_id = :tenantId
                 ORDER BY p.display_name, pp.display_name
-                """, new MapSqlParameterSource(), PRODUCT_ROW_MAPPER);
+                """, new MapSqlParameterSource("tenantId", tenantId), PRODUCT_ROW_MAPPER);
     }
 
     public ProviderProduct product(UUID productId) {
         return productRepository.findById(productId).orElseThrow(
                 () -> new ApiException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Provider product not found"));
+    }
+
+    public ProviderProduct product(UUID tenantId, UUID productId) {
+        ProviderProduct found = product(productId);
+        if (found.trustTier() == com.miqroera.miqrokey.domain.model.ProductTrustTier.TENANT_CUSTOM
+                && (tenantId == null || !tenantId.equals(found.tenantId()))) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Provider product not found");
+        }
+        return found;
     }
 
     public List<Provider> listProviders() {
@@ -106,8 +129,11 @@ public class AdminProviderService {
     public UpstreamSubscription createSubscription(UUID tenantId, UUID adminId, UUID providerProductId, String name,
             BillingMode billingMode, PlanScope planScope, BigDecimal subscriptionPrice, String currency,
             Long quotaTotal, String quotaUnit, Instant periodStart, Instant periodEnd, Instant renewalAt) {
-        productRepository.findById(providerProductId).orElseThrow(
-                () -> new ApiException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Provider product not found"));
+        ProviderProduct product = product(tenantId, providerProductId);
+        if ("DISABLED".equals(product.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "PRODUCT_DISABLED",
+                    "Cannot create subscription for a disabled provider product");
+        }
         validateSubscriptionPeriod(periodStart, periodEnd);
         UpstreamSubscription subscription = new UpstreamSubscription(UUID.randomUUID(), tenantId, providerProductId,
                 name, null, billingMode != null ? billingMode : BillingMode.FIXED_SUBSCRIPTION,
@@ -285,7 +311,7 @@ public class AdminProviderService {
 
     public record ProductView(UUID id, String providerSlug, String providerName, String productCode, String displayName,
             String billingMode, String protocols, String baseUrlHost, String implementationStatus,
-            String balanceAuthority) {
+            String balanceAuthority, String trustTier, String status, long version) {
     }
 
     public record SubscriptionView(UUID id, UUID providerProductId, String productName, String name, String billingMode,
@@ -311,7 +337,8 @@ public class AdminProviderService {
         return new ProductView((UUID) rs.getObject("id"), rs.getString("provider_slug"), rs.getString("provider_name"),
                 rs.getString("product_code"), rs.getString("display_name"), rs.getString("billing_mode"),
                 rs.getString("supported_wire_protocols"), baseUrlHost, rs.getString("implementation_status"),
-                rs.getString("balance_authority"));
+                rs.getString("balance_authority"), rs.getString("trust_tier"), rs.getString("status"),
+                rs.getLong("version"));
     };
 
     private static final RowMapper<SubscriptionView> SUBSCRIPTION_ROW_MAPPER = (rs, rowNum) -> new SubscriptionView(
