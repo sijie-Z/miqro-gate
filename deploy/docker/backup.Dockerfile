@@ -3,7 +3,7 @@
 # deploy/backup scripts. Schedule lives in backup-entrypoint.sh (daily 02:00,
 # TZ-driven). Build context is the repository root:
 #   docker build -f deploy/docker/backup.Dockerfile .
-FROM postgres:17.12-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+FROM postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
 RUN apk add --no-cache openssl curl tzdata
 COPY deploy/backup/ /opt/miqrokey/backup/
 COPY deploy/docker/backup-entrypoint.sh /usr/local/bin/backup-entrypoint.sh
