@@ -4,7 +4,7 @@
 # and asserts row-count consistency. Requires Docker.
 set -euo pipefail
 
-IMAGE="postgres:17.12-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0"
+IMAGE="postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
 PASS="miqrokey-test"
 WORK=$(mktemp -d)
 KEY_FILE="$WORK/backup.key"

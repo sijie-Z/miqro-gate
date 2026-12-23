@@ -1033,8 +1033,8 @@ class UsagePriceBackfillIntegrationTest {
     private void reset() {
         for (String table : List.of("usage_event", "cache_entry", "price_snapshot", "unattributed_policy",
                 "model_catalog", "project_provider_grants", "upstream_credential_versions", "upstream_credentials",
-                "upstream_subscriptions", "provider_products", "providers", "admin_audit_events", "user_sessions",
-                "users")) {
+                "plan_seats", "upstream_subscriptions", "provider_products", "providers", "admin_audit_events",
+                "user_sessions", "users")) {
             jdbc.update("DELETE FROM " + table, new MapSqlParameterSource());
         }
     }
