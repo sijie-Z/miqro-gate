@@ -174,7 +174,7 @@ V1 migration 可以创建首批核心表；后续 Goal 只能追加 migration。
 - `purpose`, `name`, `status`
 - `created_at`, `last_used_at`, `revoked_at`
 - `expires_at timestamptz nullable`（**V81**）：可选硬到期，`NULL` = 永不过期（V81 之前的全部存量行）。**不是状态值**——"已过期"由该时间戳与当前时钟求值得出，因此没有定时任务去写 status，也不存在快照与表对"是否过期"各执一词的窗口。边界含端点：`now >= expires_at` 即过期。网关在 HMAC 校验**之后**才判定（否则伪造者能借响应差异探知某把 Key 是否存在），返回 401 `virtual_key_expired`，无 `Retry-After`。创建后不可修改，延期靠轮换。
-- `cache_injection_policy varchar(16) NOT NULL DEFAULT 'OFF'`（**V87**，ADR-0023）：请求侧 prompt 缓存断点注入开关，取值 `OFF|BREAKPOINTS`；只有 `BREAKPOINTS` 允许网关在该 Key 的 `POST /v1/messages` 转发副本中追加最多 4 个 `cache_control` 断点（只增不删不重排）。默认 `OFF` 时转发字节不变。开关变更写 `admin_audit_events`（`VIRTUAL_KEY_CACHE_INJECTION_CHANGE`）并发布路由快照刷新。
+- `cache_injection_policy varchar(16) NOT NULL DEFAULT 'OFF'`（**V87** ADR-0023 / **V92** ADR-0031 D4）：请求侧 prompt 缓存编排开关，取值 `OFF|BREAKPOINTS|BREAKPOINTS_1H|OPENAI_CACHE_KEY|FULL_1H`；默认 `OFF` 时转发字节不变。`BREAKPOINTS` 在 `POST /v1/messages` 追加最多 4 个 5m `cache_control` 断点；`BREAKPOINTS_1H` 使用 `ttl:"1h"` 并支持非空字符串 `system` 的字节保留式单块包裹；`OPENAI_CACHE_KEY` 在 `/v1/chat/completions` 与 `/v1/responses` 缺省时注入基于 `(tenantId, keyId, sessionId)` 派生的不透明 `prompt_cache_key`；`FULL_1H` 组合后两者。开关变更写 `admin_audit_events`（`VIRTUAL_KEY_CACHE_INJECTION_CHANGE`）并发布路由快照刷新。
 - `replaced_by_key_id nullable`
 - `version`
 

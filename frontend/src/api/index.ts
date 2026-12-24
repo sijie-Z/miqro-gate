@@ -19,6 +19,7 @@ import type {
   UsageGroupBy,
   UserRole,
   UserStatusValue,
+  VirtualKeyCacheInjectionPolicy,
 } from '@/types/api';
 import type {
   AgentView,
@@ -188,7 +189,7 @@ export function renameVirtualKey(id: string, name: string): Promise<VirtualKeyVi
  */
 export function updateVirtualKey(
   id: string,
-  request: { name: string; cacheInjectionPolicy?: 'OFF' | 'BREAKPOINTS' },
+  request: { name: string; cacheInjectionPolicy?: VirtualKeyCacheInjectionPolicy },
 ): Promise<VirtualKeyView> {
   return patch<VirtualKeyView>(`/api/v1/me/virtual-keys/${id}`, request);
 }

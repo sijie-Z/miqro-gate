@@ -31,10 +31,11 @@ import java.util.UUID;
  *
  * <p>
  * {@code cacheInjectionPolicy} is the per-key opt-in for request-side prompt
- * cache breakpoint injection (ADR-0023, the explicit transparent-proxy
- * exception): {@code "OFF"} (default) or {@code "BREAKPOINTS"}. Only
- * {@code BREAKPOINTS} lets the gateway add {@code cache_control} markers on
- * {@code POST /v1/messages}; {@code OFF} forwards bytes untouched.
+ * cache orchestration (ADR-0023 + ADR-0031 D4, the explicit transparent-proxy
+ * exception): {@code "OFF"} (default), {@code "BREAKPOINTS"} (Anthropic 5m),
+ * {@code "BREAKPOINTS_1H"} (Anthropic 1h + string system adaptation),
+ * {@code "OPENAI_CACHE_KEY"} (OpenAI {@code prompt_cache_key}), or
+ * {@code "FULL_1H"} (both). {@code OFF} forwards bytes untouched.
  * </p>
  */
 public record VirtualKey(UUID id, UUID tenantId, String publicKeyId, byte[] secretDigest, String displayPrefix,

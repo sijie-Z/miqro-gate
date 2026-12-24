@@ -72,6 +72,12 @@ public class VirtualKeyService {
     private static final String CACHE_POLICY_EXACT_WITH_TOOLS = "POLICY_EXACT_WITH_TOOLS";
     private static final String CACHE_INJECTION_OFF = "OFF";
     private static final String CACHE_INJECTION_BREAKPOINTS = "BREAKPOINTS";
+    private static final String CACHE_INJECTION_BREAKPOINTS_1H = "BREAKPOINTS_1H";
+    private static final String CACHE_INJECTION_OPENAI_CACHE_KEY = "OPENAI_CACHE_KEY";
+    private static final String CACHE_INJECTION_FULL_1H = "FULL_1H";
+    private static final Set<String> VALID_CACHE_INJECTION_POLICIES = Set.of(CACHE_INJECTION_OFF,
+            CACHE_INJECTION_BREAKPOINTS, CACHE_INJECTION_BREAKPOINTS_1H, CACHE_INJECTION_OPENAI_CACHE_KEY,
+            CACHE_INJECTION_FULL_1H);
 
     private final VirtualKeyRepository keyRepository;
     private final KeyProjectBindingRepository bindingRepository;
@@ -204,10 +210,9 @@ public class VirtualKeyService {
         String cacheInjectionPolicy = request.cacheInjectionPolicy() == null
                 ? CACHE_INJECTION_OFF
                 : request.cacheInjectionPolicy();
-        if (!CACHE_INJECTION_OFF.equals(cacheInjectionPolicy)
-                && !CACHE_INJECTION_BREAKPOINTS.equals(cacheInjectionPolicy)) {
+        if (!VALID_CACHE_INJECTION_POLICIES.contains(cacheInjectionPolicy)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "CACHE_INJECTION_POLICY_INVALID",
-                    "cacheInjectionPolicy 只能是 OFF 或 BREAKPOINTS。");
+                    "cacheInjectionPolicy 只能是 OFF、BREAKPOINTS、BREAKPOINTS_1H、OPENAI_CACHE_KEY 或 FULL_1H。");
         }
 
         Instant now = Instant.now();
@@ -449,9 +454,9 @@ public class VirtualKeyService {
         }
         boolean wantsPolicy = request.cacheInjectionPolicy() != null;
         String newPolicy = wantsPolicy ? request.cacheInjectionPolicy() : key.cacheInjectionPolicy();
-        if (wantsPolicy && !CACHE_INJECTION_OFF.equals(newPolicy) && !CACHE_INJECTION_BREAKPOINTS.equals(newPolicy)) {
+        if (wantsPolicy && !VALID_CACHE_INJECTION_POLICIES.contains(newPolicy)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "CACHE_INJECTION_POLICY_INVALID",
-                    "cacheInjectionPolicy 只能是 OFF 或 BREAKPOINTS。");
+                    "cacheInjectionPolicy 只能是 OFF、BREAKPOINTS、BREAKPOINTS_1H、OPENAI_CACHE_KEY 或 FULL_1H。");
         }
         if (key.status() == VirtualKeyStatus.REVOKED) {
             throw new ApiException(HttpStatus.CONFLICT, "KEY_NOT_RENAMEABLE", "已吊销的密钥不可重命名");

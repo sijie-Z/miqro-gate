@@ -590,6 +590,37 @@ function cachePolicyLabel(policy?: string | null): string {
   return '关闭';
 }
 
+function normalizeCacheInjectionPolicy(policy?: string | null): VirtualKeyCacheInjectionPolicy {
+  if (
+    policy === 'BREAKPOINTS' ||
+    policy === 'BREAKPOINTS_1H' ||
+    policy === 'OPENAI_CACHE_KEY' ||
+    policy === 'FULL_1H'
+  ) {
+    return policy;
+  }
+  return 'OFF';
+}
+
+function isCacheInjectionActive(policy?: string | null): boolean {
+  return normalizeCacheInjectionPolicy(policy) !== 'OFF';
+}
+
+function cacheInjectionPolicyLabel(policy?: string | null): string {
+  switch (policy) {
+    case 'BREAKPOINTS':
+      return '开启';
+    case 'BREAKPOINTS_1H':
+      return 'Anthropic 1h';
+    case 'OPENAI_CACHE_KEY':
+      return 'OpenAI Key';
+    case 'FULL_1H':
+      return '全协议 1h';
+    default:
+      return '关闭';
+  }
+}
+
 function gatewayBaseUrl(): string {
   return (revealData.value?.baseUrl ?? usageKey.value?.baseUrl ?? '').replace(/\/+$/, '');
 }
@@ -763,7 +794,7 @@ async function saveRename() {
 
 function openInjection(key: VirtualKeyView) {
   injectionTarget.value = key;
-  injectionPolicy.value = key.cacheInjectionPolicy === 'BREAKPOINTS' ? 'BREAKPOINTS' : 'OFF';
+  injectionPolicy.value = normalizeCacheInjectionPolicy(key.cacheInjectionPolicy);
   injectionName.value = '';
   injectionError.value = '';
   injectionRequestId.value = '';
@@ -1054,11 +1085,49 @@ function statusTone(
                 />
                 <span>开启</span>
               </label>
+              <label
+                class="next-keys__seg"
+                :class="{ 'next-keys__seg--on': createCacheInjectionPolicy === 'BREAKPOINTS_1H' }"
+              >
+                <input
+                  v-model="createCacheInjectionPolicy"
+                  type="radio"
+                  name="cache-injection"
+                  value="BREAKPOINTS_1H"
+                  class="next-keys__seg-input"
+                />
+                <span>Anthropic 1h</span>
+              </label>
+              <label
+                class="next-keys__seg"
+                :class="{ 'next-keys__seg--on': createCacheInjectionPolicy === 'OPENAI_CACHE_KEY' }"
+              >
+                <input
+                  v-model="createCacheInjectionPolicy"
+                  type="radio"
+                  name="cache-injection"
+                  value="OPENAI_CACHE_KEY"
+                  class="next-keys__seg-input"
+                />
+                <span>OpenAI Key</span>
+              </label>
+              <label
+                class="next-keys__seg"
+                :class="{ 'next-keys__seg--on': createCacheInjectionPolicy === 'FULL_1H' }"
+              >
+                <input
+                  v-model="createCacheInjectionPolicy"
+                  type="radio"
+                  name="cache-injection"
+                  value="FULL_1H"
+                  class="next-keys__seg-input"
+                />
+                <span>全协议 1h</span>
+              </label>
             </div>
             <p class="next-keys__field-hint">
-              开启后，网关只在该 Key 的 POST /v1/messages 请求里追加最多 4 个 cache_control
-              断点（只新增，不删除、不重排）；此时转发请求不再是字节透明代理。
-              仅在确认上游支持断点时开启；默认关闭。
+              开启后，网关按所选策略在转发副本中做字节保留式注入（Anthropic 5m/1h 断点及字符串
+              system 块适配，或 OpenAI 确定性 prompt_cache_key）；此时不再是字节透明代理。默认关闭。
             </p>
           </div>
           <div v-if="createGrantId" class="next-keys__field">
@@ -1260,13 +1329,11 @@ function statusTone(
           <span
             data-testid="key-cache-injection"
             :class="
-              (row as VirtualKeyView).cacheInjectionPolicy === 'BREAKPOINTS'
+              isCacheInjectionActive((row as VirtualKeyView).cacheInjectionPolicy)
                 ? 'next-keys__cache next-keys__cache--on'
                 : 'next-keys__cache'
             "
-            >{{
-              (row as VirtualKeyView).cacheInjectionPolicy === 'BREAKPOINTS' ? '开启' : '关闭'
-            }}</span
+            >{{ cacheInjectionPolicyLabel((row as VirtualKeyView).cacheInjectionPolicy) }}</span
           >
         </template>
         <template #usage="{ row }">
@@ -1478,10 +1545,48 @@ function statusTone(
           />
           <span>开启</span>
         </label>
+        <label
+          class="next-keys__seg"
+          :class="{ 'next-keys__seg--on': injectionPolicy === 'BREAKPOINTS_1H' }"
+        >
+          <input
+            v-model="injectionPolicy"
+            type="radio"
+            name="key-injection"
+            value="BREAKPOINTS_1H"
+            class="next-keys__seg-input"
+          />
+          <span>Anthropic 1h</span>
+        </label>
+        <label
+          class="next-keys__seg"
+          :class="{ 'next-keys__seg--on': injectionPolicy === 'OPENAI_CACHE_KEY' }"
+        >
+          <input
+            v-model="injectionPolicy"
+            type="radio"
+            name="key-injection"
+            value="OPENAI_CACHE_KEY"
+            class="next-keys__seg-input"
+          />
+          <span>OpenAI Key</span>
+        </label>
+        <label
+          class="next-keys__seg"
+          :class="{ 'next-keys__seg--on': injectionPolicy === 'FULL_1H' }"
+        >
+          <input
+            v-model="injectionPolicy"
+            type="radio"
+            name="key-injection"
+            value="FULL_1H"
+            class="next-keys__seg-input"
+          />
+          <span>全协议 1h</span>
+        </label>
       </div>
       <p class="next-keys__field-hint">
-        仅在确认上游支持 cache_control
-        断点时开启；开关变更会写入审计，并在下一次路由快照刷新时生效。
+        仅在确认上游支持对应策略时开启；开关变更会写入审计，并在下一次路由快照刷新时生效。
       </p>
       <p v-if="injectionError" class="ui-form-error" data-testid="key-injection-error">
         {{ injectionError

@@ -30,15 +30,16 @@ import java.util.UUID;
  *            opt-in caching), or {@code "POLICY_EXACT_WITH_TOOLS"} (ADR-0031 D1
  *            headerless tool-aware deterministic caching)
  * @param cacheInjectionPolicy
- *            {@code "OFF"} (default) or {@code "BREAKPOINTS"} (ADR-0023 opt-in
- *            request-side prompt-cache breakpoint injection on
- *            {@code POST /v1/messages})
+ *            {@code "OFF"} (default), {@code "BREAKPOINTS"} (ADR-0023 Anthropic
+ *            5m), {@code "BREAKPOINTS_1H"} (ADR-0031 D4-b Anthropic 1h + string
+ *            system block), {@code "OPENAI_CACHE_KEY"} (ADR-0031 D4-a OpenAI
+ *            {@code prompt_cache_key}), or {@code "FULL_1H"} (both)
  */
 public record CreateVirtualKeyRequest(@Size(max = 200) String name, @NotNull UUID projectId, List<UUID> projectIds,
         @NotNull UUID providerProductId, @NotNull UUID credentialGrantId, @NotNull VirtualKeyPurpose purpose,
         List<@Size(max = 128) String> allowedModels,
         @Pattern(regexp = "DISABLED|ENABLED|POLICY_EXACT_WITH_TOOLS") String cachePolicy, Instant expiresAt,
-        @Pattern(regexp = "OFF|BREAKPOINTS") String cacheInjectionPolicy) {
+        @Pattern(regexp = "OFF|BREAKPOINTS|BREAKPOINTS_1H|OPENAI_CACHE_KEY|FULL_1H") String cacheInjectionPolicy) {
 
     /** The shape every caller had before cache-injection policy existed. */
     public CreateVirtualKeyRequest(String name, UUID projectId, List<UUID> projectIds, UUID providerProductId,
