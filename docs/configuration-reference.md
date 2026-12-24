@@ -158,6 +158,7 @@ miqrokey.crypto.hmac.versions[v2]: /etc/miqrokey/keys/vk-hmac-v2.key
 | `MIQROKEY_TRUSTED_PROXY_CIDRS` | 空（compose.prod 默认 `172.28.0.0/24`） | 数据面可信反向代理 CIDR（#605，`miqrokey.trusted-proxy.cidrs`）：仅当连接对端命中名单时才消费 `X-Forwarded-For` 记录调用方 IP（从右往左取第一个非可信地址）；空 = 只记录对端地址，请求头永不采信。compose 部署默认信任编排内网段（portal nginx 反代），control-plane 对等配置见 `MIQROKEY_CONTROL_ADMIN_TRUSTED_PROXIES` |
 | `MIQROKEY_UPSTREAM_ALLOWED_CIDRS` | 空 | SSRF 门控 allowlist（G2.6）：命中这些 CIDR 的目标豁免「非公网地址」与「明文 http」两道拒绝（`127.0.0.0/8, ::1/128` 用于本地自建模型）；空 = 仅接受 https + 公网地址；`userinfo` URL 永不豁免 |
 | `MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED` | `false` | 双轨信任供应商目录总开关（ADR-0032，`miqrokey.catalog.custom-products.enabled`）：默认关闭（fail-closed，`403 CUSTOM_PRODUCTS_DISABLED`）；控制面与网关均须显式置 `true` 后才允许 `SYSTEM_ADMIN` 管理并在 `/v1/models` 放行 `TENANT_CUSTOM` 私有端点（`OFFICIAL_SIGNED` 永久只读） |
+| `MIQROKEY_GATEWAY_CACHE_PROFILER_ENABLED` | `false` | 零正文 4 段 Prompt Cache 击穿诊断开关（ADR-0031 D3，`docs/security.md` §7.1，`miqrokey.gateway.cache-profiler.enabled`）：默认关闭（写入 4 列 `NULL`）；开启后仅在内存计算并持久化 4×8 字节（共 32 字节）不可逆截断 SHA-256 结构指纹（`tools_hash`/`system_hash`/`prefix_hash`/`params_hash`），零明文落盘 |
 | `MIQROKEY_UPSTREAM_FOLLOW_REDIRECTS` | `false` | 重定向跟随硬编码禁用（G2.6：防止 30x 把已通过 SSRF 校验的目标重定向到任意地址）；当前版本不可配置 |
 | `MIQROKEY_CONTROL_PROVIDER_CLIENT_CONNECT_TIMEOUT` | `10s` | 控制面 → 供应商调用的 TCP 连接超时（G3.1，`ProviderClient`） |
 | `MIQROKEY_CONTROL_PROVIDER_CLIENT_REQUEST_TIMEOUT` | `30s` | 控制面 → 供应商单次调用整体截止（G3.1） |

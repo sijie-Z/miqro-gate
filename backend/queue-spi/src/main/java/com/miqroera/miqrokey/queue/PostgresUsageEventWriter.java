@@ -114,7 +114,11 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     .addValue("resolutionCandidates", attr != null ? attr.resolutionCandidates() : null)
                     .addValue("claimSource", attr != null ? attr.claimSource() : null)
                     .addValue("claimConfidence", attr != null ? attr.claimConfidence() : null)
-                    .addValue("claimStatus", attr != null ? attr.claimStatus() : null));
+                    .addValue("claimStatus", attr != null ? attr.claimStatus() : null)
+                    .addValue("toolsHash", e.fingerprints() != null ? e.fingerprints().toolsHash() : null)
+                    .addValue("systemHash", e.fingerprints() != null ? e.fingerprints().systemHash() : null)
+                    .addValue("prefixHash", e.fingerprints() != null ? e.fingerprints().prefixHash() : null)
+                    .addValue("paramsHash", e.fingerprints() != null ? e.fingerprints().paramsHash() : null));
             MapSqlParameterSource evidence = evidenceOf(e);
             if (evidence != null) {
                 evidenceParams.add(evidence);
@@ -138,7 +142,8 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     latency_ms, upstream_status_code, cache_key, is_complete, usage_missing,
                     gateway_request_id, client_ip, occurred_at,
                     session_id, activity_id, claimed_project_id, resolution_status, resolution_candidates,
-                    claim_source, claim_confidence, claim_status)
+                    claim_source, claim_confidence, claim_status,
+                    tools_hash, system_hash, prefix_hash, params_hash)
                 VALUES (:id, :tenantId, :providerRequestId, :virtualKeyId, :projectId, :productId, :credentialId,
                     :modelId, :cacheLevel,
                     :inputTokens, :outputTokens, :cacheCreation, :cacheRead,
@@ -147,7 +152,8 @@ public final class PostgresUsageEventWriter implements UsageEventWriter {
                     :latencyMs, :upstreamStatusCode, :cacheKey, :isComplete, :usageMissing,
                     :gatewayRequestId, :clientIp, :occurredAt,
                     :sessionId, :activityId, :claimedProjectId, :resolutionStatus, :resolutionCandidates,
-                    :claimSource, :claimConfidence, :claimStatus)
+                    :claimSource, :claimConfidence, :claimStatus,
+                    :toolsHash, :systemHash, :prefixHash, :paramsHash)
                 ON CONFLICT DO NOTHING
                 """, params.toArray(new MapSqlParameterSource[0]));
         writeContextEvidence(evidenceParams);

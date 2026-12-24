@@ -262,6 +262,8 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
 
 **V86（会话维度）增 `idx_usage_event_session (tenant_id, session_id, occurred_at)`**——给按客户端会话（`session_id`，源自 `X-Claude-Code-Session-Id`，V54）聚合的读路径用：查询按 `tenant_id` + `occurred_at` 窗口过滤后按会话归组，单列 `tenant_id` 索引覆盖不了时间窗口与分组键。`session_id` 可空（客户端未发送该头的行保持 NULL），B-tree 同样为 NULL 行建项，所以「无会话标识」组与具名会话组一样能被索引支撑。**只加索引，不改表结构。**
 
+**V90（ADR-0031 D3 零正文缓存击穿诊断）增 4 个可空 `bytea` 指纹列与局部索引**——`tools_hash`、`system_hash`、`prefix_hash`、`params_hash`，每列带 `CHECK (octet_length(...) = 8)`（共 32 字节/请求，不可逆截断 SHA-256；默认关闭时全部为 `NULL`），另建 `idx_usage_event_cache_bust_session (tenant_id, session_id, occurred_at, id) WHERE session_id IS NOT NULL AND params_hash IS NOT NULL`。详见 `docs/security.md` §7.1。
+
 **V87（ADR-0023）给 `virtual_keys` 增 `cache_injection_policy varchar(16) NOT NULL DEFAULT 'OFF' CHECK (cache_injection_policy IN ('OFF','BREAKPOINTS'))`**——按 Key 的请求侧断点注入开关。**只加列，不改 V1–V86；存量行默认 `OFF`，行为零变化。**
 
 正文（prompt、代码、工具、回答）永不写入。

@@ -197,6 +197,14 @@ public class ProxyController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private io.micrometer.core.instrument.MeterRegistry meterRegistry;
 
+    private static final String ATTR_CACHE_BUST_FINGERPRINTS = "miqrokey.cacheBustFingerprints";
+
+    /**
+     * Zero-content 4-segment cache-bust profiler flag (ADR-0031 D3, default OFF).
+     */
+    @org.springframework.beans.factory.annotation.Value("${miqrokey.gateway.cache-profiler.enabled:false}")
+    private boolean cacheProfilerEnabled;
+
     public ProxyController(VirtualKeyResolver keyResolver, CredentialInjector credentialInjector,
             GatewayResponseCache responseCache, ObjectProvider<RequestCoalescer> coalescerProvider,
             ObjectProvider<Duration> coalescerWaitTimeoutProvider, UsageEventBus usageEventBus,
@@ -463,6 +471,14 @@ public class ProxyController {
                     requestId);
             if (contextLimit != null) {
                 return writeError(exchange, contextLimit, requestId);
+            }
+
+            if (cacheProfilerEnabled && root != null) {
+                com.miqroera.miqrokey.domain.usage.CacheBustFingerprints fp = RequestStructureFingerprinter
+                        .compute(objectMapper, root, modelName);
+                if (fp != null) {
+                    exchange.getAttributes().put(ATTR_CACHE_BUST_FINGERPRINTS, fp);
+                }
             }
 
             String cacheableHeader = exchange.getRequest().getHeaders().getFirst(CacheEligibility.CACHEABLE_HEADER);
@@ -905,7 +921,7 @@ public class ProxyController {
                         attempt.observedTokens.set(tokens);
                         publishUsageEvent(ctx, modelName, cacheKey, tokens, attempt.httpStatus.get(),
                                 attempt.providerRequestId.get(), requestId, clock.millis() - startMillis, false, false,
-                                clientAddressResolver.resolve(exchange.getRequest()));
+                                clientAddressResolver.resolve(exchange.getRequest()), fingerprintsOf(exchange));
                     }
                 });
     }
@@ -993,7 +1009,7 @@ public class ProxyController {
                         attempt.observedTokens.set(tokens);
                         publishUsageEvent(ctx, modelName, null, tokens, attempt.httpStatus.get(),
                                 attempt.providerRequestId.get(), requestId, clock.millis() - startMillis, false, false,
-                                clientAddressResolver.resolve(exchange.getRequest()));
+                                clientAddressResolver.resolve(exchange.getRequest()), fingerprintsOf(exchange));
                     }
                 });
     }
@@ -1083,7 +1099,7 @@ public class ProxyController {
                                 publishUsageEvent(ctx, modelName, cacheKey, tokens, status,
                                         effectiveProviderRequestId(attempt), requestId, latencyMs, !clientLeft,
                                         successful && tokens.isEmpty(),
-                                        clientAddressResolver.resolve(exchange.getRequest()));
+                                        clientAddressResolver.resolve(exchange.getRequest()), fingerprintsOf(exchange));
                                 // Retention (ADR-0014 增补): the reply is fully written —
                                 // capture its text on the compliance side channel
                                 // (best-effort; disabled unless the tenant opted in).
@@ -1189,7 +1205,7 @@ public class ProxyController {
 
     private void publishUsageEvent(AuthContext ctx, String modelName, CacheKey cacheKey, TokenBucket tokens, int status,
             String providerRequestId, String requestId, long latencyMs, boolean complete, boolean usageMissing,
-            String clientIp) {
+            String clientIp, com.miqroera.miqrokey.domain.usage.CacheBustFingerprints fingerprints) {
         if (modelName == null) {
             // usage_event.model_id is NOT NULL: a transparently forwarded body
             // without a usable "model" field (unparseable JSON, or a protocol
@@ -1204,10 +1220,14 @@ public class ProxyController {
             usageEventBus.publish(new UsageEvent(UUID.randomUUID(), ctx.tenantId(), providerRequestId,
                     ctx.key().keyId(), ctx.projectId(), ctx.productId(), ctx.binding().credentialId(), modelName,
                     CacheLevel.UPSTREAM, tokens, latencyMs, status, cacheKey != null ? cacheKey.sha256() : null,
-                    complete, usageMissing, requestId, clock.instant(), clientIp, attributionOf(ctx)));
+                    complete, usageMissing, requestId, clock.instant(), clientIp, attributionOf(ctx), fingerprints));
         } catch (RuntimeException e) {
             log.warn("Failed to publish usage event (requestId={}): {}", requestId, e.getMessage());
         }
+    }
+
+    private static com.miqroera.miqrokey.domain.usage.CacheBustFingerprints fingerprintsOf(ServerWebExchange exchange) {
+        return exchange.getAttribute(ATTR_CACHE_BUST_FINGERPRINTS);
     }
 
     private void publishCoalescedUsage(AuthContext ctx, String modelName, CachedResponse cached, CacheKey cacheKey,

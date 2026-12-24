@@ -63,6 +63,11 @@ miqrokey:
       # Request coalescing (single-flight): DISABLED by default (ADR-0009).
       enabled: ${MIQROKEY_GATEWAY_COALESCER_ENABLED:false}
       wait-timeout: ${MIQROKEY_GATEWAY_COALESCER_WAIT_TIMEOUT:2s}
+    # Zero-content 4-segment prompt-cache bust profiler (ADR-0031 D3, security.md §7.1):
+    # DISABLED by default. When true, stores four irreversible 8-byte truncated SHA-256
+    # hashes (32 bytes/request) on usage_event; zero plaintext is ever persisted.
+    cache-profiler:
+      enabled: ${MIQROKEY_GATEWAY_CACHE_PROFILER_ENABLED:false}
     upstream:
       connect-timeout: ${MIQROKEY_UPSTREAM_CONNECT_TIMEOUT:PT10S}
       first-byte-timeout: ${MIQROKEY_UPSTREAM_FIRST_BYTE_TIMEOUT:PT120S}

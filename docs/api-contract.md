@@ -604,6 +604,8 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | `GET /api/v1/admin/usage/summary` | 全租户聚合汇总 + 成本 |
 | `GET /api/v1/admin/usage/records` | 全租户分页明细，时间倒序 |
 | `GET /api/v1/admin/usage/hourly` | 逐小时 Token 表（#634）：小时 × 项目 ×（用户/团队） |
+| `GET /api/v1/admin/usage/cache-bust/sessions?limit` | 最近启用 ADR-0031 D3 零正文指纹采样的会话列表（总轮数 / 命中轮数） |
+| `GET /api/v1/admin/usage/cache-bust?sessionId=` | 零正文 Prompt Cache 击穿归因报告（`FIRST_TURN` / `CACHE_HIT` / `TOOLS_MUTATED` / `SYSTEM_PROMPT_DYNAMIC` / `PARAMS_CHANGED` / `CREDENTIAL_SWITCHED` / `HISTORY_REWRITTEN` / `TTL_EXPIRED` / `UNKNOWN_MISS`）；仅返回 8 字节十六进制结构指纹，绝无正文 |
 
 `summary` 参数：`groupBy`（`project` | `virtual_key` | `cache_level` | `day` | `user` | `team` | `model` | `month` | `product` | `session`，默认 `project`；I15 新增后三者；2026-09-15 增 `team`，同用户多团队按团队分别计入；#758 增 `product`=供应商产品，label=产品显示名；**`session`**=客户端会话（label=会话标识；无 `X-Claude-Code-Session-Id` 的行归入「（无会话标识）」；缓存命中行无会话归属，固定归入「缓存命中」组）；**#1050**：`day`/`month` 按调用方给定的固定偏移分桶——`tzOffsetMinutes`（分钟，[-1080, 1080]，缺省 0=UTC；与小时报表同一参数与校验，越界 400 `TZ_OFFSET_INVALID`），与会话/服务器 TimeZone 无关）、`from`、`to`（同个人端 93 天窗口规则）、可选过滤 `userId`、`projectId`、`virtualKeyId`、`credentialId`、`subscriptionId`（Plan）、`providerProductId`（供应商产品）、`modelId`。明细与汇总的响应结构、`outcomes`（成功率/平均延迟/平均首字）与富集列口径同 §4.4/§4.5（#758）。
 
