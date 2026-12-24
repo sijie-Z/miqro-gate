@@ -154,6 +154,10 @@ miqrokey.crypto.hmac.versions[v2]: /etc/miqrokey/keys/vk-hmac-v2.key
 | `MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_ENABLED` | `false` | 两路径自适应流式大正文直通开关（ADR-0031 D5，`miqrokey.gateway.streaming-passthrough.enabled`）：**默认关**——保持 `MIQROKEY_MAX_PROXY_BUFFER_BYTES=256KB` 超限直接返回 `413`。开启后，`<= max-proxy-buffer` 仍走 Path A 全缓冲，`max-proxy-buffer < body <= max-bytes` 走 Path B 零拷贝流式直通上游，自动跳过响应缓存、Single-Flight 与断点注入；首窗未解析出顶层 `model` 时 fail-closed 返回 `400 model_required`（Gemini 从路径提取） |
 | `MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_MAX_BYTES` | `16MB` | Path B 流式直通总请求体上限（`miqrokey.gateway.streaming-passthrough.max-bytes`，超限返回 `413 payload_too_large`） |
 | `MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_PREFIX_BYTES` | `64KB` | Path B 首窗 JSON 顶层扫描字节上限（`miqrokey.gateway.streaming-passthrough.prefix-bytes`，仅扫描 `depth==1` 的 `model`/`stream` 字段） |
+| `MIQROKEY_GATEWAY_MCP_CACHE_ENABLED` | `false` | 只读 MCP 工具与 `tools/list` 网关进程内 Caffeine 缓存开关（ADR-0031 D6，`miqrokey.gateway.mcp-cache.enabled`）：**默认关**；开启后仅进程内有界内存缓存，零工具参数/结果落盘。`tools/call` 另需管理员在 `mcp_tools` 显式标注 `cacheable_read_only=true` 且 `cache_ttl_seconds>0`；SSE/错误/`result.isError`/通知均绕过 |
+| `MIQROKEY_GATEWAY_MCP_CACHE_TOOLS_LIST_TTL` | `30s` | MCP `tools/list` 短 TTL 内存缓存时长（`miqrokey.gateway.mcp-cache.tools-list-ttl`，按租户 + 服务 + `Session-Id` 隔离；`0s` 禁用） |
+| `MIQROKEY_GATEWAY_MCP_CACHE_MAX_BYTES` | `16MB` | MCP 进程内缓存总字节权重上限（`miqrokey.gateway.mcp-cache.max-bytes`） |
+| `MIQROKEY_GATEWAY_MCP_CACHE_MAX_ENTRY_BYTES` | `256KB` | 单条 MCP 缓存响应上限（`miqrokey.gateway.mcp-cache.max-entry-bytes`，超限直接透传不缓存） |
 | `MIQROKEY_MAX_CONCURRENT_STREAMS` | `50` | 首版容量目标（**预留：当前版本未实现**——无并发闸与对应 503 语义，#733）；不是用户限流策略 |
 | `MIQROKEY_TRUSTED_PROXY_CIDRS` | 空（compose.prod 默认 `172.28.0.0/24`） | 数据面可信反向代理 CIDR（#605，`miqrokey.trusted-proxy.cidrs`）：仅当连接对端命中名单时才消费 `X-Forwarded-For` 记录调用方 IP（从右往左取第一个非可信地址）；空 = 只记录对端地址，请求头永不采信。compose 部署默认信任编排内网段（portal nginx 反代），control-plane 对等配置见 `MIQROKEY_CONTROL_ADMIN_TRUSTED_PROXIES` |
 | `MIQROKEY_UPSTREAM_ALLOWED_CIDRS` | 空 | SSRF 门控 allowlist（G2.6）：命中这些 CIDR 的目标豁免「非公网地址」与「明文 http」两道拒绝（`127.0.0.0/8, ::1/128` 用于本地自建模型）；空 = 仅接受 https + 公网地址；`userinfo` URL 永不豁免 |

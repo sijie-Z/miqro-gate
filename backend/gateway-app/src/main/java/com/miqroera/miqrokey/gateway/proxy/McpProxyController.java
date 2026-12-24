@@ -134,12 +134,13 @@ public class McpProxyController {
      * collectList() used to aggregate MCP bodies without any limit.
      */
     private final int maxMcpBodyBytes;
+    private final ObjectProvider<McpResponseCache> mcpResponseCacheProvider;
 
     public McpProxyController(RouteSnapshotProvider routeSnapshotProvider, WebClient proxyWebClient,
             ObjectMapper objectMapper, McpAccessLogSink accessLogSink, Clock clock,
             ObjectProvider<com.miqroera.miqrokey.domain.crypto.KeyEncryptionProvider> keyEncryptionProvider,
             Scheduler credentialDecryptScheduler, McpSseSessionRegistry sseSessions,
-            ProxyTargetProperties proxyProperties) {
+            ProxyTargetProperties proxyProperties, ObjectProvider<McpResponseCache> mcpResponseCacheProvider) {
         this.routeSnapshotProvider = routeSnapshotProvider;
         this.proxyWebClient = proxyWebClient;
         this.objectMapper = objectMapper;
@@ -150,6 +151,7 @@ public class McpProxyController {
         this.sseSessions = sseSessions;
         this.clock = clock;
         this.maxMcpBodyBytes = Math.toIntExact(proxyProperties.maxProxyBuffer().toBytes());
+        this.mcpResponseCacheProvider = mcpResponseCacheProvider;
     }
 
     @PostMapping("/mcpservers/{serviceName}/mcp")
@@ -334,6 +336,22 @@ public class McpProxyController {
             log.info("aigw.mcp.call requestId={} service={} consumer={} rpcMethod={} tool={}", gatewayRequestId,
                     service.name(), consumer.name(), rpcMethod == null ? "-" : LogValues.forLog(rpcMethod),
                     toolName == null ? "-" : LogValues.forLog(toolName));
+            McpResponseCache mcpCache = target instanceof ExchangeTarget
+                    ? mcpResponseCacheProvider.getIfAvailable()
+                    : null;
+            McpResponseCache.LookupPlan cachePlan = mcpCache != null
+                    ? mcpCache.plan(service.tenantId(), service.id(), logSessionId, envelope, rpcMethod, toolName, tool)
+                    : null;
+            if (cachePlan != null) {
+                byte[] cached = mcpCache.get(cachePlan);
+                if (cached != null) {
+                    record(context, rpcMethod, toolName, McpAccessStatus.FORWARDED, 200, 0L);
+                    HttpHeaders hitHeaders = new HttpHeaders();
+                    hitHeaders.setContentType(MediaType.APPLICATION_JSON);
+                    hitHeaders.set(McpResponseCache.CACHE_HEADER, McpResponseCache.HIT_VALUE);
+                    return target.complete(200, hitHeaders, Flux.just(cached));
+                }
+            }
             McpResiliencePolicy servicePolicy = service.resilience() == null
                     ? McpResiliencePolicy.disabled()
                     : service.resilience();
@@ -345,7 +363,7 @@ public class McpProxyController {
             String toolHttpMethod = tool == null ? null : tool.method();
             if (!"API_KEY".equals(service.backendAuthMode())) {
                 return forward(exchange, target, service.endpoint(), body, context, rpcMethod, toolName, toolHttpMethod,
-                        policy, null);
+                        policy, null, mcpCache, cachePlan);
             }
             // Upstream backend credential (#320, Tencent raw 03): decrypt the
             // snapshot ciphertext off the event loop (first use may load key
@@ -367,7 +385,8 @@ public class McpProxyController {
                     com.miqroera.miqrokey.domain.crypto.impl.SecretWiping.clearArray(secret);
                 }
             }).subscribeOn(credentialDecryptScheduler).flatMap(bearer -> forward(exchange, target, service.endpoint(),
-                    body, context, rpcMethod, toolName, toolHttpMethod, policy, bearer)).onErrorResume(decryptError -> {
+                    body, context, rpcMethod, toolName, toolHttpMethod, policy, bearer, mcpCache, cachePlan))
+                    .onErrorResume(decryptError -> {
                         // requestId keeps the failure correlatable with the caller's
                         // receipt (#1341): the neighbouring log lines carry it too.
                         log.warn("aigw.mcp.backend_auth_failed requestId={} service={}: {}", gatewayRequestId,
@@ -390,7 +409,7 @@ public class McpProxyController {
 
     private Mono<Void> forward(ServerWebExchange exchange, ResponseTarget target, String endpoint, byte[] body,
             CallContext context, String rpcMethod, String toolName, String toolHttpMethod, McpResiliencePolicy policy,
-            String upstreamBearer) {
+            String upstreamBearer, McpResponseCache mcpCache, McpResponseCache.LookupPlan cachePlan) {
         ServerHttpRequest in = exchange.getRequest();
         HttpHeaders headers = new HttpHeaders();
         MediaType contentType = in.getHeaders().getContentType();
@@ -413,7 +432,7 @@ public class McpProxyController {
                 ? circuitRegistry.get(context.service.id(), bucket, policy).breaker()
                 : null;
         return attempt(exchange, target, endpoint, body, headers, context, rpcMethod, toolName, toolHttpMethod, policy,
-                breaker, 0, new boolean[1]);
+                breaker, 0, new boolean[1], mcpCache, cachePlan);
     }
 
     /**
@@ -424,7 +443,8 @@ public class McpProxyController {
      */
     private Mono<Void> attempt(ServerWebExchange exchange, ResponseTarget target, String endpoint, byte[] body,
             HttpHeaders headers, CallContext context, String rpcMethod, String toolName, String toolHttpMethod,
-            McpResiliencePolicy policy, McpCircuitBreaker breaker, int attempt, boolean[] rowRecorded) {
+            McpResiliencePolicy policy, McpCircuitBreaker breaker, int attempt, boolean[] rowRecorded,
+            McpResponseCache mcpCache, McpResponseCache.LookupPlan cachePlan) {
         if (breaker != null) {
             McpCircuitBreaker.Decision decision = breaker.beforeCall();
             // F13 gate (raw doc 134859): breakerSkipRetry ON (default, recommended)
@@ -455,16 +475,46 @@ public class McpProxyController {
                             McpRetryPolicy.FailureKind.SERVER_5XX, toolHttpMethod, attempt)) {
                         log.info("aigw.mcp.retry requestId={} service={} attempt={} upstreamStatus={}",
                                 context.gatewayRequestId, context.service.name(), attempt, status);
-                        return resp.releaseBody().then(
-                                Mono.defer(() -> attempt(exchange, target, endpoint, body, headers, context, rpcMethod,
-                                        toolName, toolHttpMethod, policy, breaker, attempt + 1, rowRecorded)));
+                        return resp.releaseBody()
+                                .then(Mono.defer(() -> attempt(exchange, target, endpoint, body, headers, context,
+                                        rpcMethod, toolName, toolHttpMethod, policy, breaker, attempt + 1, rowRecorded,
+                                        mcpCache, cachePlan)));
                     }
                     record(context, rpcMethod, toolName, McpAccessStatus.FORWARDED, status, ttfbMs);
                     rowRecorded[0] = true;
                     if (breaker != null) {
                         breaker.afterCall(!policy.breakerErrorStatusCodes().contains(status), ttfbMs);
                     }
-                    return target.complete(status, resp.headers().asHttpHeaders(), resp.bodyToFlux(byte[].class));
+                    HttpHeaders responseHeaders = resp.headers().asHttpHeaders();
+                    Flux<byte[]> responseBody = resp.bodyToFlux(byte[].class);
+                    if (cachePlan != null && mcpCache != null) {
+                        HttpHeaders copy = new HttpHeaders();
+                        copy.addAll(responseHeaders);
+                        copy.set(McpResponseCache.CACHE_HEADER, McpResponseCache.MISS_VALUE);
+                        responseHeaders = copy;
+                        if (status == 200) {
+                            MediaType respContentType = resp.headers().contentType().orElse(null);
+                            long maxBytes = mcpCache.maxEntryBytes();
+                            java.io.ByteArrayOutputStream tee = new java.io.ByteArrayOutputStream();
+                            java.util.concurrent.atomic.AtomicBoolean overflow = new java.util.concurrent.atomic.AtomicBoolean(
+                                    false);
+                            responseBody = responseBody.doOnNext(chunk -> {
+                                if (!overflow.get()) {
+                                    if (tee.size() + (long) chunk.length <= maxBytes) {
+                                        tee.writeBytes(chunk);
+                                    } else {
+                                        overflow.set(true);
+                                        tee.reset();
+                                    }
+                                }
+                            }).doOnComplete(() -> {
+                                if (!overflow.get()) {
+                                    mcpCache.putIfCacheable(cachePlan, status, respContentType, tee.toByteArray());
+                                }
+                            });
+                        }
+                    }
+                    return target.complete(status, responseHeaders, responseBody);
                 }).timeout(Duration.ofMillis(context.service.upstreamTimeoutMs())).onErrorResume(error -> {
                     // A retried inner chain is self-contained (its own timeout +
                     // onErrorResume): once a terminal row was recorded anywhere,
@@ -476,7 +526,7 @@ public class McpProxyController {
                         log.info("aigw.mcp.retry requestId={} service={} attempt={} kind={}", context.gatewayRequestId,
                                 context.service.name(), attempt, kind);
                         return attempt(exchange, target, endpoint, body, headers, context, rpcMethod, toolName,
-                                toolHttpMethod, policy, breaker, attempt + 1, rowRecorded);
+                                toolHttpMethod, policy, breaker, attempt + 1, rowRecorded, mcpCache, cachePlan);
                     }
                     if (breaker != null) {
                         breaker.afterCall(false, elapsedMs);

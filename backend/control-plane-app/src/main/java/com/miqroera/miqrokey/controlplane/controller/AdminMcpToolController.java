@@ -41,14 +41,18 @@ public class AdminMcpToolController {
     private final McpToolRevisionService revisionService;
     private final McpToolSyncService toolSyncService;
     private final AdminMcpToolRetryService toolRetryService;
+    private final com.miqroera.miqrokey.controlplane.service.AdminMcpToolCacheService toolCacheService;
     private final UserContext userContext;
 
     public AdminMcpToolController(AdminMcpToolService toolService, McpToolRevisionService revisionService,
-            McpToolSyncService toolSyncService, AdminMcpToolRetryService toolRetryService, UserContext userContext) {
+            McpToolSyncService toolSyncService, AdminMcpToolRetryService toolRetryService,
+            com.miqroera.miqrokey.controlplane.service.AdminMcpToolCacheService toolCacheService,
+            UserContext userContext) {
         this.toolService = toolService;
         this.revisionService = revisionService;
         this.toolSyncService = toolSyncService;
         this.toolRetryService = toolRetryService;
+        this.toolCacheService = toolCacheService;
         this.userContext = userContext;
     }
 
@@ -113,6 +117,26 @@ public class AdminMcpToolController {
         String requestId = httpReq.getHeader("X-Request-Id");
         return toolRetryService.configure(user.tenantId(), user.id(), serviceId, toolId, body,
                 requestId != null && !requestId.isBlank() ? requestId : UUID.randomUUID().toString());
+    }
+
+    /**
+     * Tool-level read-only gateway cache policy (ADR-0031 D6): view (defaults to
+     * disabled).
+     */
+    @GetMapping("/{toolId}/cache-policy")
+    public com.miqroera.miqrokey.domain.model.McpToolCachePolicy cachePolicy(@PathVariable UUID serviceId,
+            @PathVariable UUID toolId) {
+        return toolCacheService.view(userContext.getUser().tenantId(), serviceId, toolId);
+    }
+
+    /** Configures the tool-level read-only gateway cache policy (ADR-0031 D6). */
+    @PutMapping("/{toolId}/cache-policy")
+    public com.miqroera.miqrokey.domain.model.McpToolCachePolicy configureCachePolicy(@PathVariable UUID serviceId,
+            @PathVariable UUID toolId,
+            @RequestBody com.miqroera.miqrokey.controlplane.service.AdminMcpToolCacheService.ToolCachePolicyRequest body,
+            HttpServletRequest httpReq) {
+        var user = userContext.getUser();
+        return toolCacheService.configure(user.tenantId(), user.id(), serviceId, toolId, body, requestId(httpReq));
     }
 
     @PostMapping("/{toolId}/status")
