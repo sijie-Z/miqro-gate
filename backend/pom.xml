@@ -113,6 +113,21 @@
             </dependency>
 
             <!--
+                Patch pin (2026-12-24): Spring Boot 4.1.1 BOM manages
+                kafka-clients at 4.2.1, which carries three CRITICAL
+                advisories — CVE-2026-110985 (JWT auth bypass),
+                CVE-2026-111108 and CVE-2026-111115 (DoS via excessive /
+                uncontrolled memory allocation) — all fixed in 4.2.2 on the
+                same 4.2.x patch line (Apache-2.0, no API break).
+                Drop this pin once the Boot BOM manages >= 4.2.2.
+            -->
+            <dependency>
+                <groupId>org.apache.kafka</groupId>
+                <artifactId>kafka-clients</artifactId>
+                <version>4.2.2</version>
+            </dependency>
+
+            <!--
                 Convergence pin: caffeine and the postgresql driver declare
                 different checker-qual versions; pick the newer one.
             -->
