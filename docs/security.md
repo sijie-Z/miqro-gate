@@ -95,7 +95,7 @@
 2. **派生数据单独披露**：启用特定缓存或检索能力时，系统可能产生由请求内容**派生**的数据（指纹、向量等）。此类数据的**处理位置、是否持久化、保留期限与隔离范围**，在对应功能的说明中单独披露，不并入第 1 条，也不由第 1 条覆盖。
 3. **默认不出环境**：默认不将请求正文发送至任何第三方服务。任何会改变这一点的能力（例如把正文送往外部 embedding / 向量服务）都必须先经 ADR 审议并修订本节。
 
-**当前状态**：第 2 条所指能力**均未启用**。语义缓存的离线评测（ADR-0022 §11 P1 阶段一）用全合成数据、不接触任何生产正文；若将来落地进程内的影子测量或向量化能力，将按第 2 条在本节登记其处理位置与保留方式。
+**当前状态**：除**默认关闭**的零正文缓存击穿诊断（ADR-0031 D3，`MIQROKEY_GATEWAY_CACHE_PROFILER_ENABLED=false`）外，第 2 条所指能力**均未启用**。若运维显式开启 D3，网关仅在内存中对请求结构段（`tools`/`system`/`prefix`/`params`）计算 4 个 8 字节截断 SHA-256 不可逆哈希（共 32 字节/请求），随 `usage_event` 持久化并在同一租户内按 `session_id` 做无正文击穿归因；**不保存任何明文、不发送任何正文出网关**。语义缓存的离线评测（ADR-0022 §11 P1 阶段一）用全合成数据、不接触任何生产正文。
 
 ## 8. 导出安全
 
@@ -150,7 +150,7 @@
 | Secret 扫描 | `deploy/security/check-secrets.sh` | `git grep` 高信号凭证模式（sk-/Bearer/AKIA/xox/ghp_）；放行构建产物、测试夹具与 compose 占位符；**文档示例 Key 一律打码**（G6.3 已清理 23 处） |
 | 许可证门禁 + SBOM | `deploy/security/check-sbom.sh` | CycloneDX 聚合 BOM（gateway + control-plane 运行时依赖）；拒绝 GPL/LGPL/AGPL/SSPL/EPL/MPL/CC-BY-NC/SA |
 | 镜像扫描 | CI `security` job | Trivy 扫 compose 固定 digest 镜像（postgres 17.6-alpine @sha256:18cfe3ef…（2026-08-16 最新，替代含 golang 工具链 CVE 的旧 digest），HIGH/CRITICAL 未修复即失败；`deploy/security/.trivyignore` 记录镜像内 golang 工具链本地 DoS CVE（非 postgres 服务攻击面），**镜像升级时移除豁免** |
-| 目录签名 | 既有（G2.1） | provider-catalog.json Ed25519 签名 + 启动强校验，篡改即启动失败 |
+| 目录签名 | 既有（G2.1）+ ADR-0032 | `provider-catalog.json` Ed25519 签名 + 启动强校验，篡改即启动失败；`OFFICIAL_SIGNED` 行永久只读；可选 `TENANT_CUSTOM` 轨道默认关闭（`MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED=false`），仅 `SYSTEM_ADMIN` 可在 `custom:*` 前缀下创建，强制经过 `UpstreamTargetValidator` SSRF 门控、协议/鉴权头白名单与 `admin_audit_events` 哈希链审计 |
 | 审计完整性 | 既有（G2.3） | admin_audit_events 哈希链（previous/current_event_hash + chain_position），链断裂测试覆盖 |
 
 CI：`security` job 在每次 push/PR 运行全部门禁；compose job 继续强制 digest 固定。

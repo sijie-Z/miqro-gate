@@ -37,11 +37,12 @@ class V86UsageEventSessionIndexTest extends AbstractPostgresTest {
         assertThat(indexdef).contains("USING btree (tenant_id, session_id, occurred_at)");
         assertThat(indexdef).doesNotContain("UNIQUE");
 
-        List<String> sessionIndexes = jdbc.getJdbcTemplate()
-                .queryForList("SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'"
-                        + " AND tablename = 'usage_event'", String.class)
-                .stream().filter(def -> def.contains("session_id")).toList();
-        assertThat(sessionIndexes).as("indexes covering session_id").hasSize(1);
+        List<String> sessionIndexNames = jdbc.getJdbcTemplate().queryForList(
+                "SELECT indexname FROM pg_indexes WHERE schemaname = 'public'"
+                        + " AND tablename = 'usage_event' AND indexdef LIKE '%session_id%' ORDER BY indexname",
+                String.class);
+        assertThat(sessionIndexNames).as("indexes covering session_id")
+                .containsExactly("idx_usage_event_cache_bust_session", "idx_usage_event_session");
     }
 
     @Test

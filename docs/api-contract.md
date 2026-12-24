@@ -473,9 +473,13 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 
 | 方法与路径 | 用途 |
 |---|---|
-| `GET /api/v1/admin/provider-products` | 产品实例列表（供应商名、productCode、协议、Base URL host、实现状态、余额权威级别） |
-| `GET /api/v1/admin/provider-products/{id}` | 产品详情 |
+| `GET /api/v1/admin/provider-products` | 产品实例列表（`OFFICIAL_SIGNED` + 当前租户 `TENANT_CUSTOM`；含 `trustTier`/`status`/`version`） |
+| `GET /api/v1/admin/provider-products/capabilities` | 双轨目录能力查询（`customProductsEnabled`、`allowedProtocols`；ADR-0032） |
+| `GET /api/v1/admin/provider-products/{id}` | 产品详情（跨租户自定义产品返回 404） |
 | `GET /api/v1/admin/provider-products/providers` | 供应商列表 |
+| `POST /api/v1/admin/provider-products/custom` | 创建 `TENANT_CUSTOM` 私有端点（须 `MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED=true`，否则 403 `CUSTOM_PRODUCTS_DISABLED`；ADR-0032） |
+| `PATCH /api/v1/admin/provider-products/custom/{id}` | 更新 `TENANT_CUSTOM` 端点（`OFFICIAL_SIGNED` 永久拒写 403 `OFFICIAL_PRODUCT_IMMUTABLE`；乐观锁 `version`） |
+| `POST /api/v1/admin/provider-products/custom/{id}/disable` / `/enable` | 停用/启用 `TENANT_CUSTOM` 端点（停用后移出网关路由快照） |
 | `GET /api/v1/admin/subscriptions` / `/{id}` | 订阅列表/详情（含产品名） |
 | `POST /api/v1/admin/subscriptions` | 创建（`providerProductId`/`name`/`billingMode`/`planScope`/价格/配额/账期 `periodStart`+`periodEnd`+`renewalAt`） |
 | `PATCH /api/v1/admin/subscriptions/{id}` | 更新（价格/币种/配额/状态/账期三字段）；未提交或 `null` 的字段保留原值（本 PATCH 无清空入口） |
@@ -483,7 +487,7 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | `POST /api/v1/admin/subscriptions/{id}/seats` | 创建席位（`externalSeatRef`/`displayName`/`assignedUserId`） |
 | `PATCH /api/v1/admin/subscriptions/{id}/seats/{seatId}` | 分配/释放/禁用席位 |
 
-错误码：`PRODUCT_NOT_FOUND`（404）、`SUBSCRIPTION_NOT_FOUND`（404）、`SEAT_NOT_FOUND`（404）、`TIME_RANGE_INVALID`（400，账期须成对提交且 start 严格早于 end；PATCH 按合并后的最终值判定）。写操作审计 `SUBSCRIPTION_CREATE/UPDATE`、`SEAT_CREATE/UPDATE`。成员 Key（席位凭证）继续由 `/api/v1/admin/credentials` 管理（`seat_id` 关联）。
+错误码：`PRODUCT_NOT_FOUND`（404）、`PRODUCT_DISABLED`（409）、`CUSTOM_PRODUCTS_DISABLED`（403）、`OFFICIAL_PRODUCT_IMMUTABLE`（403）、`CUSTOM_PRODUCT_CODE_INVALID` / `CUSTOM_PRODUCT_PROTOCOL_INVALID` / `CUSTOM_PRODUCT_AUTH_INVALID` / `CUSTOM_PRODUCT_URL_REJECTED`（400）、`CUSTOM_PRODUCT_CODE_TAKEN` / `CONCURRENT_MODIFICATION`（409）、`SUBSCRIPTION_NOT_FOUND`（404）、`SEAT_NOT_FOUND`（404）、`TIME_RANGE_INVALID`（400，账期须成对提交且 start 严格早于 end；PATCH 按合并后的最终值判定）。写操作审计 `CUSTOM_PRODUCT_CREATE/UPDATE/DISABLE/ENABLE`、`SUBSCRIPTION_CREATE/UPDATE`、`SEAT_CREATE/UPDATE`。成员 Key（席位凭证）继续由 `/api/v1/admin/credentials` 管理（`seat_id` 关联）。
 
 ### 5.1 上游凭证
 
@@ -600,6 +604,8 @@ name 与 url host，**secret 永不入摘要**）、`BUDGET_PUT/DELETE`（projec
 | `GET /api/v1/admin/usage/summary` | 全租户聚合汇总 + 成本 |
 | `GET /api/v1/admin/usage/records` | 全租户分页明细，时间倒序 |
 | `GET /api/v1/admin/usage/hourly` | 逐小时 Token 表（#634）：小时 × 项目 ×（用户/团队） |
+| `GET /api/v1/admin/usage/cache-bust/sessions?limit` | 最近启用 ADR-0031 D3 零正文指纹采样的会话列表（总轮数 / 命中轮数） |
+| `GET /api/v1/admin/usage/cache-bust?sessionId=` | 零正文 Prompt Cache 击穿归因报告（`FIRST_TURN` / `CACHE_HIT` / `TOOLS_MUTATED` / `SYSTEM_PROMPT_DYNAMIC` / `PARAMS_CHANGED` / `CREDENTIAL_SWITCHED` / `HISTORY_REWRITTEN` / `TTL_EXPIRED` / `UNKNOWN_MISS`）；仅返回 8 字节十六进制结构指纹，绝无正文 |
 
 `summary` 参数：`groupBy`（`project` | `virtual_key` | `cache_level` | `day` | `user` | `team` | `model` | `month` | `product` | `session`，默认 `project`；I15 新增后三者；2026-09-15 增 `team`，同用户多团队按团队分别计入；#758 增 `product`=供应商产品，label=产品显示名；**`session`**=客户端会话（label=会话标识；无 `X-Claude-Code-Session-Id` 的行归入「（无会话标识）」；缓存命中行无会话归属，固定归入「缓存命中」组）；**#1050**：`day`/`month` 按调用方给定的固定偏移分桶——`tzOffsetMinutes`（分钟，[-1080, 1080]，缺省 0=UTC；与小时报表同一参数与校验，越界 400 `TZ_OFFSET_INVALID`），与会话/服务器 TimeZone 无关）、`from`、`to`（同个人端 93 天窗口规则）、可选过滤 `userId`、`projectId`、`virtualKeyId`、`credentialId`、`subscriptionId`（Plan）、`providerProductId`（供应商产品）、`modelId`。明细与汇总的响应结构、`outcomes`（成功率/平均延迟/平均首字）与富集列口径同 §4.4/§4.5（#758）。
 

@@ -14,6 +14,7 @@ import com.miqroera.miqrokey.domain.usage.RequestStatus;
 import com.miqroera.miqrokey.domain.usage.TokenBucket;
 import com.miqroera.miqrokey.domain.usage.UsageEvent;
 import com.miqroera.miqrokey.domain.security.UpstreamTargetValidator;
+import com.miqroera.miqrokey.gateway.config.CacheIoScheduler;
 import com.miqroera.miqrokey.gateway.retention.RetentionSidecar;
 import com.miqroera.miqrokey.gateway.observability.GatewayTtfbMetrics;
 import com.miqroera.miqrokey.gateway.vkey.AuthContext;
@@ -64,6 +65,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongConsumer;
@@ -179,6 +181,29 @@ public class ProxyController {
      */
     private final CacheBreakpointInjector cacheBreakpointInjector;
     private final CacheInjectionMetrics cacheInjectionMetrics;
+    private final CacheIoScheduler cacheIoScheduler;
+
+    /**
+     * ADR-0031 D5 two-path adaptive streaming large-body passthrough (default OFF).
+     */
+    @org.springframework.beans.factory.annotation.Value("${miqrokey.gateway.streaming-passthrough.enabled:false}")
+    private boolean streamingPassthroughEnabled;
+    @org.springframework.beans.factory.annotation.Value("${miqrokey.gateway.streaming-passthrough.max-bytes:16MB}")
+    private org.springframework.util.unit.DataSize streamingPassthroughMaxBytes = org.springframework.util.unit.DataSize
+            .ofMegabytes(16);
+    @org.springframework.beans.factory.annotation.Value("${miqrokey.gateway.streaming-passthrough.prefix-bytes:64KB}")
+    private org.springframework.util.unit.DataSize streamingPassthroughPrefixBytes = org.springframework.util.unit.DataSize
+            .ofKilobytes(64);
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.micrometer.core.instrument.MeterRegistry meterRegistry;
+
+    private static final String ATTR_CACHE_BUST_FINGERPRINTS = "miqrokey.cacheBustFingerprints";
+
+    /**
+     * Zero-content 4-segment cache-bust profiler flag (ADR-0031 D3, default OFF).
+     */
+    @org.springframework.beans.factory.annotation.Value("${miqrokey.gateway.cache-profiler.enabled:false}")
+    private boolean cacheProfilerEnabled;
 
     public ProxyController(VirtualKeyResolver keyResolver, CredentialInjector credentialInjector,
             GatewayResponseCache responseCache, ObjectProvider<RequestCoalescer> coalescerProvider,
@@ -186,11 +211,12 @@ public class ProxyController {
             CacheKeyFactory cacheKeyFactory, SseReplayEngine sseReplayEngine, WebClient proxyWebClient, Clock clock,
             ObjectMapper objectMapper, ProxyTargetProperties properties,
             UpstreamTargetValidator upstreamTargetValidator, Scheduler credentialDecryptScheduler,
-            BuiltInAdapterRegistry adapterRegistry, ProviderCatalog providerCatalog, RetentionSidecar retentionSidecar,
-            GatewayTtfbMetrics ttfbMetrics, ClientAddressResolver clientAddressResolver,
-            ContextLimitGuard contextLimitGuard, LlmCircuitBreakerRegistry circuitBreaker,
-            UpstreamErrorClassifier upstreamErrorClassifier, ContentFilterShadow contentFilterShadow,
-            CacheBreakpointInjector cacheBreakpointInjector, CacheInjectionMetrics cacheInjectionMetrics) {
+            CacheIoScheduler cacheIoScheduler, BuiltInAdapterRegistry adapterRegistry, ProviderCatalog providerCatalog,
+            RetentionSidecar retentionSidecar, GatewayTtfbMetrics ttfbMetrics,
+            ClientAddressResolver clientAddressResolver, ContextLimitGuard contextLimitGuard,
+            LlmCircuitBreakerRegistry circuitBreaker, UpstreamErrorClassifier upstreamErrorClassifier,
+            ContentFilterShadow contentFilterShadow, CacheBreakpointInjector cacheBreakpointInjector,
+            CacheInjectionMetrics cacheInjectionMetrics) {
         this.retentionSidecar = retentionSidecar;
         this.clientAddressResolver = clientAddressResolver;
         this.ttfbMetrics = ttfbMetrics;
@@ -215,6 +241,7 @@ public class ProxyController {
         this.maxProxyBufferBytes = Math.toIntExact(properties.maxProxyBuffer().toBytes());
         this.upstreamTargetValidator = upstreamTargetValidator;
         this.credentialDecryptScheduler = credentialDecryptScheduler;
+        this.cacheIoScheduler = cacheIoScheduler;
         this.adapterRegistry = adapterRegistry;
         this.providerCatalog = providerCatalog;
     }
@@ -341,7 +368,39 @@ public class ProxyController {
 
     private Mono<Void> handleAuthenticated(ServerWebExchange exchange, AuthContext ctx, String requestId,
             long startMillis) {
-        return bufferBody(exchange).flatMap(body -> {
+        if (!streamingPassthroughEnabled) {
+            return bufferBody(exchange).flatMap(body -> handleBufferedBody(exchange, ctx, body, requestId, startMillis))
+                    .onErrorResume(DataBufferLimitException.class,
+                            e -> writeError(
+                                    exchange, new AuthFailureException(HttpStatus.PAYLOAD_TOO_LARGE,
+                                            "payload_too_large", "Request body exceeds the gateway buffer limit"),
+                                    requestId));
+        }
+        long maxStreamBytes = Math.max(maxProxyBufferBytes, streamingPassthroughMaxBytes.toBytes());
+        int prefixBytes = (int) Math.min(Integer.MAX_VALUE, Math.max(1024L, streamingPassthroughPrefixBytes.toBytes()));
+        long contentLength = exchange.getRequest().getHeaders().getContentLength();
+        if (contentLength > maxStreamBytes) {
+            recordStreamingPassthrough("rejected_too_large");
+            return writeError(exchange, new AuthFailureException(HttpStatus.PAYLOAD_TOO_LARGE, "payload_too_large",
+                    "Request body exceeds the gateway streaming limit"), requestId);
+        }
+        return AdaptiveBodySplitter.read(exchange.getRequest().getBody(), exchange.getResponse().bufferFactory(),
+                maxProxyBufferBytes, maxStreamBytes, prefixBytes).flatMap(plan -> {
+                    if (plan instanceof AdaptiveBodySplitter.Buffered buffered) {
+                        return handleBufferedBody(exchange, ctx, buffered.bytes(), requestId, startMillis);
+                    }
+                    return handleStreamingBody(exchange, ctx, (AdaptiveBodySplitter.Streaming) plan, requestId,
+                            startMillis);
+                }).onErrorResume(DataBufferLimitException.class, e -> {
+                    recordStreamingPassthrough("rejected_too_large");
+                    return writeError(exchange, new AuthFailureException(HttpStatus.PAYLOAD_TOO_LARGE,
+                            "payload_too_large", "Request body exceeds the gateway streaming limit"), requestId);
+                });
+    }
+
+    private Mono<Void> handleBufferedBody(ServerWebExchange exchange, AuthContext ctx, byte[] body, String requestId,
+            long startMillis) {
+        return Mono.defer(() -> {
             // #1388: one absolute upstream deadline per request, opened as soon as
             // the body is in hand and never reset. Every step below that can wait
             // on a bounded scheduler lane — the L2 cache read, the credential
@@ -414,6 +473,14 @@ public class ProxyController {
                 return writeError(exchange, contextLimit, requestId);
             }
 
+            if (cacheProfilerEnabled && root != null) {
+                com.miqroera.miqrokey.domain.usage.CacheBustFingerprints fp = RequestStructureFingerprinter
+                        .compute(objectMapper, root, modelName);
+                if (fp != null) {
+                    exchange.getAttributes().put(ATTR_CACHE_BUST_FINGERPRINTS, fp);
+                }
+            }
+
             String cacheableHeader = exchange.getRequest().getHeaders().getFirst(CacheEligibility.CACHEABLE_HEADER);
             boolean cacheable = CacheEligibility.isCacheable(ctx, cacheableHeader, body, hasToolFields, root);
             boolean fullContextKey = CacheEligibility.POLICY_EXACT_WITH_TOOLS.equals(ctx.key().cachePolicy())
@@ -429,16 +496,23 @@ public class ProxyController {
                             : cacheKeyFactory.computeCoalesceKey(ctx, modelName, body, wireProtocol))
                     : null;
 
-            // #444: the cache lookup is blocking I/O (L2 hits PostgreSQL) — it
-            // must never run on the event loop. Reads go through the bounded
-            // scheduler; the cached-replay path continues on its thread.
+            // Non-blocking L1 lookup runs directly on the Reactor thread; only an
+            // L1 miss (blocking L2 PostgreSQL query, or test probe delegating
+            // both levels) hops off the event loop onto the dedicated cache-io
+            // bounded scheduler.
             // #1388: the lane wait counts against the upstream deadline, so a
             // wedged L2 read cannot hold a cacheable request open forever. The
             // timer covers the lookup alone and dies with it — the replay or the
             // forward below subscribes its own attempt budget.
-            Mono<Void> pipeline = cacheKey != null
-                    ? Mono.fromCallable(() -> responseCache.get(ctx.tenantId(), cacheKey))
-                            .subscribeOn(credentialDecryptScheduler).timeout(remainingOf(upstreamStartNanos))
+            Mono<Void> pipeline;
+            if (cacheKey != null) {
+                Optional<CachedResponse> l1Hit = responseCache.getL1(ctx.tenantId(), cacheKey);
+                if (l1Hit.isPresent()) {
+                    publishCacheHit(GatewayResponseCache.LookupLevel.L1_HIT, ctx, cacheKey, requestId);
+                    pipeline = sseReplayEngine.replay(l1Hit.get(), exchange.getResponse(), requestId, "L1");
+                } else {
+                    pipeline = Mono.fromCallable(() -> responseCache.getL2(ctx.tenantId(), ctx.projectId(), cacheKey))
+                            .subscribeOn(cacheIoScheduler.scheduler()).timeout(remainingOf(upstreamStartNanos))
                             .flatMap(lookup -> {
                                 if (lookup.response().isPresent()) {
                                     publishCacheHit(lookup.level(), ctx, cacheKey, requestId);
@@ -447,9 +521,12 @@ public class ProxyController {
                                 }
                                 return forward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId,
                                         startMillis, streaming, upstreamStartNanos);
-                            })
-                    : forward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId, startMillis, streaming,
-                            upstreamStartNanos);
+                            });
+                }
+            } else {
+                pipeline = forward(exchange, ctx, body, modelName, cacheKey, coalesceKey, requestId, startMillis,
+                        streaming, upstreamStartNanos);
+            }
 
             // #1000: every upstream failure has to end in an envelope here instead
             // of escaping to the container's default 500 document. The clauses stay
@@ -487,9 +564,77 @@ public class ProxyController {
                     // PT120S it preempts both gateway-owned caps (PT5M idle,
                     // PT10M overall).
                     .onErrorResume(ReadTimeoutException.class, e -> upstreamDeadlineExceeded(exchange, e, requestId));
-        }).onErrorResume(DataBufferLimitException.class,
-                e -> writeError(exchange, new AuthFailureException(HttpStatus.PAYLOAD_TOO_LARGE, "payload_too_large",
-                        "Request body exceeds the gateway buffer limit"), requestId));
+        });
+    }
+
+    /**
+     * ADR-0031 D5 Path B: zero-copy streaming passthrough for request bodies
+     * exceeding {@code maxProxyBufferBytes} (up to {@code maxStreamingBytes}).
+     * Extracts top-level {@code model} and {@code stream} from the prefix window
+     * (or path for Gemini), enforces model authorization fail-closed (missing
+     * {@code model} → 400 {@code model_required}), automatically bypasses response
+     * cache, coalescer, and breakpoint injection, and preserves tail usage
+     * extraction and lifecycle accounting.
+     */
+    private Mono<Void> handleStreamingBody(ServerWebExchange exchange, AuthContext ctx,
+            AdaptiveBodySplitter.Streaming streamingBody, String requestId, long startMillis) {
+        long upstreamStartNanos = System.nanoTime();
+        GeminiPath geminiPath = GeminiPath.parse(exchange.getRequest().getURI().getPath()).orElse(null);
+        StreamingPrefixInspector.PrefixMeta meta = StreamingPrefixInspector.inspect(streamingBody.prefixBytes(),
+                streamingBody.prefixBytes().length);
+        String modelName = geminiPath != null ? geminiPath.model() : meta.model();
+        if (modelName == null || modelName.isBlank()) {
+            recordStreamingPassthrough("rejected_no_model");
+            return writeError(exchange, new AuthFailureException(HttpStatus.BAD_REQUEST, "model_required",
+                    "Streaming passthrough requires top-level 'model' field in the request prefix"), requestId);
+        }
+        java.util.Set<String> allowed = allowedModels(ctx);
+        if (!allowed.contains(modelName)) {
+            recordStreamingPassthrough("rejected_model_not_allowed");
+            return writeError(exchange, new AuthFailureException(HttpStatus.FORBIDDEN, "model_not_allowed",
+                    "Model '" + modelName + "' is not allowed for this virtual key"), requestId);
+        }
+        recordStreamingPassthrough("bypassed");
+        boolean streaming = meta.stream();
+        return Mono
+                .defer(() -> resolveCredential(ctx, requestId).timeout(remainingOf(upstreamStartNanos))
+                        .flatMap(cred -> forwardStreamingWithCredential(exchange, ctx, streamingBody.body(), cred,
+                                modelName, requestId, startMillis, streaming, remainingOf(upstreamStartNanos))))
+                .then().onErrorResume(DataBufferLimitException.class, e -> {
+                    recordStreamingPassthrough("rejected_too_large");
+                    return writeError(exchange, new AuthFailureException(HttpStatus.PAYLOAD_TOO_LARGE,
+                            "payload_too_large", "Request body exceeds the gateway streaming limit"), requestId);
+                }).onErrorResume(AuthFailureException.class, e -> writeError(exchange, e, requestId))
+                .onErrorResume(WebClientRequestException.class,
+                        e -> writeError(exchange,
+                                new AuthFailureException(HttpStatus.BAD_GATEWAY, "upstream_unavailable",
+                                        "Failed to reach upstream provider"),
+                                requestId))
+                .onErrorResume(TimeoutException.class, e -> upstreamDeadlineExceeded(exchange, e, requestId))
+                .onErrorResume(ReadTimeoutException.class, e -> upstreamDeadlineExceeded(exchange, e, requestId));
+    }
+
+    private java.util.Set<String> allowedModels(AuthContext ctx) {
+        java.util.Set<String> allowed = ctx.models();
+        if ("POLICY_ROUTED".equals(ctx.context().resolutionStatus())) {
+            RouteSnapshot.UnattributedPolicyRecord policy = ctx.snapshot().unattributedPolicy(ctx.tenantId());
+            java.util.Set<String> scope = policy != null && !policy.models().isEmpty()
+                    ? policy.models()
+                    : ctx.snapshot().upstreamModels(ctx.binding().productId());
+            allowed = allowed.stream().filter(scope::contains).collect(java.util.stream.Collectors.toSet());
+        } else {
+            java.util.Set<String> grantModels = ctx.snapshot().grantModels(ctx.binding().grantId());
+            if (grantModels != null) {
+                allowed = allowed.stream().filter(grantModels::contains).collect(java.util.stream.Collectors.toSet());
+            }
+        }
+        return allowed;
+    }
+
+    private void recordStreamingPassthrough(String result) {
+        if (meterRegistry != null) {
+            meterRegistry.counter("miqrokey.gateway.streaming_passthrough.requests", "result", result).increment();
+        }
     }
 
     private Mono<byte[]> bufferBody(ServerWebExchange exchange) {
@@ -776,7 +921,7 @@ public class ProxyController {
                         attempt.observedTokens.set(tokens);
                         publishUsageEvent(ctx, modelName, cacheKey, tokens, attempt.httpStatus.get(),
                                 attempt.providerRequestId.get(), requestId, clock.millis() - startMillis, false, false,
-                                clientAddressResolver.resolve(exchange.getRequest()));
+                                clientAddressResolver.resolve(exchange.getRequest()), fingerprintsOf(exchange));
                     }
                 });
     }
@@ -807,14 +952,84 @@ public class ProxyController {
      * exactly as long as this Flux does.
      * </p>
      */
+    /**
+     * ADR-0031 D5 Path B forward: shares target resolution, header sanitization,
+     * circuit-breaker accounting, lifecycle events, and tail usage observation with
+     * Path A while skipping breakpoint injection, response caching, coalescing, and
+     * connection-phase retries (zero-copy single-subscription body).
+     */
+    private Mono<CachedResponse> forwardStreamingWithCredential(ServerWebExchange exchange, AuthContext ctx,
+            Flux<DataBuffer> streamingBody, CredentialInjector.InjectedCredential cred, String modelName,
+            String requestId, long startMillis, boolean streaming, Duration attemptBudget) {
+        String wireProtocol = wireProtocolOf(exchange).name();
+        ResolvedTarget target = resolveTarget(exchange, ctx, cred, wireProtocol);
+        URI upstreamUri = target.uri();
+        HttpHeaders filteredHeaders;
+        if (target.headers() != null) {
+            HttpHeaders adapterHeaders = new HttpHeaders();
+            target.headers().forEach(adapterHeaders::set);
+            filteredHeaders = HeaderFilters.filterInboundHeaders(adapterHeaders);
+        } else {
+            filteredHeaders = HeaderFilters.filterInboundHeaders(exchange.getRequest().getHeaders());
+        }
+        filteredHeaders.set(cred.headerName(), cred.headerValue());
+
+        if (circuitBreaker.beforeCall(ctx.productId(), ctx.binding().credentialId(),
+                requestId) == McpCircuitBreaker.Decision.REJECTED) {
+            return Mono.error(new AuthFailureException(HttpStatus.SERVICE_UNAVAILABLE, "circuit_open",
+                    "Upstream failure rate is too high; calls are rejected until it recovers"));
+        }
+
+        Instant startedAt = clock.instant();
+        publishLifecycleStart(ctx, modelName, requestId, startedAt, streaming, wireProtocol);
+
+        UpstreamAttempt attempt = new UpstreamAttempt(requestId, startMillis, clock, objectMapper, maxProxyBufferBytes,
+                ttfbMetrics::record);
+        return callUpstreamStream(exchange, ctx, cred, streamingBody, upstreamUri, filteredHeaders, null, null,
+                modelName, requestId, startMillis, streaming, attempt).timeout(properties.firstByteTimeout())
+                .ofType(CachedResponse.class).last(new CachedResponse(502, null, new HttpHeaders().asMultiValueMap(),
+                        new byte[0], TokenBucket.EMPTY, false))
+                .timeout(attemptBudget).doOnError(attempt.upstreamError::set).doFinally(signal -> {
+                    boolean clientCancelled = signal == SignalType.CANCEL
+                            || (attempt.ttfb.terminalSignal() == SignalType.CANCEL
+                                    && attempt.upstreamError.get() == null);
+                    TokenBucket tokens = attempt.observedTokens.get() != null
+                            ? attempt.observedTokens.get()
+                            : latestObservation(attempt.usageObserver);
+                    if (!clientCancelled) {
+                        circuitBreaker.afterCall(ctx.productId(), ctx.binding().credentialId(),
+                                attempt.httpStatus.get(), attempt.upstreamError.get() != null,
+                                clock.millis() - startMillis);
+                    }
+                    effectiveProviderRequestId(attempt);
+                    publishLifecycleComplete(ctx, modelName, requestId, startedAt, streaming, wireProtocol, signal,
+                            attempt.httpStatus.get(), attempt.providerRequestId.get(), attempt.upstreamError.get(),
+                            attempt.ttfb, tokens, clientCancelled, 0);
+                    if (clientCancelled && !tokens.isEmpty() && attempt.observedTokens.get() == null) {
+                        attempt.observedTokens.set(tokens);
+                        publishUsageEvent(ctx, modelName, null, tokens, attempt.httpStatus.get(),
+                                attempt.providerRequestId.get(), requestId, clock.millis() - startMillis, false, false,
+                                clientAddressResolver.resolve(exchange.getRequest()), fingerprintsOf(exchange));
+                    }
+                });
+    }
+
     private Flux<Object> callUpstreamOnce(ServerWebExchange exchange, AuthContext ctx,
             CredentialInjector.InjectedCredential cred, byte[] body, URI upstreamUri, HttpHeaders filteredHeaders,
             CacheKey cacheKey, CacheKey coalesceKey, String modelName, String requestId, long startMillis,
             boolean streaming, UpstreamAttempt attempt) {
+        return callUpstreamStream(exchange, ctx, cred, Flux.just(exchange.getResponse().bufferFactory().wrap(body)),
+                upstreamUri, filteredHeaders, cacheKey, coalesceKey, modelName, requestId, startMillis, streaming,
+                attempt);
+    }
+
+    private Flux<Object> callUpstreamStream(ServerWebExchange exchange, AuthContext ctx,
+            CredentialInjector.InjectedCredential cred, Flux<DataBuffer> requestBody, URI upstreamUri,
+            HttpHeaders filteredHeaders, CacheKey cacheKey, CacheKey coalesceKey, String modelName, String requestId,
+            long startMillis, boolean streaming, UpstreamAttempt attempt) {
         ServerHttpResponse clientResponse = exchange.getResponse();
         return webClient.post().uri(upstreamUri).headers(h -> h.addAll(filteredHeaders))
-                .body(BodyInserters.fromDataBuffers(Flux.just(exchange.getResponse().bufferFactory().wrap(body))))
-                .exchangeToFlux(upstreamResponse -> {
+                .body(BodyInserters.fromDataBuffers(requestBody)).exchangeToFlux(upstreamResponse -> {
                     int status = upstreamResponse.statusCode().value();
                     attempt.httpStatus.set(status);
                     log.debug("Upstream response: requestId={}, status={}", requestId, status);
@@ -884,7 +1099,7 @@ public class ProxyController {
                                 publishUsageEvent(ctx, modelName, cacheKey, tokens, status,
                                         effectiveProviderRequestId(attempt), requestId, latencyMs, !clientLeft,
                                         successful && tokens.isEmpty(),
-                                        clientAddressResolver.resolve(exchange.getRequest()));
+                                        clientAddressResolver.resolve(exchange.getRequest()), fingerprintsOf(exchange));
                                 // Retention (ADR-0014 增补): the reply is fully written —
                                 // capture its text on the compliance side channel
                                 // (best-effort; disabled unless the tenant opted in).
@@ -913,14 +1128,14 @@ public class ProxyController {
                                             attempt.collector.bytes(), tokens, true);
                                     if (cacheKey != null) {
                                         // #444: the fill is best-effort and blocking I/O — run it
-                                        // on the bounded scheduler, never on the response-writing
-                                        // event loop; a failed fill only logs (the client already
-                                        // has its response).
+                                        // on the bounded cache-io scheduler, never on the
+                                        // response-writing event loop; a failed fill only logs
+                                        // (the client already has its response).
                                         CachedResponse toStore = cached;
                                         Mono.fromRunnable(
                                                 () -> responseCache.put(cacheKey, ctx.tenantId(), ctx.key().keyId(),
                                                         ctx.projectId(), ctx.productId(), modelName, toStore))
-                                                .subscribeOn(credentialDecryptScheduler).subscribe(null, error -> log
+                                                .subscribeOn(cacheIoScheduler.scheduler()).subscribe(null, error -> log
                                                         .warn("aigw.cache.put_failed: {}", error.getMessage()));
                                     }
                                 }
@@ -990,7 +1205,7 @@ public class ProxyController {
 
     private void publishUsageEvent(AuthContext ctx, String modelName, CacheKey cacheKey, TokenBucket tokens, int status,
             String providerRequestId, String requestId, long latencyMs, boolean complete, boolean usageMissing,
-            String clientIp) {
+            String clientIp, com.miqroera.miqrokey.domain.usage.CacheBustFingerprints fingerprints) {
         if (modelName == null) {
             // usage_event.model_id is NOT NULL: a transparently forwarded body
             // without a usable "model" field (unparseable JSON, or a protocol
@@ -1005,10 +1220,14 @@ public class ProxyController {
             usageEventBus.publish(new UsageEvent(UUID.randomUUID(), ctx.tenantId(), providerRequestId,
                     ctx.key().keyId(), ctx.projectId(), ctx.productId(), ctx.binding().credentialId(), modelName,
                     CacheLevel.UPSTREAM, tokens, latencyMs, status, cacheKey != null ? cacheKey.sha256() : null,
-                    complete, usageMissing, requestId, clock.instant(), clientIp, attributionOf(ctx)));
+                    complete, usageMissing, requestId, clock.instant(), clientIp, attributionOf(ctx), fingerprints));
         } catch (RuntimeException e) {
             log.warn("Failed to publish usage event (requestId={}): {}", requestId, e.getMessage());
         }
+    }
+
+    private static com.miqroera.miqrokey.domain.usage.CacheBustFingerprints fingerprintsOf(ServerWebExchange exchange) {
+        return exchange.getAttribute(ATTR_CACHE_BUST_FINGERPRINTS);
     }
 
     private void publishCoalescedUsage(AuthContext ctx, String modelName, CachedResponse cached, CacheKey cacheKey,

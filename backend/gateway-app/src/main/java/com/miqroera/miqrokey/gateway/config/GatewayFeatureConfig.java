@@ -87,6 +87,15 @@ public class GatewayFeatureConfig {
     }
 
     /**
+     * Dedicated bounded scheduler for blocking L2 cache reads and async fills,
+     * isolated from {@link #credentialDecryptScheduler()}.
+     */
+    @Bean(destroyMethod = "dispose")
+    public CacheIoScheduler cacheIoScheduler() {
+        return new CacheIoScheduler();
+    }
+
+    /**
      * G2.6 SSRF guard: every upstream target must be {@code https} (or
      * allow-listed) and must resolve to public addresses only, unless the address
      * falls inside {@code miqrokey.gateway.upstream.allowed-cidrs}

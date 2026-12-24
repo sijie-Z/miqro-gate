@@ -86,7 +86,8 @@ public final class JdbcRouteSnapshotLoader {
         QuotaEnforcement enforcement = loadQuotaEnforcement();
         return new RouteSnapshot(version, loadedAt, keys, bindings, credentials, models, grantModels, upstreamModels,
                 productIds.productCodes(), productIds.providerIds(), productIds.protocols(), consumers, mcpServices,
-                retention, unattributedPolicies, enforcement.users(), enforcement.projects(), enforcement.keys());
+                retention, unattributedPolicies, enforcement.users(), enforcement.projects(), enforcement.keys(),
+                productIds.customProductTenants());
     }
 
     /**
@@ -250,6 +251,7 @@ public final class JdbcRouteSnapshotLoader {
                         LEFT JOIN upstream_credential_versions v
                                ON v.tenant_id = c.tenant_id AND v.id = c.active_version_id AND v.status = 'ACTIVE'
                         WHERE c.status = 'ACTIVE'
+                          AND pp.status = 'ACTIVE'
                           AND (c.id IN (SELECT g.upstream_credential_id FROM project_provider_grants g WHERE g.status = 'ACTIVE')
                                OR c.id IN (SELECT p.credential_id FROM unattributed_policy p WHERE p.tenant_id = c.tenant_id))
                         """,
@@ -338,13 +340,21 @@ public final class JdbcRouteSnapshotLoader {
         Map<UUID, String> productCodes = new HashMap<>();
         Map<UUID, UUID> providerIds = new HashMap<>();
         Map<UUID, Set<String>> protocols = new HashMap<>();
+        Map<UUID, UUID> customProductTenants = new HashMap<>();
         jdbc.query("""
-                SELECT id, product_code, provider_id, supported_wire_protocols FROM provider_products
+                SELECT id, product_code, provider_id, supported_wire_protocols, trust_tier, tenant_id, status
+                FROM provider_products
                 """, rs -> {
             UUID productId = (UUID) rs.getObject("id");
             String productCode = rs.getString("product_code");
             productCodes.put(productId, productCode);
             providerIds.put(productId, (UUID) rs.getObject("provider_id"));
+            String trustTier = rs.getString("trust_tier");
+            UUID tenantId = (UUID) rs.getObject("tenant_id");
+            String status = rs.getString("status");
+            if ("TENANT_CUSTOM".equals(trustTier) && tenantId != null && "ACTIVE".equals(status)) {
+                customProductTenants.put(productId, tenantId);
+            }
             Set<String> declared = parseProtocols(rs.getString("supported_wire_protocols"));
             if (declared.isEmpty()) {
                 // The column defaults to '[]': an empty declaration means "unknown",
@@ -356,7 +366,7 @@ public final class JdbcRouteSnapshotLoader {
             }
             protocols.put(productId, declared);
         });
-        return new ProductIds(productCodes, providerIds, protocols);
+        return new ProductIds(productCodes, providerIds, protocols, customProductTenants);
     }
 
     /**
@@ -603,7 +613,7 @@ public final class JdbcRouteSnapshotLoader {
     }
 
     private record ProductIds(Map<UUID, String> productCodes, Map<UUID, UUID> providerIds,
-            Map<UUID, Set<String>> protocols) {
+            Map<UUID, Set<String>> protocols, Map<UUID, UUID> customProductTenants) {
     }
 
     /**

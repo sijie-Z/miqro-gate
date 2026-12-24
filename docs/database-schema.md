@@ -85,8 +85,9 @@ V1 migration 可以创建首批核心表；后续 Goal 只能追加 migration。
 - `implementation_status`: DRAFT/DOCUMENTED/IMPLEMENTED/VERIFIED/DEGRADED/DISABLED
 - `catalog_version`, `version`
 - **官方探测结果（V43，#346，I4）**：`model_catalog_probe_status varchar(16)`（`SUCCEEDED|FAILED`）、`model_catalog_probe_error varchar(500)`、`model_catalog_model_count integer`、`model_catalog_probed_at timestamptz`。**四列全部可空**。管理端 probe 端点（抓官方 `/models`）把**最后一次**结果记在产品行上——失败探测因此紧挨着"上次成功目录"可见；`model_catalog` 行本身**仍只写成功**，失败探测永不触碰它们。
+- **双轨信任目录（V89，ADR-0032）**：`trust_tier varchar(32) NOT NULL DEFAULT 'OFFICIAL_SIGNED'`（`OFFICIAL_SIGNED | TENANT_CUSTOM`）、`tenant_id uuid REFERENCES tenants(id)`（`OFFICIAL_SIGNED` 必为 `NULL`，`TENANT_CUSTOM` 必非空）、`status varchar(32) NOT NULL DEFAULT 'ACTIVE'`（`ACTIVE | DISABLED`）。`CHECK` 约束强制 `TENANT_CUSTOM` 的 `product_code` 以 `custom:` 开头；`CatalogSeedService` 仅管理 `trust_tier = 'OFFICIAL_SIGNED'` 行，永不覆盖自定义条目。
 
-唯一 `(provider_id, product_code)`。JSONB 由版本化 JSON Schema 校验后入库。
+唯一 `(provider_id, product_code)`（自定义产品归入每租户独立 `custom-<tenantId>` 供应商 slug 下，互不冲突）。JSONB 由版本化 JSON Schema 校验后入库。
 
 ### `catalog_releases`
 
@@ -260,6 +261,8 @@ Key × 项目绑定（标签路由的鉴权权威），与 `virtual_keys.project
 **V62（#729）增 `idx_usage_event_virtual_key_occurred (virtual_key_id, occurred_at DESC)`**——给管理端"最后使用时间"聚合（`LEFT JOIN (SELECT virtual_key_id, MAX(occurred_at) … GROUP BY virtual_key_id)`）用。V6 的单列 `idx_usage_event_virtual_key_id` 答不了 per-key MAX，`idx_usage_event_occurred_at` 是全局排序而非每 Key，二者都会退化成对这张**永久保留表**的全扫；复合索引使其变成 index-only 反向扫描。**查询与 schema 都没改，只是计划自己变好了。**
 
 **V86（会话维度）增 `idx_usage_event_session (tenant_id, session_id, occurred_at)`**——给按客户端会话（`session_id`，源自 `X-Claude-Code-Session-Id`，V54）聚合的读路径用：查询按 `tenant_id` + `occurred_at` 窗口过滤后按会话归组，单列 `tenant_id` 索引覆盖不了时间窗口与分组键。`session_id` 可空（客户端未发送该头的行保持 NULL），B-tree 同样为 NULL 行建项，所以「无会话标识」组与具名会话组一样能被索引支撑。**只加索引，不改表结构。**
+
+**V90（ADR-0031 D3 零正文缓存击穿诊断）增 4 个可空 `bytea` 指纹列与局部索引**——`tools_hash`、`system_hash`、`prefix_hash`、`params_hash`，每列带 `CHECK (octet_length(...) = 8)`（共 32 字节/请求，不可逆截断 SHA-256；默认关闭时全部为 `NULL`），另建 `idx_usage_event_cache_bust_session (tenant_id, session_id, occurred_at, id) WHERE session_id IS NOT NULL AND params_hash IS NOT NULL`。详见 `docs/security.md` §7.1。
 
 **V87（ADR-0023）给 `virtual_keys` 增 `cache_injection_policy varchar(16) NOT NULL DEFAULT 'OFF' CHECK (cache_injection_policy IN ('OFF','BREAKPOINTS'))`**——按 Key 的请求侧断点注入开关。**只加列，不改 V1–V86；存量行默认 `OFF`，行为零变化。**
 

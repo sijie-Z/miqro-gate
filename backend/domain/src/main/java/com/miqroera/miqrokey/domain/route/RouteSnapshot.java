@@ -56,7 +56,23 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
         Map<String, ConsumerRecord> consumersByDigest, Map<String, McpServerRecord> mcpServicesByName,
         Map<UUID, RetentionConfig> retentionByTenant, Map<UUID, UnattributedPolicyRecord> unattributedPoliciesByTenant,
         Map<UUID, Instant> quotaBlockedUsers, Map<UUID, Instant> quotaBlockedProjects,
-        Map<UUID, Instant> quotaBlockedKeys) {
+        Map<UUID, Instant> quotaBlockedKeys, Map<UUID, UUID> customProductTenantsByProductId) {
+
+    /** Compatibility constructor (pre-ADR-0032): no TENANT_CUSTOM products. */
+    public RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecord> keys,
+            Map<UUID, Map<String, BindingRecord>> bindings, Map<UUID, CredentialRecord> credentials,
+            Map<UUID, Set<String>> modelsByKeyId, Map<UUID, Set<String>> grantModelsByGrantId,
+            Map<UUID, Set<String>> upstreamModelsByProductId, Map<UUID, String> productCodesByProductId,
+            Map<UUID, UUID> providerIdsByProductId, Map<UUID, Set<String>> productProtocolsByProductId,
+            Map<String, ConsumerRecord> consumersByDigest, Map<String, McpServerRecord> mcpServicesByName,
+            Map<UUID, RetentionConfig> retentionByTenant,
+            Map<UUID, UnattributedPolicyRecord> unattributedPoliciesByTenant, Map<UUID, Instant> quotaBlockedUsers,
+            Map<UUID, Instant> quotaBlockedProjects, Map<UUID, Instant> quotaBlockedKeys) {
+        this(version, loadedAt, keys, bindings, credentials, modelsByKeyId, grantModelsByGrantId,
+                upstreamModelsByProductId, productCodesByProductId, providerIdsByProductId, productProtocolsByProductId,
+                consumersByDigest, mcpServicesByName, retentionByTenant, unattributedPoliciesByTenant,
+                quotaBlockedUsers, quotaBlockedProjects, quotaBlockedKeys, Map.of());
+    }
 
     /**
      * Tenant-level fallback for requests that cannot be attributed (Spec v1.1 §7.3,
@@ -87,6 +103,9 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
         mcpServicesByName = Map.copyOf(mcpServicesByName);
         retentionByTenant = Map.copyOf(retentionByTenant);
         unattributedPoliciesByTenant = Map.copyOf(unattributedPoliciesByTenant);
+        customProductTenantsByProductId = customProductTenantsByProductId == null
+                ? Map.of()
+                : Map.copyOf(customProductTenantsByProductId);
     }
 
     private static Map<UUID, Set<String>> immutableSets(Map<UUID, Set<String>> map) {
@@ -256,6 +275,18 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
     }
 
     /**
+     * True when {@code productId} is an ACTIVE {@code TENANT_CUSTOM} product owned
+     * by {@code tenantId} (ADR-0032). Always false for {@code OFFICIAL_SIGNED},
+     * disabled, unknown, or cross-tenant products.
+     */
+    public boolean isTenantCustomProduct(UUID productId, UUID tenantId) {
+        if (productId == null || tenantId == null) {
+            return false;
+        }
+        return tenantId.equals(customProductTenantsByProductId.get(productId));
+    }
+
+    /**
      * The wire protocol families the product declares in
      * {@code provider_products.supported_wire_protocols}. Empty when the product is
      * unknown or declares nothing: callers must treat that as "unknown" (the column
@@ -402,7 +433,8 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
                 && productProtocolsByProductId.equals(that.productProtocolsByProductId)
                 && retentionByTenant.equals(that.retentionByTenant) && quotaBlockedUsers.equals(that.quotaBlockedUsers)
                 && quotaBlockedProjects.equals(that.quotaBlockedProjects)
-                && quotaBlockedKeys.equals(that.quotaBlockedKeys);
+                && quotaBlockedKeys.equals(that.quotaBlockedKeys)
+                && customProductTenantsByProductId.equals(that.customProductTenantsByProductId);
     }
 
     @Override
@@ -410,7 +442,7 @@ public record RouteSnapshot(long version, Instant loadedAt, Map<String, KeyRecor
         return java.util.Objects.hash(version, loadedAt, keys, bindings, credentials, modelsByKeyId,
                 grantModelsByGrantId, upstreamModelsByProductId, productCodesByProductId, providerIdsByProductId,
                 productProtocolsByProductId, retentionByTenant, quotaBlockedUsers, quotaBlockedProjects,
-                quotaBlockedKeys);
+                quotaBlockedKeys, customProductTenantsByProductId);
     }
 
     /** Finds an ACTIVE consumer by its API-key digest (small set, linear scan). */

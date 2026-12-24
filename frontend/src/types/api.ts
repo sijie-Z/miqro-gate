@@ -68,6 +68,23 @@ export interface ProviderProductView {
   baseUrlHost: string;
   implementationStatus: string;
   balanceAuthority: string;
+  trustTier?: 'OFFICIAL_SIGNED' | 'TENANT_CUSTOM';
+  status?: 'ACTIVE' | 'DISABLED';
+  version?: number;
+}
+
+export interface ProviderCatalogCapabilitiesView {
+  customProductsEnabled: boolean;
+  allowedProtocols: string[];
+}
+
+export interface CreateCustomProductRequest {
+  productCode: string;
+  displayName: string;
+  baseUrl: string;
+  supportedWireProtocols: string[];
+  authSchemeType: 'bearer' | 'header';
+  authHeaderName?: string;
 }
 
 // ---- admin usage / export / deletion / webhook / alert / audit (G5.4) ----

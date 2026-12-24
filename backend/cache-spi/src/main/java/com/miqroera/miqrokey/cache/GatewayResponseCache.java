@@ -43,6 +43,32 @@ public interface GatewayResponseCache {
     Lookup get(UUID tenantId, CacheKey key);
 
     /**
+     * Pure in-memory, non-blocking L1 lookup safe to execute directly on a Reactor
+     * event loop. Only true in-memory caches override this; blocking providers and
+     * custom delegates inherit the empty default and fall through to
+     * {@link #getL2(UUID, UUID, CacheKey)} on the dedicated cache-io scheduler.
+     */
+    default Optional<CachedResponse> getL1(UUID tenantId, CacheKey key) {
+        return Optional.empty();
+    }
+
+    /**
+     * Blocking L2 lookup (must execute off the Reactor event loop). Carries
+     * {@code projectId} when known so L2 hits promoted into L1 stay indexed for
+     * project-scoped invalidation.
+     */
+    default Lookup getL2(UUID tenantId, UUID projectId, CacheKey key) {
+        return get(tenantId, key);
+    }
+
+    /**
+     * Blocking L2 lookup when callers do not supply a project identifier.
+     */
+    default Lookup getL2(UUID tenantId, CacheKey key) {
+        return getL2(tenantId, null, key);
+    }
+
+    /**
      * Stores a response. Updates hit counters on existing entries (L2) and
      * refreshes L1.
      */
@@ -68,4 +94,18 @@ public interface GatewayResponseCache {
      * Reports the current in-memory entry count (metrics).
      */
     long l1Size();
+
+    /**
+     * Reports the current weighted byte size held by L1 (metrics).
+     */
+    default long l1WeightBytes() {
+        return 0L;
+    }
+
+    /**
+     * Reports cumulative L1 evictions recorded by the in-memory store (metrics).
+     */
+    default long l1EvictionCount() {
+        return 0L;
+    }
 }

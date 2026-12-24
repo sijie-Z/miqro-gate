@@ -20,6 +20,11 @@ spring:
 miqrokey:
   # 自助注册开关（F-REG）：默认开启便于内测/试用；需要邀请制时置 false。
   registration-enabled: ${MIQROKEY_REGISTRATION_ENABLED:true}
+  # 双轨信任供应商目录（ADR-0032）：默认关闭；仅显式置 true 时才允许 SYSTEM_ADMIN
+  # 在 TENANT_CUSTOM 轨道创建/编辑/启停 custom:* 私有推理端点。
+  catalog:
+    custom-products:
+      enabled: ${MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED:false}
   # 平台 OIDC 登录（P0a，ADR-0017）：授权码 RP。开关默认关；平台侧注册
   # client 后填入（test.forge.miqroera.com 契约见 docs/open-admin 蓝图层）。
   platform-oidc-enabled: ${MIQROKEY_PLATFORM_OIDC_ENABLED:false}

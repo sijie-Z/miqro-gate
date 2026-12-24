@@ -836,6 +836,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/provider-products/custom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createCustom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-products/custom/{productId}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["enableCustom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-products/custom/{productId}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["disableCustom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/projects": {
         parameters: {
             query?: never;
@@ -1636,6 +1684,22 @@ export interface paths {
         patch: operations["updateSeat"];
         trace?: never;
     };
+    "/api/v1/admin/provider-products/custom/{productId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["updateCustom"];
+        trace?: never;
+    };
     "/api/v1/admin/projects/{projectId}": {
         parameters: {
             query?: never;
@@ -2164,6 +2228,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/usage/cache-bust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["diagnose"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/usage/cache-bust/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/usage-deletions/preview": {
         parameters: {
             query?: never;
@@ -2364,6 +2460,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["providers_1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/provider-products/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["capabilities"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3801,6 +3913,51 @@ export interface components {
             recoverThreshold?: number | null;
             checkPath?: string | null;
         };
+        CreateCustomProductRequest: {
+            productCode: string;
+            displayName: string;
+            baseUrl: string;
+            supportedWireProtocols: string[];
+            authSchemeType: string;
+            authHeaderName?: string | null;
+        };
+        ProviderProduct: {
+            /** Format: uuid */
+            id?: string | null;
+            /** Format: uuid */
+            providerId?: string | null;
+            productCode?: string | null;
+            displayName?: string | null;
+            /** @enum {string|null} */
+            billingMode?: "PAYG" | "FIXED_SUBSCRIPTION" | "TOKEN_PACKAGE" | "CREDIT_POOL" | "HYBRID" | null;
+            /** @enum {string|null} */
+            planScope?: "NONE" | "PERSONAL" | "TEAM" | "ENTERPRISE" | null;
+            /** @enum {string|null} */
+            credentialTopology?: "SINGLE_SHARED" | "MULTI_KEY_SHARED_POOL" | "PER_SEAT_KEY" | "PER_MEMBER_SUBSCRIPTION_KEY" | null;
+            /** @enum {string|null} */
+            quotaTopology?: "NONE" | "GLOBAL_SHARED" | "MEMBER_ISOLATED" | "DEDICATED_PLUS_SHARED" | "KEY_CAPPED" | null;
+            supportedWireProtocols?: string | null;
+            baseUrlTemplates?: string | null;
+            authScheme?: string | null;
+            modelCatalogStrategy?: string | null;
+            planStatusStrategy?: string | null;
+            /** @enum {string|null} */
+            balanceAuthority?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "UNAVAILABLE" | null;
+            /** @enum {string|null} */
+            implementationStatus?: "DRAFT" | "DOCUMENTED" | "IMPLEMENTED" | "VERIFIED" | "DEGRADED" | "DISABLED" | null;
+            catalogVersion?: string | null;
+            /** Format: int64 */
+            version?: number | null;
+            /** Format: date-time */
+            createdAt?: string | null;
+            /** Format: date-time */
+            updatedAt?: string | null;
+            /** @enum {string|null} */
+            trustTier?: "OFFICIAL_SIGNED" | "TENANT_CUSTOM" | null;
+            /** Format: uuid */
+            tenantId?: string | null;
+            status?: string | null;
+        };
         ProjectCreateRequest: {
             code: string;
             name: string;
@@ -4400,6 +4557,15 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        UpdateCustomProductRequest: {
+            displayName?: string | null;
+            baseUrl?: string | null;
+            supportedWireProtocols?: string[] | null;
+            authSchemeType?: string | null;
+            authHeaderName?: string | null;
+            /** Format: int64 */
+            version: number;
+        };
         ProjectUpdateRequest: {
             name?: string | null;
             projectTag?: string | null;
@@ -4872,6 +5038,48 @@ export interface components {
             /** Format: int64 */
             totalTokens?: number | null;
         };
+        SessionCacheBustReport: {
+            sessionId?: string | null;
+            /** Format: int32 */
+            totalTurns?: number | null;
+            /** Format: int32 */
+            cacheHitTurns?: number | null;
+            /** Format: int32 */
+            bustTurns?: number | null;
+            turns?: components["schemas"]["TurnDiagnosis"][] | null;
+        };
+        TurnDiagnosis: {
+            /** Format: uuid */
+            usageEventId?: string | null;
+            /** Format: date-time */
+            occurredAt?: string | null;
+            modelId?: string | null;
+            /** Format: uuid */
+            credentialId?: string | null;
+            /** Format: int64 */
+            inputTokens?: number | null;
+            /** Format: int64 */
+            cacheReadTokens?: number | null;
+            /** Format: int64 */
+            cacheCreationTokens?: number | null;
+            /** Format: int64 */
+            deltaSeconds?: number | null;
+            /** @enum {string|null} */
+            reason?: "FIRST_TURN" | "CACHE_HIT" | "TOOLS_MUTATED" | "SYSTEM_PROMPT_DYNAMIC" | "PARAMS_CHANGED" | "CREDENTIAL_SWITCHED" | "HISTORY_REWRITTEN" | "TTL_EXPIRED" | "UNKNOWN_MISS" | null;
+            toolsHash?: string | null;
+            systemHash?: string | null;
+            prefixHash?: string | null;
+            paramsHash?: string | null;
+        };
+        ProfiledSessionSummary: {
+            sessionId?: string | null;
+            /** Format: int64 */
+            turns?: number | null;
+            /** Format: int64 */
+            cacheHitTurns?: number | null;
+            /** Format: date-time */
+            lastOccurredAt?: string | null;
+        };
         Preview: {
             /** Format: int64 */
             count?: number | null;
@@ -4933,38 +5141,10 @@ export interface components {
             baseUrlHost?: string | null;
             implementationStatus?: string | null;
             balanceAuthority?: string | null;
-        };
-        ProviderProduct: {
-            /** Format: uuid */
-            id?: string | null;
-            /** Format: uuid */
-            providerId?: string | null;
-            productCode?: string | null;
-            displayName?: string | null;
-            /** @enum {string|null} */
-            billingMode?: "PAYG" | "FIXED_SUBSCRIPTION" | "TOKEN_PACKAGE" | "CREDIT_POOL" | "HYBRID" | null;
-            /** @enum {string|null} */
-            planScope?: "NONE" | "PERSONAL" | "TEAM" | "ENTERPRISE" | null;
-            /** @enum {string|null} */
-            credentialTopology?: "SINGLE_SHARED" | "MULTI_KEY_SHARED_POOL" | "PER_SEAT_KEY" | "PER_MEMBER_SUBSCRIPTION_KEY" | null;
-            /** @enum {string|null} */
-            quotaTopology?: "NONE" | "GLOBAL_SHARED" | "MEMBER_ISOLATED" | "DEDICATED_PLUS_SHARED" | "KEY_CAPPED" | null;
-            supportedWireProtocols?: string | null;
-            baseUrlTemplates?: string | null;
-            authScheme?: string | null;
-            modelCatalogStrategy?: string | null;
-            planStatusStrategy?: string | null;
-            /** @enum {string|null} */
-            balanceAuthority?: "OFFICIAL_API" | "LOCAL_ESTIMATE" | "UNAVAILABLE" | null;
-            /** @enum {string|null} */
-            implementationStatus?: "DRAFT" | "DOCUMENTED" | "IMPLEMENTED" | "VERIFIED" | "DEGRADED" | "DISABLED" | null;
-            catalogVersion?: string | null;
+            trustTier?: string | null;
+            status?: string | null;
             /** Format: int64 */
             version?: number | null;
-            /** Format: date-time */
-            createdAt?: string | null;
-            /** Format: date-time */
-            updatedAt?: string | null;
         };
         Provider: {
             /** Format: uuid */
@@ -4982,6 +5162,10 @@ export interface components {
             createdAt?: string | null;
             /** Format: date-time */
             updatedAt?: string | null;
+        };
+        ProviderCatalogCapabilitiesView: {
+            customProductsEnabled?: boolean | null;
+            allowedProtocols?: string[] | null;
         };
         ProjectMemberView: {
             /** Format: uuid */
@@ -6898,6 +7082,74 @@ export interface operations {
             };
         };
     };
+    createCustom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCustomProductRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ProviderProduct"];
+                };
+            };
+        };
+    };
+    enableCustom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ProviderProduct"];
+                };
+            };
+        };
+    };
+    disableCustom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ProviderProduct"];
+                };
+            };
+        };
+    };
     list_11: {
         parameters: {
             query?: never;
@@ -8656,6 +8908,32 @@ export interface operations {
             };
         };
     };
+    updateCustom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCustomProductRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ProviderProduct"];
+                };
+            };
+        };
+    };
     update_4: {
         parameters: {
             query?: never;
@@ -9651,6 +9929,50 @@ export interface operations {
             };
         };
     };
+    diagnose: {
+        parameters: {
+            query: {
+                sessionId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["SessionCacheBustReport"];
+                };
+            };
+        };
+    };
+    sessions: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ProfiledSessionSummary"][];
+                };
+            };
+        };
+    };
     preview: {
         parameters: {
             query: {
@@ -9951,6 +10273,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["Provider"][];
+                };
+            };
+        };
+    };
+    capabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ProviderCatalogCapabilitiesView"];
                 };
             };
         };

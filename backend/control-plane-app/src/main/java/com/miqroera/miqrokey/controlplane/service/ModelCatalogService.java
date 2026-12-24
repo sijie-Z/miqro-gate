@@ -174,9 +174,12 @@ public class ModelCatalogService {
         if (normalizedId.isBlank()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODEL_ID_INVALID", "模型 ID 不能为空。");
         }
-        // The provider catalog is global (no tenant column) — existence only.
-        if (jdbc.query("SELECT 1 FROM provider_products WHERE id = :productId", Map.of("productId", providerProductId),
-                rs -> rs.next() ? 1 : 0) == 0) {
+        // OFFICIAL_SIGNED products are global (tenant_id IS NULL); TENANT_CUSTOM
+        // products (ADR-0032) are visible only to their owning tenant.
+        if (jdbc.query("""
+                SELECT 1 FROM provider_products
+                WHERE id = :productId AND (trust_tier = 'OFFICIAL_SIGNED' OR tenant_id = :tenantId)
+                """, Map.of("productId", providerProductId, "tenantId", tenantId), rs -> rs.next() ? 1 : 0) == 0) {
             throw new ApiException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "供应商产品不存在。");
         }
         UUID rowId = UUID.randomUUID();
