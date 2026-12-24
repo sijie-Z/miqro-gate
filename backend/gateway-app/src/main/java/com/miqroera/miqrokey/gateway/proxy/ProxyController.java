@@ -814,8 +814,9 @@ public class ProxyController {
         // every observation path above (E3). OFF returns the same array
         // reference; a failure inside the injector is swallowed there and the
         // original bytes are forwarded (E5).
-        CacheBreakpointInjector.Result injection = cacheBreakpointInjector
-                .inject(exchange.getRequest().getURI().getPath(), ctx.key().cacheInjectionPolicy(), body);
+        CacheBreakpointInjector.Result injection = cacheBreakpointInjector.inject(
+                exchange.getRequest().getURI().getPath(), ctx.key().cacheInjectionPolicy(), body, ctx.tenantId(),
+                ctx.key().keyId(), ctx.context().sessionId());
         cacheInjectionMetrics.record(injection.outcome());
         byte[] upstreamBody = injection.body();
 

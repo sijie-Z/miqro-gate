@@ -148,7 +148,7 @@
 }
 ```
 
-`cacheInjectionPolicy` ∈ `OFF | BREAKPOINTS`，默认 `OFF`（ADR-0023）。只有 `BREAKPOINTS` 会让网关在该 Key 的 `POST /v1/messages` 转发副本中追加最多 4 个 `cache_control` 断点（只新增、不删除、不重排）；开启后该 Key 的请求**不再字节透明**。管理员把某把 Key 置为 `BREAKPOINTS` 即视为对该上游支持断点的确认；真实凭证实测仍是后续验证义务。
+`cacheInjectionPolicy` ∈ `OFF | BREAKPOINTS | BREAKPOINTS_1H | OPENAI_CACHE_KEY | FULL_1H`，默认 `OFF`（ADR-0023 / ADR-0031 D4）。`BREAKPOINTS` 在 `POST /v1/messages` 转发副本中追加最多 4 个 5m `cache_control` 断点；`BREAKPOINTS_1H` 扩展为 `1h` TTL 并对非空字符串 `system` 做字节保留式单块包裹；`OPENAI_CACHE_KEY` 在 `/v1/chat/completions` 与 `/v1/responses` 未自带 `prompt_cache_key` 时注入基于 `(tenantId, keyId, sessionId)` 派生的不透明 `mqk_<32hex>`；`FULL_1H` 组合 `BREAKPOINTS_1H` 与 `OPENAI_CACHE_KEY`。非 `OFF` 时转发副本**不再字节透明**；真实凭证实测仍是后续验证义务。
 
 响应新增 `boundProjects: [{ projectId, projectTag }]`：打印字符串携带首个项目的标签；对其余已绑定项目，把同一密钥核心段追加各自标签（`mqk_live_<id>_<secret>.<tag>`）即可路由。标签不参与 HMAC、不承载权限；它是**路由选择器**而非授权边界：单绑定 Key 上任意合法标签都路由到该唯一绑定；多绑定 Key 的请求归属按 §7.1 的上下文解析阶梯裁决——无法解析时 `400 CONTEXT_REQUIRED`（失败关闭，不猜不 404）。项目标签在项目创建时若未填写会自动生成（code slug），且**被绑定引用后不可修改**（409 `PROJECT_TAG_IN_USE`；历史绑定不随轮换解除）。
 
@@ -232,7 +232,7 @@
 
 轮换/吊销只允许 `ACTIVE`（吊销额外允许 `ROTATING`）；冲突返回 `409 KEY_NOT_ROTATABLE` / `409 KEY_NOT_REVOCABLE`。操作写审计事件，审计日志不含 Secret 明文。
 
-`PATCH /api/v1/me/virtual-keys/{id}`（#582、ADR-0023）重命名和/或切换缓存断点注入：body `{ "name": "...", "cacheInjectionPolicy"?: "OFF" | "BREAKPOINTS" }`（`name` 必填、≤200 字符，保持 #582 契约不变；非法策略值 → `400`）。仅改展示名与开关，绑定、模型与密钥本身不变；名称审计记录 from/to，开关变更审计 `VIRTUAL_KEY_CACHE_INJECTION_CHANGE`（from/to）并发布路由快照刷新（网关在下一次刷新后生效）。已吊销（`REVOKED`）的密钥不可修改（`409 KEY_NOT_RENAMEABLE`）；仅重命名不触发路由快照刷新（路由不依赖名称）。
+`PATCH /api/v1/me/virtual-keys/{id}`（#582、ADR-0023、ADR-0031 D4）重命名和/或切换缓存编排注入：body `{ "name": "...", "cacheInjectionPolicy"?: "OFF" | "BREAKPOINTS" | "BREAKPOINTS_1H" | "OPENAI_CACHE_KEY" | "FULL_1H" }`（`name` 必填、≤200 字符，保持 #582 契约不变；非法策略值 → `400`）。仅改展示名与开关，绑定、模型与密钥本身不变；名称审计记录 from/to，开关变更审计 `VIRTUAL_KEY_CACHE_INJECTION_CHANGE`（from/to）并发布路由快照刷新（网关在下一次刷新后生效）。已吊销（`REVOKED`）的密钥不可修改（`409 KEY_NOT_RENAMEABLE`）；仅重命名不触发路由快照刷新（路由不依赖名称）。
 
 `POST /api/v1/me/virtual-keys/{id}/disable` 与 `.../enable`（#582）为可逆软停用：停用后该 Key 在下一次路由快照刷新时被移除，请求得到与未知密钥一致的 404（反枚举口径不变）；启用后恢复路由，绑定与授权原样保留（**#1117**：该"原样保留"只描述密钥自身状态切换——若停用期间管理员已把 Key 属主移出某项目，该项目绑定已被置为 `DISABLED`，启用**不会**把它恢复，且该 Key 保持 `DISABLED` 而不会被级联吊销）。停用仅允许 `ACTIVE`（`409 KEY_NOT_DISABLEABLE`，含 `ROTATING` 拒绝），启用仅允许 `DISABLED`（`409 KEY_NOT_ENABLEABLE`）。两者写审计（`VIRTUAL_KEY_DISABLE` / `VIRTUAL_KEY_ENABLE`）并发布路由快照刷新。
 

@@ -1,5 +1,11 @@
 # 开发进度
 
+## 会话交接点 2026-12-24（ADR-0031 D4：跨供应商 Prompt Cache 编排 — Anthropic 1h/字符串 system 与 OpenAI `prompt_cache_key`）
+
+- **形态**：实现轮（ADR-0031 D4，分支 `feat/adr-0031-d4-prompt-cache-orchestration`，基于 `develop 0c7e9600`）。
+- **范围**：① `V92__prompt_cache_orchestration_policy.sql` 保持 `virtual_keys.cache_injection_policy varchar(16) NOT NULL DEFAULT 'OFF'`，扩展 CHECK 约束为 `OFF | BREAKPOINTS | BREAKPOINTS_1H | OPENAI_CACHE_KEY | FULL_1H`（绝不改动 V1–V91）。② `CacheBreakpointInjector` 保持既有 `OFF` 与 `BREAKPOINTS` 100% 兼容；新增 `BREAKPOINTS_1H`（Anthropic `/v1/messages` 1h 扩展 TTL + 非空字符串 `system` 的纯 B1 字节保留式单块包裹，空串跳过）、`OPENAI_CACHE_KEY`（OpenAI `/v1/chat/completions` 与 `/v1/responses` 在缺省时按 `(tenantId, virtualKeyId, sessionId)` 派生不透明 `mqk_<32hex>` 并 B1 注入，绝不覆盖调用方自带字段）、`FULL_1H`（双协议组合）。全部新策略均满足 B1 字节保真不变量（去除插入片段即还原原始字节）。③ `ProxyController` 传入 `tenantId`/`keyId`/`sessionId`；控制面 `CreateVirtualKeyRequest`/`UpdateVirtualKeyRequest`/`VirtualKeyService` 放行并校验 5 种策略；前端 `NextKeysView.vue`、`docs/openapi/openapi-3.1.json`、`frontend/src/types/generated.ts`、`docs/database-schema.md`、`docs/api-contract.md` 同步更新。
+- **验证**：`CacheBreakpointInjectorTest` 21/21 + `GatewayNoBlockingTest` 3/3；Testcontainers（PG 17.12，92 migrations）`V87` + `V92` + `MeVirtualKeyApiIntegrationTest` + `OpenApiSpecIntegrationTest` 30/30；`spotless:check`、OpenAPI 破坏性检查（`no breaking OpenAPI changes`）、密钥扫描（`secret scan ok`）、前端 `typecheck`/`lint`/`NextKeysView.spec.ts`/`build` 全绿。
+
 ## 会话交接点 2026-12-13（Gemini 入站第 4 步：定价映射、缓存键与文档收口）
 
 - **形态**：实现轮（任务书 `.scratch/taskbooks/gemini-step4.md`，ADR-0030 §6 第 4 步）。分支 `feat/gemini-pricing-docs`（基于 `develop fce476cb`）。本地提交 `f2f1c095`（定价完整性/模型精确取价）、`52e76839`（缓存键 family/整包回退）、`20f885df`（端到端 usage 冒烟）、`9fcd45a6`（Q4 注释对齐）、`ed1ac49f`（文档收口）、`50628cd7`（spotless）及本条文档提交；**未 push、未开 PR**（推送归监督方）。

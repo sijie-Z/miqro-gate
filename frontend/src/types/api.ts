@@ -23,8 +23,9 @@ export type VirtualKeyStatus = 'ACTIVE' | 'ROTATING' | 'REVOKED' | 'DISABLED';
 export type VirtualKeyPurpose = 'CLAUDE_CODE' | 'CLAUDE_DESKTOP' | 'CODEX' | 'CUSTOM';
 /** ADR-0009 / ADR-0031 D1: per-key exact response cache policy. */
 export type VirtualKeyCachePolicy = 'DISABLED' | 'ENABLED' | 'POLICY_EXACT_WITH_TOOLS';
-/** ADR-0023: per-key request-side prompt-cache breakpoint injection switch. */
-export type VirtualKeyCacheInjectionPolicy = 'OFF' | 'BREAKPOINTS';
+/** ADR-0023 / ADR-0031 D4: per-key request-side prompt-cache orchestration policy. */
+export type VirtualKeyCacheInjectionPolicy =
+  'OFF' | 'BREAKPOINTS' | 'BREAKPOINTS_1H' | 'OPENAI_CACHE_KEY' | 'FULL_1H';
 export type CacheLevel = 'UPSTREAM' | 'COALESCED' | 'L1_HIT' | 'L2_HIT';
 export type UsageGroupBy =
   | 'project'

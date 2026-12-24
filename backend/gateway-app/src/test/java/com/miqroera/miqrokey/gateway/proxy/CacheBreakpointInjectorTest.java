@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -292,6 +293,130 @@ class CacheBreakpointInjectorTest {
         assertThat(result.outcome()).isEqualTo(CacheInjectionOutcome.SKIPPED);
         assertThat(result.body()).isSameAs(body);
         assertThat(result.insertions()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ADR-0031 D4-b: BREAKPOINTS_1H injects 1h TTL markers on array tools/system/messages")
+    void breakpoints1hInjectsOneHourTtlMarkers() {
+        String json = "{\"model\":\"claude-sonnet-4-5\",\"system\":[{\"type\":\"text\",\"text\":\"s1\"}],"
+                + "\"tools\":[{\"name\":\"t1\"}],"
+                + "\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}]}";
+        byte[] body = bytes(json);
+
+        CacheBreakpointInjector.Result result = injector.inject(PATH, "BREAKPOINTS_1H", body);
+
+        assertThat(result.outcome()).isEqualTo(CacheInjectionOutcome.INJECTED);
+        assertThat(result.breakpoints()).isEqualTo(3);
+        JsonNode root = objectMapper.readTree(result.body());
+        assertThat(root.get("tools").get(0).get("cache_control").get("ttl").asText()).isEqualTo("1h");
+        assertThat(root.get("system").get(0).get("cache_control").get("ttl").asText()).isEqualTo("1h");
+        assertThat(root.get("messages").get(0).get("content").get(0).get("cache_control").get("ttl").asText())
+                .isEqualTo("1h");
+        assertByteFidelity(body, result);
+    }
+
+    @Test
+    @DisplayName("ADR-0031 D4-b: BREAKPOINTS_1H wraps non-empty string system into a single 1h block with exact byte fidelity")
+    void breakpoints1hWrapsStringSystemWithByteFidelity() {
+        String json = "{\"model\":\"claude-sonnet-4-5\"," + "\"system\":\"You are a \\\"coding\\\" agent — 中文提示词\","
+                + "\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        byte[] body = bytes(json);
+
+        CacheBreakpointInjector.Result result = injector.inject(PATH, "BREAKPOINTS_1H", body);
+
+        assertThat(result.outcome()).isEqualTo(CacheInjectionOutcome.INJECTED);
+        assertThat(result.breakpoints()).isEqualTo(1);
+        assertThat(result.insertions()).hasSize(2);
+        JsonNode root = objectMapper.readTree(result.body());
+        JsonNode sys = root.get("system");
+        assertThat(sys.isArray()).isTrue();
+        assertThat(sys).hasSize(1);
+        assertThat(sys.get(0).get("type").asText()).isEqualTo("text");
+        assertThat(sys.get(0).get("text").asText()).isEqualTo("You are a \"coding\" agent — 中文提示词");
+        assertThat(sys.get(0).get("cache_control").get("type").asText()).isEqualTo("ephemeral");
+        assertThat(sys.get(0).get("cache_control").get("ttl").asText()).isEqualTo("1h");
+        assertByteFidelity(body, result);
+    }
+
+    @Test
+    @DisplayName("ADR-0031 D4-b: BREAKPOINTS_1H skips empty string system without rewriting")
+    void breakpoints1hSkipsEmptyStringSystem() {
+        byte[] body = bytes("{\"model\":\"m\",\"system\":\"\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+
+        CacheBreakpointInjector.Result result = injector.inject(PATH, "BREAKPOINTS_1H", body);
+
+        assertThat(result.outcome()).isEqualTo(CacheInjectionOutcome.SKIPPED);
+        assertThat(result.body()).isSameAs(body);
+    }
+
+    @Test
+    @DisplayName("ADR-0031 D4-a: OPENAI_CACHE_KEY injects deterministic opaque prompt_cache_key on OpenAI paths")
+    void openAiCacheKeyInjectsDeterministicOpaqueKey() {
+        UUID tenantId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID keyId = UUID.fromString("22222222-2222-2222-2222-222222222222");
+        byte[] body = bytes("{\"model\":\"gpt-5\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+
+        CacheBreakpointInjector.Result r1 = injector.inject("/v1/chat/completions", "OPENAI_CACHE_KEY", body, tenantId,
+                keyId, "sess-alpha");
+        CacheBreakpointInjector.Result r2 = injector.inject("/v1/responses", "OPENAI_CACHE_KEY", body, tenantId, keyId,
+                "sess-alpha");
+        CacheBreakpointInjector.Result rOtherSession = injector.inject("/v1/chat/completions", "OPENAI_CACHE_KEY", body,
+                tenantId, keyId, "sess-beta");
+
+        assertThat(r1.outcome()).isEqualTo(CacheInjectionOutcome.INJECTED);
+        assertThat(r2.outcome()).isEqualTo(CacheInjectionOutcome.INJECTED);
+        String key1 = objectMapper.readTree(r1.body()).get("prompt_cache_key").asText();
+        String key2 = objectMapper.readTree(r2.body()).get("prompt_cache_key").asText();
+        String keyBeta = objectMapper.readTree(rOtherSession.body()).get("prompt_cache_key").asText();
+        assertThat(key1).startsWith("mqk_").hasSize(36);
+        assertThat(key1).doesNotContain("sess-alpha").doesNotContain(tenantId.toString());
+        assertThat(key1).isEqualTo(key2);
+        assertThat(key1).isNotEqualTo(keyBeta);
+        assertByteFidelity(body, r1);
+        assertByteFidelity(body, r2);
+
+        // Not applicable on /v1/messages or Gemini.
+        assertThat(injector.inject(PATH, "OPENAI_CACHE_KEY", body, tenantId, keyId, "sess-alpha").outcome())
+                .isEqualTo(CacheInjectionOutcome.NOT_APPLICABLE);
+    }
+
+    @Test
+    @DisplayName("ADR-0031 D4-a: caller-supplied prompt_cache_key is preserved untouched")
+    void openAiCacheKeyDoesNotOverwriteCallerKey() {
+        byte[] body = bytes("{\"model\":\"gpt-5\",\"prompt_cache_key\":\"caller-owned-key\",\"messages\":[]}");
+
+        CacheBreakpointInjector.Result result = injector.inject("/v1/chat/completions", "OPENAI_CACHE_KEY", body,
+                UUID.randomUUID(), UUID.randomUUID(), "sess-1");
+
+        assertThat(result.outcome()).isEqualTo(CacheInjectionOutcome.SKIPPED);
+        assertThat(result.body()).isSameAs(body);
+    }
+
+    @Test
+    @DisplayName("ADR-0031 D4: FULL_1H orchestrates both Anthropic 1h and OpenAI prompt_cache_key")
+    void full1hAppliesToBothAnthropicAndOpenAi() {
+        UUID tenantId = UUID.randomUUID();
+        UUID keyId = UUID.randomUUID();
+        byte[] anthropicBody = bytes("{\"model\":\"claude-sonnet-4-5\",\"system\":\"sys prompt\",\"messages\":[]}");
+        byte[] openAiBody = bytes("{\"model\":\"gpt-5\",\"messages\":[]}");
+
+        CacheBreakpointInjector.Result a = injector.inject(PATH, "FULL_1H", anthropicBody, tenantId, keyId, "s1");
+        CacheBreakpointInjector.Result o = injector.inject("/v1/chat/completions", "FULL_1H", openAiBody, tenantId,
+                keyId, "s1");
+        CacheBreakpointInjector.Result g = injector.inject("/v1beta/models/gemini-2.5-pro:generateContent", "FULL_1H",
+                openAiBody, tenantId, keyId, "s1");
+
+        assertThat(a.outcome()).isEqualTo(CacheInjectionOutcome.INJECTED);
+        assertThat(objectMapper.readTree(a.body()).get("system").get(0).get("cache_control").get("ttl").asText())
+                .isEqualTo("1h");
+        assertByteFidelity(anthropicBody, a);
+
+        assertThat(o.outcome()).isEqualTo(CacheInjectionOutcome.INJECTED);
+        assertThat(objectMapper.readTree(o.body()).get("prompt_cache_key").asText()).startsWith("mqk_");
+        assertByteFidelity(openAiBody, o);
+
+        assertThat(g.outcome()).isEqualTo(CacheInjectionOutcome.NOT_APPLICABLE);
+        assertThat(g.body()).isSameAs(openAiBody);
     }
 
     /**

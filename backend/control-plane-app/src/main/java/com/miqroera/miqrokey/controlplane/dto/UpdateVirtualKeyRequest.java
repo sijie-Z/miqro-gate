@@ -20,5 +20,5 @@ import jakarta.validation.constraints.Size;
  * </p>
  */
 public record UpdateVirtualKeyRequest(@NotBlank @Size(max = 200) String name,
-        @Pattern(regexp = "OFF|BREAKPOINTS") String cacheInjectionPolicy) {
+        @Pattern(regexp = "OFF|BREAKPOINTS|BREAKPOINTS_1H|OPENAI_CACHE_KEY|FULL_1H") String cacheInjectionPolicy) {
 }

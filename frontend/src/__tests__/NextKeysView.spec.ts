@@ -333,19 +333,28 @@ describe('NextKeysView', () => {
     expect(sent?.expiresAt).toBe(new Date('2027-03-04T05:06').toISOString());
   });
 
-  it('ADR-0023: renders the per-key cache-injection state', async () => {
+  it('ADR-0023 / ADR-0031 D4: renders the per-key cache-injection state', async () => {
     mockApi.listVirtualKeys.mockResolvedValue([
       key({ id: 'k-on', cacheInjectionPolicy: 'BREAKPOINTS' }),
       key({ id: 'k-off', name: 'off-key', cacheInjectionPolicy: 'OFF' }),
+      key({ id: 'k-1h', name: '1h-key', cacheInjectionPolicy: 'BREAKPOINTS_1H' }),
+      key({ id: 'k-oai', name: 'oai-key', cacheInjectionPolicy: 'OPENAI_CACHE_KEY' }),
+      key({ id: 'k-full', name: 'full-key', cacheInjectionPolicy: 'FULL_1H' }),
     ]);
     const wrapper = mountView();
     await flushPromises();
 
     const cells = wrapper.findAll('[data-testid="key-cache-injection"]');
-    expect(cells.map((cell) => cell.text())).toEqual(['开启', '关闭']);
+    expect(cells.map((cell) => cell.text())).toEqual([
+      '开启',
+      '关闭',
+      'Anthropic 1h',
+      'OpenAI Key',
+      '全协议 1h',
+    ]);
   });
 
-  it('ADR-0023: the create form defaults to OFF and sends BREAKPOINTS when switched on', async () => {
+  it('ADR-0023 / ADR-0031 D4: the create form defaults to OFF and sends selected policy', async () => {
     mockApi.myGrants.mockResolvedValue(grants);
     const wrapper = mountView();
     await flushPromises();
@@ -365,16 +374,16 @@ describe('NextKeysView', () => {
 
     const group = wrapper.find('[data-testid="create-cache-injection"]');
     const radios = group.findAll('input[type="radio"]');
-    expect(radios).toHaveLength(2);
+    expect(radios).toHaveLength(5);
     const offRadio = radios[0]!;
-    const onRadio = radios[1]!;
+    const full1hRadio = radios[4]!;
     expect((offRadio.element as HTMLInputElement).checked).toBe(true);
-    await onRadio.setValue(true);
+    await full1hRadio.setValue(true);
     await wrapper.find('[data-testid="create-submit"]').trigger('click');
     await flushPromises();
 
     const sent = mockApi.createVirtualKey.mock.calls.at(-1)?.[0];
-    expect(sent?.cacheInjectionPolicy).toBe('BREAKPOINTS');
+    expect(sent?.cacheInjectionPolicy).toBe('FULL_1H');
   });
 
   it('#1149: a tagless project is listed and labelled, never printed as the raw missing value', async () => {
