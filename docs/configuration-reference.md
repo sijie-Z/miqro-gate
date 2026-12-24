@@ -151,9 +151,13 @@ miqrokey.crypto.hmac.versions[v2]: /etc/miqrokey/keys/vk-hmac-v2.key
 | `MIQROKEY_GATEWAY_CIRCUIT_BREAKER_SLOW_RATIO` | `80` | 慢调用率阈值（%） |
 | `MIQROKEY_GATEWAY_CONTENT_FILTER_ENABLED` | `false` | 内容过滤 shadow v1 开关（#740，ADR-0027，`miqrokey.gateway.content-filter.enabled`）：**默认关**——关闭时不评估、不注册任何指标、不记日志，热路径行为与引入前逐字节一致。打开后网关**进程内**用本地词表扫描**已缓冲的**请求/输出 body，只观察：每次评估自增 `miqrokey_gateway_content_filter_evaluations_total{direction}`（每次评估都加，「无命中」因此与「没在跑」可区分），类别命中自增 `miqrokey_gateway_content_filter_hits_total{direction,category}`（同类别每次评估最多记 1 次），并记录 `miqrokey_gateway_content_filter_match_seconds{direction}`（匹配耗时；overflow 跳过的评估不记）。命中时一行无正文日志 `content filter shadow: direction=… category=… hits=…`。**零阻断、零改写**：不拒绝/不改写/不截断/不注入任何请求或响应；正文只在网关进程内读取，不落盘、不进留痕、不出网关（ADR-0027 §2 D1–D5）；匹配异常就地吞掉（无正文 debug 行），不影响请求 |
 | `MIQROKEY_GATEWAY_CONTENT_FILTER_VOCABULARY` | 空 | 本地词表（#740，`miqrokey.gateway.content-filter.vocabulary`）：`类别=词1\|词2;类别2=词3`——类别 = metric tag 有界自由串；词 = **大小写不敏感子串**；重复类别以最后一次定义为准。匹配只看每个 body 前 8KiB 解码文本（有界热路径开销，超出部分不参与匹配）；输出侧被缓冲截断（overflow）的整段跳过匹配但仍计评估。畸形条目跳过并在启动时记一行不含条目内容的告警；开启但空词表亦告警。**词与正文绝不进日志或指标** |
+| `MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_ENABLED` | `false` | 两路径自适应流式大正文直通开关（ADR-0031 D5，`miqrokey.gateway.streaming-passthrough.enabled`）：**默认关**——保持 `MIQROKEY_MAX_PROXY_BUFFER_BYTES=256KB` 超限直接返回 `413`。开启后，`<= max-proxy-buffer` 仍走 Path A 全缓冲，`max-proxy-buffer < body <= max-bytes` 走 Path B 零拷贝流式直通上游，自动跳过响应缓存、Single-Flight 与断点注入；首窗未解析出顶层 `model` 时 fail-closed 返回 `400 model_required`（Gemini 从路径提取） |
+| `MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_MAX_BYTES` | `16MB` | Path B 流式直通总请求体上限（`miqrokey.gateway.streaming-passthrough.max-bytes`，超限返回 `413 payload_too_large`） |
+| `MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_PREFIX_BYTES` | `64KB` | Path B 首窗 JSON 顶层扫描字节上限（`miqrokey.gateway.streaming-passthrough.prefix-bytes`，仅扫描 `depth==1` 的 `model`/`stream` 字段） |
 | `MIQROKEY_MAX_CONCURRENT_STREAMS` | `50` | 首版容量目标（**预留：当前版本未实现**——无并发闸与对应 503 语义，#733）；不是用户限流策略 |
 | `MIQROKEY_TRUSTED_PROXY_CIDRS` | 空（compose.prod 默认 `172.28.0.0/24`） | 数据面可信反向代理 CIDR（#605，`miqrokey.trusted-proxy.cidrs`）：仅当连接对端命中名单时才消费 `X-Forwarded-For` 记录调用方 IP（从右往左取第一个非可信地址）；空 = 只记录对端地址，请求头永不采信。compose 部署默认信任编排内网段（portal nginx 反代），control-plane 对等配置见 `MIQROKEY_CONTROL_ADMIN_TRUSTED_PROXIES` |
 | `MIQROKEY_UPSTREAM_ALLOWED_CIDRS` | 空 | SSRF 门控 allowlist（G2.6）：命中这些 CIDR 的目标豁免「非公网地址」与「明文 http」两道拒绝（`127.0.0.0/8, ::1/128` 用于本地自建模型）；空 = 仅接受 https + 公网地址；`userinfo` URL 永不豁免 |
+| `MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED` | `false` | 双轨信任供应商目录总开关（ADR-0032，`miqrokey.catalog.custom-products.enabled`）：默认关闭（fail-closed，`403 CUSTOM_PRODUCTS_DISABLED`）；控制面与网关均须显式置 `true` 后才允许 `SYSTEM_ADMIN` 管理并在 `/v1/models` 放行 `TENANT_CUSTOM` 私有端点（`OFFICIAL_SIGNED` 永久只读） |
 | `MIQROKEY_GATEWAY_CACHE_PROFILER_ENABLED` | `false` | 零正文 4 段 Prompt Cache 击穿诊断开关（ADR-0031 D3，`docs/security.md` §7.1，`miqrokey.gateway.cache-profiler.enabled`）：默认关闭（写入 4 列 `NULL`）；开启后仅在内存计算并持久化 4×8 字节（共 32 字节）不可逆截断 SHA-256 结构指纹（`tools_hash`/`system_hash`/`prefix_hash`/`params_hash`），零明文落盘 |
 | `MIQROKEY_UPSTREAM_FOLLOW_REDIRECTS` | `false` | 重定向跟随硬编码禁用（G2.6：防止 30x 把已通过 SSRF 校验的目标重定向到任意地址）；当前版本不可配置 |
 | `MIQROKEY_CONTROL_PROVIDER_CLIENT_CONNECT_TIMEOUT` | `10s` | 控制面 → 供应商调用的 TCP 连接超时（G3.1，`ProviderClient`） |
@@ -215,6 +219,7 @@ Gateway 使用版本化只读路由快照 + 有界用量写入队列（G2.2/G2.4
 | `MIQROKEY_CACHE_INVALIDATION_NOTIFY_CHANNEL` | `miqrokey_cache_invalidate` | ADR-0031 D7a 跨副本 L1 缓存项目驱逐的 PostgreSQL `LISTEN/NOTIFY` 通道名；控制面按项目失效提交后发布 `<tenantId>:<projectId>`，网关专用监听连接（仅当 persistence 与 cache 均启用时启动）实时驱逐本地 L1 |
 | `MIQROKEY_CACHE_L1_ENABLED` | `true` | L1 内存缓存（总开关开启后生效） |
 | `MIQROKEY_CACHE_L1_TTL` | `300s` | L1 TTL |
+| `MIQROKEY_CACHE_L1_MAX_BYTES` | `64MB` | L1 内存缓存字节权重上限（按响应字节估算，超出按 Caffeine W-TinyLFU 淘汰） |
 | `MIQROKEY_CACHE_L2_ENABLED` | `true` | L2 PostgreSQL 缓存 |
 | `MIQROKEY_CACHE_L2_TTL` | `300s` | L2 TTL |
 
@@ -289,13 +294,15 @@ F15 MCP 访问日志队列（网关数据面）：`miqrokey.gateway.mcp-log.capa
 
 指标标签不得使用用户 ID、完整模型输入、Key、request body 或供应商错误正文等高基数/敏感值。
 
+L1 响应缓存暴露零标签 Micrometer 指标：`miqrokey_gateway_cache_l1_entries`（当前条目数）、`miqrokey_gateway_cache_l1_bytes`（当前字节权重）与 `miqrokey_gateway_cache_l1_evictions`（累计淘汰次数）；关闭时恒为 `0`。
+
 请求前置预检（#553）在拒绝时计数 `miqrokey_gateway_context_limit_rejected_total`（零标签 counter，与 `miqrokey_gateway_requests_total` 同规矩）；命中日志只含 requestId、路径、实测字符数与阈值，不含 body 内容。
 
 上游错误体分类（ADR-0024 选项 B / #770，**只观测**）：网关对**已经缓冲**的上游非 2xx 响应体做**有界**（前 8KB）子串分类，命中即计数 `miqrokey_gateway_upstream_error_class_total{class=…}`——`class` 是**有界枚举**（`SIGNATURE_INVALID` / `THINKING_BLOCK_MISMATCH` / `MISSING_SIGNATURE` / `BUDGET_INVALID` / `UNCLASSIFIED`），符合上一段「标签不得高基数」的规矩；HTTP 状态码只进日志、**不作标签**（上游可能返回任意整数码）。同时打一行 `status=… class=…` 日志。**不重试、不改写请求、不改变响应**——客户端收到的仍是上游原字节；错误体**只读不存**（不进日志正文、不落库、不进事件），被缓冲上限截断的响应体一律记 `UNCLASSIFIED`（不从不完整片段下结论）。该计数是「签名类错误是否为稳定模式」这一判定的证据来源。**升档已于 2026-09-22 拍板**（ADR-0024 转为 Accepted（部分））：实现首期**只允许 thinking / signature 整流**，且须满足该 ADR §0 的八条硬条件（白名单错误模式、仅首字节前、最多 1 次重试、不改 messages 正文、不记正文、计费语义明确、无副作用证明的供应商不整流）；**`budget_tokens` 留二期**。
 
 ## 9. Cache（ADR-0009 / ADR-0031 已启用）
 
-**实现（ADR-0009 放行，ADR-0031 Phase 1B 扩展）**：L1 内存（Caffeine）+ L2 PostgreSQL（`cache_entry` 表）双级缓存，配合 PostgreSQL `LISTEN/NOTIFY`（`MIQROKEY_CACHE_INVALIDATION_NOTIFY_CHANNEL`）实现跨副本 L1 按项目失效。总开关 `MIQROKEY_CACHE_ENABLED` 默认 `false`（生产默认零行为变化）。只有同时满足以下条件才可能命中缓存：
+**实现（ADR-0009 放行，ADR-0031 Phase 1A/1B 扩展）**：L1 内存（Caffeine，按响应字节权重上限 `MIQROKEY_CACHE_L1_MAX_BYTES` 淘汰，键与按项目淘汰均按租户与项目作用域隔离）+ L2 PostgreSQL（`cache_entry` 表）双级缓存，配合 PostgreSQL `LISTEN/NOTIFY`（`MIQROKEY_CACHE_INVALIDATION_NOTIFY_CHANNEL`）实现跨副本 L1 按项目失效。L1 命中直接在 Reactor 事件循环无阻塞内存重放；L1 未命中时的 L2 读取与异步回填运行在独立有界调度器 `cache-io`，与 `credential-decrypt`/SSRF DNS 车道隔离。总开关 `MIQROKEY_CACHE_ENABLED` 默认 `false`（生产默认零行为变化）。只有同时满足以下条件才可能命中缓存：
 
 - `MIQROKEY_CACHE_ENABLED=true` 且 L1/L2 各自开关开启；
 - **标准精确模式（`cache_policy=ENABLED`）**：客户端显式声明 `X-MiQroKey-Cacheable: 1` 且请求不含 `tools`/`tool_choice`、非空 body；

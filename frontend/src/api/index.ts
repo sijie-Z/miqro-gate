@@ -10,8 +10,10 @@
   uploadBytes,
 } from './http';
 import type {
+  CreateCustomProductRequest,
   McpAclMode,
   ModelApprovalStatus,
+  ProviderCatalogCapabilitiesView,
   ProviderProductView,
   UnattributedPolicyView,
   UsageGroupBy,
@@ -621,6 +623,22 @@ export function updateApiConsumerScope(
 
 export function listProviderProducts(): Promise<ProviderProductView[]> {
   return getList<ProviderProductView>('/api/v1/admin/provider-products');
+}
+
+export function getProviderCatalogCapabilities(): Promise<ProviderCatalogCapabilitiesView> {
+  return get<ProviderCatalogCapabilitiesView>('/api/v1/admin/provider-products/capabilities');
+}
+
+export function createCustomProduct(body: CreateCustomProductRequest): Promise<unknown> {
+  return post<unknown>('/api/v1/admin/provider-products/custom', body);
+}
+
+export function disableCustomProduct(productId: string): Promise<unknown> {
+  return post<unknown>(`/api/v1/admin/provider-products/custom/${productId}/disable`);
+}
+
+export function enableCustomProduct(productId: string): Promise<unknown> {
+  return post<unknown>(`/api/v1/admin/provider-products/custom/${productId}/enable`);
 }
 
 export function listSubscriptions(): Promise<SubscriptionView[]> {

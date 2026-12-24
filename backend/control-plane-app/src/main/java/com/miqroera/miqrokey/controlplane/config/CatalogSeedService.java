@@ -145,13 +145,15 @@ public class CatalogSeedService implements ApplicationRunner {
                 INSERT INTO provider_products
                     (id, provider_id, product_code, display_name, billing_mode, credential_topology,
                      quota_topology, supported_wire_protocols, base_url_templates, auth_scheme,
-                     model_catalog_strategy, implementation_status, balance_authority, version,
-                     created_at, updated_at)
+                     model_catalog_strategy, implementation_status, balance_authority,
+                     trust_tier, tenant_id, status, version, created_at, updated_at)
                 VALUES (:id, :providerId, :code, :displayName, 'PAYG', 'SINGLE_SHARED', 'NONE',
                         :protocols::jsonb, :baseUrlTemplates::jsonb, :authScheme::jsonb,
-                        :modelCatalogStrategy, :implementationStatus, 'UNAVAILABLE', 0, now(), now())
+                        :modelCatalogStrategy, :implementationStatus, 'UNAVAILABLE',
+                        'OFFICIAL_SIGNED', NULL, 'ACTIVE', 0, now(), now())
                 ON CONFLICT (provider_id, product_code)
                     DO UPDATE SET implementation_status = EXCLUDED.implementation_status
+                    WHERE provider_products.trust_tier = 'OFFICIAL_SIGNED'
                 """,
                 new MapSqlParameterSource("id",
                         UUID.nameUUIDFromBytes(("product:" + code).getBytes(StandardCharsets.UTF_8)))

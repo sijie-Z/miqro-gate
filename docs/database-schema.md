@@ -85,8 +85,9 @@ V1 migration 可以创建首批核心表；后续 Goal 只能追加 migration。
 - `implementation_status`: DRAFT/DOCUMENTED/IMPLEMENTED/VERIFIED/DEGRADED/DISABLED
 - `catalog_version`, `version`
 - **官方探测结果（V43，#346，I4）**：`model_catalog_probe_status varchar(16)`（`SUCCEEDED|FAILED`）、`model_catalog_probe_error varchar(500)`、`model_catalog_model_count integer`、`model_catalog_probed_at timestamptz`。**四列全部可空**。管理端 probe 端点（抓官方 `/models`）把**最后一次**结果记在产品行上——失败探测因此紧挨着"上次成功目录"可见；`model_catalog` 行本身**仍只写成功**，失败探测永不触碰它们。
+- **双轨信任目录（V89，ADR-0032）**：`trust_tier varchar(32) NOT NULL DEFAULT 'OFFICIAL_SIGNED'`（`OFFICIAL_SIGNED | TENANT_CUSTOM`）、`tenant_id uuid REFERENCES tenants(id)`（`OFFICIAL_SIGNED` 必为 `NULL`，`TENANT_CUSTOM` 必非空）、`status varchar(32) NOT NULL DEFAULT 'ACTIVE'`（`ACTIVE | DISABLED`）。`CHECK` 约束强制 `TENANT_CUSTOM` 的 `product_code` 以 `custom:` 开头；`CatalogSeedService` 仅管理 `trust_tier = 'OFFICIAL_SIGNED'` 行，永不覆盖自定义条目。
 
-唯一 `(provider_id, product_code)`。JSONB 由版本化 JSON Schema 校验后入库。
+唯一 `(provider_id, product_code)`（自定义产品归入每租户独立 `custom-<tenantId>` 供应商 slug 下，互不冲突）。JSONB 由版本化 JSON Schema 校验后入库。
 
 ### `catalog_releases`
 

@@ -15,6 +15,11 @@ spring:
     enabled: false
 
 miqrokey:
+  # 双轨信任供应商目录（ADR-0032）：默认关闭；只有显式置 true 时，网关
+  # /v1/models 才放行属于当前租户且 ACTIVE 的 TENANT_CUSTOM 产品。
+  catalog:
+    custom-products:
+      enabled: ${MIQROKEY_CATALOG_CUSTOM_PRODUCTS_ENABLED:false}
   crypto:
     # Key encryption + virtual key HMAC. Required when persistence is enabled.
     enabled: ${MIQROKEY_CRYPTO_ENABLED:true}
@@ -102,6 +107,14 @@ miqrokey:
     content-filter:
       enabled: ${MIQROKEY_GATEWAY_CONTENT_FILTER_ENABLED:false}
       vocabulary: ${MIQROKEY_GATEWAY_CONTENT_FILTER_VOCABULARY:}
+    # ADR-0031 D5 两路径自适应流式大正文通路（默认关）：关闭时保持 max-proxy-buffer=256KB
+    # 超限直接返回 413。开启后，> max-proxy-buffer 且 <= max-bytes 的请求走 Path B 零拷贝
+    # 流式直通上游，自动跳过响应缓存、Single-Flight 与断点注入；首窗未解析出 model 时
+    # fail-closed 返回 400。
+    streaming-passthrough:
+      enabled: ${MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_ENABLED:false}
+      max-bytes: ${MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_MAX_BYTES:16MB}
+      prefix-bytes: ${MIQROKEY_GATEWAY_STREAMING_PASSTHROUGH_PREFIX_BYTES:64KB}
 
   cache:
     # Response cache (L1 Caffeine + L2 PostgreSQL): DISABLED by default.
@@ -111,6 +124,7 @@ miqrokey:
     l1:
       enabled: ${MIQROKEY_CACHE_L1_ENABLED:true}
       ttl: ${MIQROKEY_CACHE_L1_TTL:300s}
+      max-bytes: ${MIQROKEY_CACHE_L1_MAX_BYTES:64MB}
     l2:
       enabled: ${MIQROKEY_CACHE_L2_ENABLED:true}
       ttl: ${MIQROKEY_CACHE_L2_TTL:300s}

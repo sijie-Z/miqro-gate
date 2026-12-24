@@ -41,6 +41,27 @@ const credentials = ref<CredentialView[]>([]);
 const grants = ref<Grant[]>([]);
 const catalogModels = ref<ModelCatalogRow[]>([]);
 
+// ADR-0032: Track 2 (TENANT_CUSTOM) capability & dialog state (default OFF).
+const customProductsEnabled = ref(false);
+const allowedCustomProtocols = ref<string[]>([
+  'ANTHROPIC_MESSAGES',
+  'OPENAI_CHAT_COMPLETIONS',
+  'OPENAI_RESPONSES',
+  'OPENAI_COMPATIBLE',
+  'GEMINI_GENERATE_CONTENT',
+]);
+const customDialogVisible = ref(false);
+const customSaving = ref(false);
+const customError = ref('');
+const customForm = ref({
+  productCode: 'custom:',
+  displayName: '',
+  baseUrl: '',
+  protocols: ['OPENAI_COMPATIBLE'] as string[],
+  authSchemeType: 'bearer' as 'bearer' | 'header',
+  authHeaderName: 'x-api-key',
+});
+
 // UiTable slot rows arrive as loose Records; the catalogue list always returns
 // complete product rows, so cast back to the handwritten view type (which is
 // deliberately kept in @/types/api, not migrated to the generated hub).
@@ -402,25 +423,110 @@ function grantCountOf(productId: string): number {
   return grantCountByProduct.value.get(productId) ?? 0;
 }
 
+function openCustomDialog() {
+  customError.value = '';
+  customForm.value = {
+    productCode: 'custom:',
+    displayName: '',
+    baseUrl: '',
+    protocols: allowedCustomProtocols.value.includes('OPENAI_COMPATIBLE')
+      ? ['OPENAI_COMPATIBLE']
+      : allowedCustomProtocols.value.slice(0, 1),
+    authSchemeType: 'bearer',
+    authHeaderName: 'x-api-key',
+  };
+  customDialogVisible.value = true;
+}
+
+function toggleCustomProtocol(protocol: string) {
+  const idx = customForm.value.protocols.indexOf(protocol);
+  if (idx >= 0) {
+    customForm.value.protocols.splice(idx, 1);
+  } else {
+    customForm.value.protocols.push(protocol);
+  }
+}
+
+async function submitCustomProduct() {
+  customError.value = '';
+  const code = customForm.value.productCode.trim();
+  const displayName = customForm.value.displayName.trim();
+  const baseUrl = customForm.value.baseUrl.trim();
+  if (!code.startsWith('custom:') || code.length < 8) {
+    customError.value = '产品编码必须以 custom: 开头。';
+    return;
+  }
+  if (!displayName || !baseUrl) {
+    customError.value = '请填写显示名称和上游 Base URL。';
+    return;
+  }
+  if (!customForm.value.protocols.length) {
+    customError.value = '至少选择一个支持的原生协议。';
+    return;
+  }
+  customSaving.value = true;
+  try {
+    await api.createCustomProduct({
+      productCode: code,
+      displayName,
+      baseUrl,
+      supportedWireProtocols: [...customForm.value.protocols],
+      authSchemeType: customForm.value.authSchemeType,
+      authHeaderName:
+        customForm.value.authSchemeType === 'header'
+          ? customForm.value.authHeaderName.trim()
+          : undefined,
+    });
+    customDialogVisible.value = false;
+    toast.success('自定义端点已创建');
+    await load();
+  } catch (error) {
+    customError.value = error instanceof ApiError ? error.message : '创建自定义端点失败。';
+  } finally {
+    customSaving.value = false;
+  }
+}
+
+async function toggleCustomStatus(product: ProviderProductView) {
+  try {
+    if (product.status === 'DISABLED') {
+      await api.enableCustomProduct(product.id);
+      toast.success('自定义端点已启用');
+    } else {
+      await api.disableCustomProduct(product.id);
+      toast.success('自定义端点已停用');
+    }
+    await load();
+  } catch (error) {
+    toast.error(error instanceof ApiError ? error.message : '操作失败，请稍后重试。');
+  }
+}
+
 async function load() {
   loading.value = true;
   try {
     // 产品目录是主数据（失败必须可见）；订阅/凭证/授权/模型目录是依赖与目录
     // 元数据，任一失败降级为空（计数显示 0 / 未探测），不阻塞列表（#657）。
-    const [productList, subscriptionList, credentialList, grantList, modelList] = await Promise.all(
-      [
+    const [productList, subscriptionList, credentialList, grantList, modelList, caps] =
+      await Promise.all([
         api.listProviderProducts(),
         api.listSubscriptions().catch(() => []),
         api.listCredentials().catch(() => []),
         api.listGrants().catch(() => []),
         api.adminListModels().catch(() => []),
-      ],
-    );
+        api
+          .getProviderCatalogCapabilities()
+          .catch(() => ({ customProductsEnabled: false, allowedProtocols: [] })),
+      ]);
     products.value = productList;
     subscriptions.value = subscriptionList;
     credentials.value = credentialList;
     grants.value = grantList;
     catalogModels.value = modelList;
+    customProductsEnabled.value = caps.customProductsEnabled;
+    if (caps.allowedProtocols.length) {
+      allowedCustomProtocols.value = caps.allowedProtocols;
+    }
   } catch (error) {
     if (error instanceof ApiError) {
       loadError.value = error.message;
@@ -469,6 +575,14 @@ onMounted(load);
         <span class="ui-panel-sub"
           >共 {{ countWhenLoaded(loadError, products.length) }} 个产品实例</span
         >
+        <UiButton
+          v-if="customProductsEnabled"
+          variant="primary"
+          size="sm"
+          data-testid="custom-product-create-open"
+          @click="openCustomDialog"
+          >新增自定义端点</UiButton
+        >
       </div>
       <UiTable
         :columns="columns"
@@ -492,7 +606,21 @@ onMounted(load);
           </span>
         </template>
         <template #product="{ row }">
-          <div class="next-providers__name">{{ productOf(row).displayName }}</div>
+          <div class="next-providers__name">
+            {{ productOf(row).displayName }}
+            <UiStatusBadge
+              v-if="productOf(row).trustTier === 'TENANT_CUSTOM'"
+              tone="warning"
+              label="CUSTOM · 未签名"
+              data-testid="product-custom-badge"
+            />
+            <UiStatusBadge
+              v-if="productOf(row).status === 'DISABLED'"
+              tone="neutral"
+              label="已停用"
+              data-testid="product-disabled-badge"
+            />
+          </div>
           <div class="ui-mono next-providers__code">{{ productOf(row).productCode }}</div>
         </template>
         <template #protocols="{ row }">
@@ -548,6 +676,14 @@ onMounted(load);
               data-testid="product-models-open"
               @click="openModels(productOf(row))"
               >模型目录</UiButton
+            >
+            <UiButton
+              v-if="customProductsEnabled && productOf(row).trustTier === 'TENANT_CUSTOM'"
+              variant="link"
+              size="sm"
+              data-testid="custom-product-toggle-status"
+              @click="toggleCustomStatus(productOf(row))"
+              >{{ productOf(row).status === 'DISABLED' ? '启用' : '停用' }}</UiButton
             >
             <a
               class="ui-link-action"
@@ -747,6 +883,87 @@ onMounted(load);
         >
       </template>
     </UiDialog>
+
+    <UiDialog
+      v-model:open="customDialogVisible"
+      title="新增自定义上游端点（TENANT_CUSTOM）"
+      width="560px"
+      data-testid="custom-product-dialog"
+    >
+      <div class="ui-alert ui-alert--warning">
+        自定义端点不受离线 Ed25519 官方签名目录担保；地址受 SSRF 守卫校验（默认仅允许公网
+        HTTPS，内网需运维显式配置 MIQROKEY_UPSTREAM_ALLOWED_CIDRS），变更将写入不可抵赖审计日志。
+      </div>
+      <div v-if="customError" class="ui-alert ui-alert--error" data-testid="custom-product-error">
+        {{ customError }}
+      </div>
+      <UiInput
+        v-model="customForm.productCode"
+        label="产品编码（须以 custom: 开头）"
+        placeholder="custom:vllm-internal"
+        data-testid="custom-product-code"
+      />
+      <UiInput
+        v-model="customForm.displayName"
+        label="显示名称"
+        placeholder="内部 vLLM 集群"
+        data-testid="custom-product-name"
+      />
+      <UiInput
+        v-model="customForm.baseUrl"
+        label="上游 Base URL"
+        placeholder="https://inference.internal.example"
+        data-testid="custom-product-url"
+      />
+      <div class="next-providers__field">
+        <div class="next-providers__field-label">支持的原生协议（不做跨协议转换）</div>
+        <div class="next-providers__protocols">
+          <label
+            v-for="proto in allowedCustomProtocols"
+            :key="proto"
+            class="next-providers__proto-opt"
+          >
+            <input
+              type="checkbox"
+              :checked="customForm.protocols.includes(proto)"
+              :data-testid="`custom-proto-${proto}`"
+              @change="toggleCustomProtocol(proto)"
+            />
+            <span class="ui-mono">{{ proto }}</span>
+          </label>
+        </div>
+      </div>
+      <div class="next-providers__field">
+        <div class="next-providers__field-label">上游鉴权方式</div>
+        <div class="next-providers__protocols">
+          <label class="next-providers__proto-opt">
+            <input v-model="customForm.authSchemeType" type="radio" value="bearer" />
+            <span>Bearer Token</span>
+          </label>
+          <label class="next-providers__proto-opt">
+            <input v-model="customForm.authSchemeType" type="radio" value="header" />
+            <span>指定请求头</span>
+          </label>
+        </div>
+      </div>
+      <UiInput
+        v-if="customForm.authSchemeType === 'header'"
+        v-model="customForm.authHeaderName"
+        label="请求头名称"
+        placeholder="x-api-key"
+        data-testid="custom-product-header"
+      />
+      <template #footer>
+        <UiButton variant="secondary" @click="customDialogVisible = false">取消</UiButton>
+        <UiButton
+          variant="primary"
+          :loading="customSaving"
+          data-testid="custom-product-submit"
+          @click="submitCustomProduct"
+          >创建自定义端点</UiButton
+        >
+      </template>
+    </UiDialog>
   </div>
 </template>
 
@@ -874,5 +1091,28 @@ onMounted(load);
   word-break: break-word;
   max-height: 240px;
   overflow: auto;
+}
+
+.next-providers__field {
+  margin-top: var(--ui-space-3);
+}
+
+.next-providers__field-label {
+  font-size: var(--ui-font-size-sm);
+  color: var(--ui-foreground-muted);
+  margin-bottom: var(--ui-space-1);
+}
+
+.next-providers__protocols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2) var(--ui-space-4);
+}
+
+.next-providers__proto-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  font-size: var(--ui-font-size-sm);
 }
 </style>

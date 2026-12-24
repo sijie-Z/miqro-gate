@@ -135,8 +135,9 @@ class CryptoReencryptionIntegrationTest {
     @BeforeEach
     void setUp() throws Exception {
         for (String table : List.of("mcp_tool_revisions", "mcp_tools", "mcp_route_rule", "mcp_services",
-                "webhook_endpoints", "upstream_credential_versions", "upstream_credentials", "upstream_subscriptions",
-                "provider_products", "providers", "admin_audit_events", "user_sessions", "users")) {
+                "webhook_endpoints", "upstream_credential_versions", "upstream_credentials", "plan_seats",
+                "upstream_subscriptions", "provider_products", "providers", "admin_audit_events", "user_sessions",
+                "users")) {
             try {
                 jdbc.update("DELETE FROM " + table, new MapSqlParameterSource());
             } catch (Exception ignored) {
