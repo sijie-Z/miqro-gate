@@ -163,6 +163,12 @@ const router = createRouter({
           meta: adminMeta('缓存收益'),
         },
         {
+          path: 'admin/cache-bust',
+          name: 'admin-cache-bust',
+          component: () => import('@/views/next/NextAdminCacheBustView.vue'),
+          meta: adminMeta('缓存诊断'),
+        },
+        {
           path: 'admin-usage',
           name: 'admin-usage',
           component: () => import('@/views/next/NextAdminUsageView.vue'),

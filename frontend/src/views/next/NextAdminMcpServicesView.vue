@@ -388,6 +388,23 @@ function blankToolRetryForm() {
 
 const toolRetryForm = ref(blankToolRetryForm());
 
+// Tool-level opt-in read-only cache policy (ADR-0031 D6)
+const toolCacheTool = ref<McpToolView | null>(null);
+const toolCacheVisible = ref(false);
+const toolCacheLoading = ref(false);
+const toolCacheSaving = ref(false);
+const toolCacheError = ref('');
+const toolCacheLoaded = ref(false);
+
+function blankToolCacheForm() {
+  return {
+    cacheableReadOnly: false,
+    cacheTtlSeconds: '60',
+  };
+}
+
+const toolCacheForm = ref(blankToolCacheForm());
+
 // F16 edit-and-publish dialog
 const editTool = ref<McpToolView | null>(null);
 const editVisible = ref(false);
@@ -761,6 +778,74 @@ async function saveToolRetry() {
     toolRetryError.value = errorText(error, '保存失败，请稍后重试。');
   } finally {
     toolRetrySaving.value = false;
+  }
+}
+
+let toolCacheRequestSeq = 0;
+
+async function openToolCache(tool: McpToolView) {
+  if (!toolsService.value) {
+    return;
+  }
+  toolCacheTool.value = tool;
+  toolCacheVisible.value = true;
+  toolCacheLoading.value = true;
+  toolCacheError.value = '';
+  toolCacheLoaded.value = false;
+  toolCacheForm.value = blankToolCacheForm();
+  const seq = ++toolCacheRequestSeq;
+  try {
+    const policy = await api.getMcpToolCachePolicy(toolsService.value.id!, tool.id!);
+    if (seq !== toolCacheRequestSeq) {
+      return;
+    }
+    const ttl = policy.cacheTtlSeconds && policy.cacheTtlSeconds > 0 ? policy.cacheTtlSeconds : 60;
+    toolCacheForm.value = {
+      cacheableReadOnly: Boolean(policy.cacheableReadOnly),
+      cacheTtlSeconds: String(ttl),
+    };
+    toolCacheLoaded.value = true;
+  } catch (error) {
+    if (seq !== toolCacheRequestSeq) {
+      return;
+    }
+    toolCacheError.value = errorText(error, '加载工具缓存策略失败。');
+  } finally {
+    if (seq === toolCacheRequestSeq) {
+      toolCacheLoading.value = false;
+    }
+  }
+}
+
+async function saveToolCache() {
+  // Never save unless the current tool's policy was loaded (#1386 guard).
+  if (!toolsService.value || !toolCacheTool.value || !toolCacheLoaded.value) {
+    return;
+  }
+  const enabled = toolCacheForm.value.cacheableReadOnly;
+  let ttl = 0;
+  if (enabled) {
+    const raw = toolCacheForm.value.cacheTtlSeconds.trim();
+    const parsed = Number(raw);
+    if (!raw || !Number.isInteger(parsed) || parsed < 1 || parsed > 3600) {
+      toolCacheError.value = '缓存 TTL 必须为 1 到 3600 之间的整数秒。';
+      return;
+    }
+    ttl = parsed;
+  }
+  toolCacheSaving.value = true;
+  toolCacheError.value = '';
+  try {
+    await api.putMcpToolCachePolicy(toolsService.value.id!, toolCacheTool.value.id!, {
+      cacheableReadOnly: enabled,
+      cacheTtlSeconds: ttl,
+    });
+    toast.success('工具缓存策略已保存');
+    toolCacheVisible.value = false;
+  } catch (error) {
+    toolCacheError.value = errorText(error, '保存失败，请稍后重试。');
+  } finally {
+    toolCacheSaving.value = false;
   }
 }
 
@@ -2016,6 +2101,13 @@ async function saveResilience() {
             <UiButton
               variant="ghost"
               size="sm"
+              data-testid="mcp-tool-cache-open"
+              @click="openToolCache(tool as McpToolView)"
+              >缓存</UiButton
+            >
+            <UiButton
+              variant="ghost"
+              size="sm"
               data-testid="mcp-tool-edit-open"
               @click="openEditTool(tool as McpToolView)"
               >编辑</UiButton
@@ -2290,6 +2382,61 @@ async function saveResilience() {
           :disabled="!toolRetryLoaded"
           data-testid="mcp-tool-retry-save"
           @click="saveToolRetry"
+        >
+          保存
+        </UiButton>
+      </template>
+    </UiDialog>
+
+    <!-- Tool-level read-only cache policy (ADR-0031 D6) -->
+    <UiDialog
+      :open="toolCacheVisible"
+      :title="toolCacheTool ? `缓存策略 · ${toolCacheTool.toolName}` : '缓存策略'"
+      width="560px"
+      data-testid="mcp-tool-cache-dialog"
+      @update:open="toolCacheVisible = false"
+    >
+      <div
+        v-if="toolCacheError"
+        class="ui-alert ui-alert--error"
+        data-testid="mcp-tool-cache-error"
+      >
+        {{ toolCacheError }}
+      </div>
+      <div v-if="toolCacheLoading" class="next-mcp__tools-loading">
+        <div v-for="n in 2" :key="n" class="ui-skeleton">&nbsp;</div>
+      </div>
+      <template v-else-if="toolCacheLoaded">
+        <p class="next-mcp__routes-note">
+          仅在管理员显式确认该工具无写副作用、且部署开启 MIQROKEY_GATEWAY_MCP_CACHE_ENABLED=true
+          时生效；响应仅驻留网关内存，不落库不记正文。
+        </p>
+        <div class="next-mcp__dialog-form">
+          <UiCheckbox
+            v-model="toolCacheForm.cacheableReadOnly"
+            data-testid="mcp-tool-cache-enabled"
+          >
+            已确认该工具严格只读且幂等（允许网关缓存）
+          </UiCheckbox>
+          <template v-if="toolCacheForm.cacheableReadOnly">
+            <div class="next-mcp__row">
+              <UiInput
+                v-model="toolCacheForm.cacheTtlSeconds"
+                label="缓存 TTL（秒，1–3600）"
+                data-testid="mcp-tool-cache-ttl"
+              />
+            </div>
+          </template>
+        </div>
+      </template>
+      <template #footer>
+        <UiButton variant="ghost" @click="toolCacheVisible = false">取消</UiButton>
+        <UiButton
+          variant="primary"
+          :loading="toolCacheSaving"
+          :disabled="!toolCacheLoaded"
+          data-testid="mcp-tool-cache-save"
+          @click="saveToolCache"
         >
           保存
         </UiButton>
