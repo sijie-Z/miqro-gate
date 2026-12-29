@@ -26,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * invalidation evicts only that project's keys rather than wiping the whole L1.
  * </p>
  */
-public final class CaffeineCacheProvider implements GatewayResponseCache {
+public final class CaffeineCacheProvider implements GatewayResponseCache, AutoCloseable {
 
     public static final long DEFAULT_MAX_WEIGHT_BYTES = 64L * 1024L * 1024L;
 
@@ -120,6 +120,13 @@ public final class CaffeineCacheProvider implements GatewayResponseCache {
     @Override
     public long l1EvictionCount() {
         return cache.stats().evictionCount();
+    }
+
+    @Override
+    public void close() throws Exception {
+        if (delegate instanceof AutoCloseable closeable) {
+            closeable.close();
+        }
     }
 
     void cleanUp() {

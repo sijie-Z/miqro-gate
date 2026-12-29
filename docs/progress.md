@@ -1,5 +1,11 @@
 # 开发进度
 
+## 会话交接点 2026-12-29（ADR-0031 D7b：可选 Redis / Valkey L2 缓存 SPI，ADR-0031 全项收官）
+
+- **形态**：实现轮（ADR-0031 D7b，分支 `feat/adr-0031-d7b-redis-l2-spi`，基于 `develop 86cc6ab9`）。
+- **范围**：① `cache-spi` 引入 Spring Boot BOM 管理的 `io.lettuce:lettuce-core`（Apache-2.0），新增 `RedisCacheProvider`（长度前缀二进制安全封包 `[4B metaLen][metaJson][rawBody]`，支持 SSE/UTF-8/headers/TokenBucket 零 Base64 膨胀逐字节回放、租户隔离、项目级索引集失效、瞬时故障失败开放与 `AutoCloseable` 优雅释放）。② `CacheConfig` 新增 `miqrokey.cache.l2.provider=postgres|redis`（默认 `postgres`，单机零中间件行为不变，仅 `provider=redis` 时建立连接；缺 URI 或非法值启动即 fail-fast）；`CaffeineCacheProvider` 实现 `AutoCloseable` 透传关闭底层 L2；`CacheInvalidationConfig` 在 `provider=redis` 时于 PG `NOTIFY` 同步驱逐本地 L1 与 Redis L2 项目键（保持 `control-plane-app` 零 Redis 依赖）。③ `application.yml` 与 `docs/configuration-reference.md` 同步。无 DB 迁移、无 OpenAPI 变更。
+- **验证**：`RedisCacheProviderTest`、`CaffeineCacheProviderTest`、`GatewayNoBlockingTest`、`AgentCacheAndCoalescerContractTest` 全绿；Maven enforcer（`DependencyConvergence`）、CycloneDX 许可门禁、Trivy `0.58.2 fs`、`spotless:check`、`check-secrets.sh` 全绿。
+
 ## 会话交接点 2026-12-24（ADR-0031 D4：跨供应商 Prompt Cache 编排 — Anthropic 1h/字符串 system 与 OpenAI `prompt_cache_key`）
 
 - **形态**：实现轮（ADR-0031 D4，分支 `feat/adr-0031-d4-prompt-cache-orchestration`，基于 `develop 0c7e9600`）。
