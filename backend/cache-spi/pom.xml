@@ -27,6 +27,12 @@
             <artifactId>domain</artifactId>
         </dependency>
 
+        <!-- Optional Redis / Valkey L2 cache client (ADR-0031 D7b; only connected when miqrokey.cache.l2.provider=redis) -->
+        <dependency>
+            <groupId>io.lettuce</groupId>
+            <artifactId>lettuce-core</artifactId>
+        </dependency>
+
         <!-- Spring Boot JDBC starter: autoconfigure, context, spring-jdbc, HikariCP (L2 provider; DataSource supplied by gateway-app) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

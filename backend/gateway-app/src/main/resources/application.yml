@@ -136,6 +136,12 @@ miqrokey:
     l2:
       enabled: ${MIQROKEY_CACHE_L2_ENABLED:true}
       ttl: ${MIQROKEY_CACHE_L2_TTL:300s}
+      # L2 provider: postgres (default, zero external middleware) or redis (ADR-0031 D7b, Redis/Valkey)
+      provider: ${MIQROKEY_CACHE_L2_PROVIDER:postgres}
+      redis:
+        uri: ${MIQROKEY_CACHE_L2_REDIS_URI:}
+        key-prefix: ${MIQROKEY_CACHE_L2_REDIS_KEY_PREFIX:miqrokey:cache}
+        command-timeout: ${MIQROKEY_CACHE_L2_REDIS_COMMAND_TIMEOUT:2s}
 
 # Actuator health and metrics (no sensitive data exposed)
 management:

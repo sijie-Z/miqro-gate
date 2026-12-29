@@ -224,8 +224,12 @@ Gateway 使用版本化只读路由快照 + 有界用量写入队列（G2.2/G2.4
 | `MIQROKEY_CACHE_L1_ENABLED` | `true` | L1 内存缓存（总开关开启后生效） |
 | `MIQROKEY_CACHE_L1_TTL` | `300s` | L1 TTL |
 | `MIQROKEY_CACHE_L1_MAX_BYTES` | `64MB` | L1 内存缓存字节权重上限（按响应字节估算，超出按 Caffeine W-TinyLFU 淘汰） |
-| `MIQROKEY_CACHE_L2_ENABLED` | `true` | L2 PostgreSQL 缓存 |
+| `MIQROKEY_CACHE_L2_ENABLED` | `true` | L2 分布式缓存开关（默认 `postgres` 后端） |
 | `MIQROKEY_CACHE_L2_TTL` | `300s` | L2 TTL |
+| `MIQROKEY_CACHE_L2_PROVIDER` | `postgres` | ADR-0031 D7b L2 缓存后端：`postgres`（默认，单机零外部中间件）或 `redis`（企业集群可选 Redis / Valkey；仅在 `MIQROKEY_CACHE_ENABLED=true` 且 `MIQROKEY_CACHE_L2_ENABLED=true` 时生效） |
+| `MIQROKEY_CACHE_L2_REDIS_URI` | `""` | 当 `MIQROKEY_CACHE_L2_PROVIDER=redis` 时必填的 Redis / Valkey 连接串（支持 `redis://` 与 `rediss://` TLS） |
+| `MIQROKEY_CACHE_L2_REDIS_KEY_PREFIX` | `miqrokey:cache` | Redis L2 键前缀（条目键 `<prefix>:e:<tenantId>:<hex>`，项目索引集 `<prefix>:p:<tenantId>:<projectId>`） |
+| `MIQROKEY_CACHE_L2_REDIS_COMMAND_TIMEOUT` | `2s` | Redis L2 单命令超时（失败开放，不阻断上游转发） |
 
 队列达到高水位必须告警；队列满不能静默丢弃——写失败保留在队列并重试，幂等键防止双计。
 
