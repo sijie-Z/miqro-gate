@@ -54,11 +54,6 @@ public class CacheConfig {
         public record L2(@DefaultValue("true") boolean enabled, @DefaultValue("300s") Duration ttl,
                 @DefaultValue("postgres") String provider, Redis redis) {
 
-            /** Backwards-compatible constructor for pre-D7b callers and tests. */
-            public L2(boolean enabled, Duration ttl) {
-                this(enabled, ttl, L2_PROVIDER_POSTGRES, Redis.defaults());
-            }
-
             public L2 {
                 ttl = ttl != null ? ttl : Duration.ofSeconds(300);
                 provider = (provider == null || provider.isBlank())
