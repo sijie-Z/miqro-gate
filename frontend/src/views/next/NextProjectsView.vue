@@ -86,7 +86,7 @@ const columns = [
   { key: 'grants', title: '授权', width: '80px', align: 'right' as const },
   { key: 'members', title: '成员', width: '80px', align: 'right' as const },
   { key: 'status', title: '状态', width: '110px' },
-  { key: 'actions', title: '操作', width: '100px', align: 'center' as const },
+  { key: 'actions', title: '操作', width: '160px', align: 'center' as const },
 ];
 
 const memberColumns = [
@@ -355,6 +355,29 @@ async function saveEdit() {
   }
 }
 
+// ADR-0031 D7a/D7b: expire active L2 cache entries and broadcast L1/Redis eviction.
+function requestInvalidateCache(project: Project) {
+  if (!project.id) return;
+  confirmState.value = {
+    title: '清理项目缓存',
+    body: `将立即使项目「${project.name!}」在 L2 中未过期的响应缓存条目失效（保留历史 ROI 统计），并通过跨副本通知驱逐网关 L1 内存缓存。`,
+    confirmLabel: '确认清理',
+    tone: 'primary',
+    run: async () => {
+      try {
+        const res = await api.invalidateProjectCache(project.id!);
+        toast.success(`已清理项目缓存（失效 ${res.expiredEntries ?? 0} 条）`);
+      } catch (error) {
+        if (error instanceof ApiError) {
+          toast.error(`${error.message}（requestId: ${error.requestId ?? '-'}）`);
+        } else {
+          toast.error('清理缓存失败，请稍后重试。');
+        }
+      }
+    },
+  };
+}
+
 function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -493,6 +516,14 @@ onMounted(load);
             @click="openEdit(row as Project)"
           >
             编辑
+          </UiButton>
+          <UiButton
+            variant="link"
+            size="sm"
+            data-testid="project-cache-invalidate"
+            @click="requestInvalidateCache(row as Project)"
+          >
+            清缓存
           </UiButton>
         </template>
       </UiTable>

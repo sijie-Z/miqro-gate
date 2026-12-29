@@ -50,6 +50,8 @@ const ACTION_LABELS: Record<string, string> = {
   LOGOUT_OTHERS: '退出其他会话',
   REGISTER: '注册',
   VIRTUAL_KEY_CACHE_INJECTION_CHANGE: '虚拟密钥缓存注入变更',
+  PROJECT_CACHE_INVALIDATE: '清理项目缓存',
+  MCP_TOOL_CACHE_UPDATE: '更新 MCP 工具缓存策略',
 };
 
 /** Action codes are NOUN_VERB (VIRTUAL_KEY_CREATE); both halves map to Chinese. */
@@ -64,6 +66,7 @@ const ACTION_NOUNS: Record<string, string> = {
   CONSUMER: 'API 消费者',
   CONSUMER_SCOPE: '消费者范围',
   CREDENTIAL: '凭证',
+  CUSTOM_PRODUCT: '自定义供应商产品',
   DELETION: '删除任务',
   EXPORT_TASK: '导出任务',
   GRANT: '授权',
@@ -122,6 +125,7 @@ const ACTION_VERBS: Record<string, string> = {
   EXPORT: '导出',
   FAILED: '失败',
   IMPORT: '导入',
+  INVALIDATE: '清理',
   REJECT: '驳回',
   REMOVE: '移除',
   RENAME: '重命名',
@@ -153,11 +157,15 @@ export function actionLabel(action?: string): string {
 
 /** Known change-summary keys → Chinese labels for the 摘要 column. */
 const SUMMARY_KEY_LABELS: Record<string, string> = {
+  baseUrl: '上游地址',
   cache: '缓存',
   cachePolicy: '缓存策略',
   cacheInjectionPolicy: '缓存注入策略',
+  cacheableReadOnly: '只读缓存',
+  cacheTtlSeconds: '缓存 TTL(秒)',
   code: '编码',
   displayName: '显示名',
+  expiredEntries: '失效条目',
   format: '格式',
   from: '开始',
   keyName: '密钥',
@@ -173,6 +181,7 @@ const SUMMARY_KEY_LABELS: Record<string, string> = {
   status: '状态',
   subscriptionId: '订阅 ID',
   to: '结束',
+  trustTier: '信任层级',
   userId: '用户 ID',
   username: '用户名',
 };

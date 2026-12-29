@@ -124,6 +124,7 @@ const costNav: NavItem[] = [
   { name: 'cost', label: '成本报表', icon: MoneyIcon },
   { name: 'reconciliations', label: '账单对账', icon: FilePasteIcon },
   { name: 'roi', label: '缓存收益', icon: ChartBarIcon },
+  { name: 'admin-cache-bust', label: '缓存诊断', icon: SearchIcon },
   { name: 'prices', label: '定价', icon: MoneyIcon },
 ];
 

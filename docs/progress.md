@@ -1,5 +1,11 @@
 # 开发进度
 
+## 会话交接点 2026-12-29（ADR-0031 控制台前端闭环：D3 缓存诊断 + D6 MCP 工具缓存策略 + D7 项目清缓存 + 2026 竞品/云厂商对标刷新）
+
+- **形态**：实现轮（分支 `feat/adr-0031-console-ui-and-positioning`，基于 `develop 01cee9cd`）。无后端 Java / SQL / OpenAPI 改动。
+- **范围**：① **类型与 API 客户端**：`generated-api.ts` 补齐 6 个 OpenAPI schema 别名（`ProfiledSessionSummary` / `SessionCacheBustReport` / `TurnDiagnosis` / `McpToolCachePolicy` / `ToolCachePolicyRequest` / `ProjectCacheInvalidateView`），`api/index.ts` 新增对应调用函数，`audit-labels.ts` 补齐 `PROJECT_CACHE_INVALIDATE`、`MCP_TOOL_CACHE_UPDATE`、`CUSTOM_PRODUCT`、`INVALIDATE` 与摘要字段中文标签。② **D3 零正文缓存诊断页面**（`/app/admin/cache-bust`，`NextAdminCacheBustView.vue`）：侧栏「成本管理 → 缓存诊断」，支持已采集会话列表、手动 `sessionId` 查询、4 张统计卡（含加载/失败 `—` 守卫）、9 种击穿归因标签与修复建议、以及相对上一轮的 4 段指纹变化高亮；严格遵循 `--ui-*` tokens、`localDateTime()`、`variant="link"` 与 `#1160` 失败信号守卫。③ **D6 MCP 工具只读缓存策略 UI**（`NextAdminMcpServicesView.vue`）：按工具行的「缓存」弹窗，复用 `#407` 序号守卫与 `#1386` 加载态守卫，客户端校验 `1..3600` 秒整数 TTL。④ **D7 项目清缓存入口**（`NextProjectsView.vue`）：行操作「清缓存」（`variant="link"`）二次确认触发 `invalidateProjectCache` 并提示失效条目数。⑤ **i18n 与对标文档**：`dict.ts` 补齐 EN 词条与动态正则；`docs/ai-gateway-comparison.md` 新增 2026-12 开源网关 × 云厂商闭源网关 × MiQroGate 矩阵与 6 大差异化面试/交流问答速查。
+- **验证**：`NextAdminCacheBustView.spec.ts` 新增（3/3）、`NextAdminMcpServicesView.spec.ts` 增 D6 用例（2 条）、`NextProjectsView.spec.ts` 增 D7 用例（1 条）；前端全量 `typecheck`、`lint`（0 warnings）、`vitest run`（UTC 下 89/90 文件 842/843 通过，仅既有 `NextAdminUsageView.spec.ts` 时区断言；在 `TZ=Asia/Shanghai` 下复跑 39/39 全绿，含全部守卫 `aesthetic` / `row-actions` / `silent-clear-empty-states` / `utc-timestamp-display` / `i18n-copy`）、`build`（4.75s）、`check-secrets.sh`、`git diff --check` 全绿。
+
 ## 会话交接点 2026-12-29（ADR-0031 D7b：可选 Redis / Valkey L2 缓存 SPI，ADR-0031 全项收官）
 
 - **形态**：实现轮（ADR-0031 D7b，分支 `feat/adr-0031-d7b-redis-l2-spi`，基于 `develop 86cc6ab9`）。

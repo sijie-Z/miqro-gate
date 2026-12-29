@@ -78,6 +78,11 @@ import type {
   AdminRetentionLogView,
   McpServiceAccessView,
   McpServiceVerifyView,
+  McpToolCachePolicy,
+  ProfiledSessionSummary,
+  ProjectCacheInvalidateView,
+  SessionCacheBustReport,
+  ToolCachePolicyRequest,
   RetentionConfigView,
   RegistrationStatusResponse,
 } from '@/types/generated-api';
@@ -336,6 +341,11 @@ export function updateProject(
   return patch<Project>(`/api/v1/admin/projects/${id}`, body);
 }
 
+/** ADR-0031 D7a/D7b: expire active L2 cache entries and broadcast L1/Redis eviction. */
+export function invalidateProjectCache(projectId: string): Promise<ProjectCacheInvalidateView> {
+  return post<ProjectCacheInvalidateView>(`/api/v1/admin/projects/${projectId}/cache/invalidate`);
+}
+
 export function listProjectMembers(projectId: string): Promise<MemberView[]> {
   return getList<MemberView>(`/api/v1/admin/projects/${projectId}/members`);
 }
@@ -445,6 +455,18 @@ export function getRoiReport(
   tzOffsetMinutes?: number,
 ): Promise<RoiReportView> {
   return get<RoiReportView>('/api/v1/admin/usage/roi', { from, to, tzOffsetMinutes });
+}
+
+/** ADR-0031 D3: list sessions with 4-segment zero-content cache-bust fingerprints. */
+export function adminListCacheBustSessions(limit = 20): Promise<ProfiledSessionSummary[]> {
+  return getList<ProfiledSessionSummary>(`/api/v1/admin/usage/cache-bust/sessions?limit=${limit}`);
+}
+
+/** ADR-0031 D3: diagnose turn-by-turn cache busts for a session (zero content). */
+export function adminDiagnoseCacheBust(sessionId: string): Promise<SessionCacheBustReport> {
+  return get<SessionCacheBustReport>(
+    `/api/v1/admin/usage/cache-bust?sessionId=${encodeURIComponent(sessionId)}`,
+  );
 }
 
 // ---- MCP two-level access control (Tencent doc 134890) ----
@@ -1007,6 +1029,28 @@ export function putMcpToolRetryPolicy(
 ): Promise<McpToolRetryPolicy> {
   return put<McpToolRetryPolicy>(
     `/api/v1/admin/mcp-services/${serviceId}/tools/${toolId}/retry-policy`,
+    body,
+  );
+}
+
+/** ADR-0031 D6: view tool-level opt-in read-only cache policy (defaults to disabled). */
+export function getMcpToolCachePolicy(
+  serviceId: string,
+  toolId: string,
+): Promise<McpToolCachePolicy> {
+  return get<McpToolCachePolicy>(
+    `/api/v1/admin/mcp-services/${serviceId}/tools/${toolId}/cache-policy`,
+  );
+}
+
+/** ADR-0031 D6: configure tool-level opt-in read-only cache policy. */
+export function putMcpToolCachePolicy(
+  serviceId: string,
+  toolId: string,
+  body: ToolCachePolicyRequest,
+): Promise<McpToolCachePolicy> {
+  return put<McpToolCachePolicy>(
+    `/api/v1/admin/mcp-services/${serviceId}/tools/${toolId}/cache-policy`,
     body,
   );
 }

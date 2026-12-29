@@ -1930,11 +1930,79 @@ export const DICT_1238: Record<string, string> = {
   'Agent 精确': 'Agent exact',
   '开启需客户端声明 X-MiQroKey-Cacheable: 1（工具调用不缓存）；「Agent 精确」免请求头并允许工具定义（按完整正文构键、响应含 tool_call 不缓存，X-MiQroKey-Cacheable: 0 可跳过）。':
     'Enabled requires X-MiQroKey-Cacheable: 1 (no tools). "Agent exact" needs no header, allows tool definitions, keys on canonical full context, skips responses with tool_call, and honors X-MiQroKey-Cacheable: 0.',
+  // ADR-0031 D3: zero-content 4-segment cache-bust profiler
+  '缓存诊断': 'Cache Diagnostics',
+  '零正文 Prompt Cache 击穿诊断仪（ADR-0031 D3）：仅比对 4 段 8 字节不可逆结构指纹（Tools / System / Prefix / Params）与轮次间隔，不读取、不留存任何提示词或代码正文。':
+    'Zero-content prompt cache bust profiler (ADR-0031 D3): compares only four 8-byte irreversible structural hashes (Tools / System / Prefix / Params) and turn spacing without reading or storing prompt or code bodies.',
+  '输入 sessionId 诊断指定会话': 'Enter sessionId to diagnose a session',
+  '诊断会话': 'Diagnose session',
+  '刷新列表': 'Refresh list',
+  '已采集会话': 'Profiled sessions',
+  '没有已采集的诊断会话': 'No profiled sessions yet',
+  '开启 MIQROKEY_GATEWAY_CACHE_PROFILER_ENABLED=true 后，网关将自动记录 32 字节不可逆结构指纹（不含正文）。':
+    'Enable MIQROKEY_GATEWAY_CACHE_PROFILER_ENABLED=true so the gateway records 32-byte irreversible structural fingerprints (zero content).',
+  '会话 ID': 'Session ID',
+  '总轮次': 'Total turns',
+  '命中轮次': 'Hit turns',
+  '命中率': 'Hit rate',
+  '最近请求': 'Last seen',
+  '诊断': 'Diagnose',
+  '缓存命中': 'Cache hit',
+  '击穿次数': 'Busts',
+  '有效命中率': 'Effective hit rate',
+  'Token（输入 / 读缓存 / 写缓存）': 'Tokens (in / cache read / cache create)',
+  '归因与建议': 'Reason & remediation',
+  '四段结构指纹（8B 不可逆哈希）': '4-segment fingerprints (8B hashes)',
+  '首轮冷启动': 'First turn (cold)',
+  '工具定义变化': 'Tools mutated',
+  '固定 MCP/工具定义排序': 'Pin MCP/tool definition ordering',
+  'System 动态变化': 'Dynamic system prompt',
+  '移除 System 中的动态时间戳/变量': 'Remove dynamic timestamps/variables from system',
+  '采样参数变化': 'Params changed',
+  '保持会话内模型与采样参数稳定': 'Keep model and sampling params stable in session',
+  '凭证切换': 'Credential switched',
+  '上游凭证变化导致冷启动': 'Upstream credential change caused cold start',
+  '历史前缀改写': 'History rewritten',
+  '避免裁剪或重写早期历史消息': 'Avoid trimming or rewriting earlier history',
+  'TTL 过期 (>300s)': 'TTL expired (>300s)',
+  '可为该 Key 开启 BREAKPOINTS_1H': 'Consider enabling BREAKPOINTS_1H on this key',
+  '上游未命中': 'Upstream miss',
+  '指纹未变化，可能为上游节点驱逐': 'Fingerprints unchanged; likely upstream eviction',
+  '该会话没有诊断轮次记录': 'No diagnosed turns for this session',
+  '请确认会话 ID 正确且已开启缓存击穿诊断指纹采集。':
+    'Check the session ID and ensure cache-bust fingerprint profiling is enabled.',
+  '加载缓存诊断报告失败。': 'Failed to load cache-bust diagnosis report.',
+  '加载已采集会话列表失败。': 'Failed to load profiled sessions.',
+  // ADR-0031 D6: MCP tool read-only cache policy
+  '缓存': 'Cache',
+  '缓存策略': 'Cache policy',
+  '仅在管理员显式确认该工具无写副作用、且部署开启 MIQROKEY_GATEWAY_MCP_CACHE_ENABLED=true 时生效；响应仅驻留网关内存，不落库不记正文。':
+    'Only active after explicit admin read-only attestation and MIQROKEY_GATEWAY_MCP_CACHE_ENABLED=true. Responses stay in gateway memory only (never persisted or logged).',
+  '已确认该工具严格只读且幂等（允许网关缓存）':
+    'Confirmed strictly read-only and idempotent (allow gateway cache)',
+  '缓存 TTL（秒，1–3600）': 'Cache TTL (seconds, 1–3600)',
+  '缓存 TTL 必须为 1 到 3600 之间的整数秒。': 'Cache TTL must be an integer between 1 and 3600 seconds.',
+  '加载工具缓存策略失败。': 'Failed to load tool cache policy.',
+  '工具缓存策略已保存': 'Tool cache policy saved',
+  // ADR-0031 D7a/D7b: project cache invalidation
+  '清缓存': 'Clear cache',
+  '清理项目缓存': 'Invalidate project cache',
+  '确认清理': 'Invalidate',
+  '清理缓存失败，请稍后重试。': 'Failed to invalidate cache. Please try again.',
 };
 
 Object.assign(DICT, DICT_1238);
 
 export const PATTERNS: Array<[RegExp, string]> = [
+  // ADR-0031 D3 / D6 / D7a dynamic strings
+  [/^共 (.+?) 个会话$/, '$1 sessions'],
+  [/^会话诊断 · (.+?)$/, 'Session diagnosis · $1'],
+  [/^缓存策略 · (.+?)$/, 'Cache policy · $1'],
+  [/^已清理项目缓存（失效 (.+?) 条）$/, 'Project cache invalidated ($1 entries expired)'],
+  [
+    /^将立即使项目「(.+?)」在 L2 中未过期的响应缓存条目失效（保留历史 ROI 统计），并通过跨副本通知驱逐网关 L1 内存缓存。$/,
+    'Expire active L2 cache entries for project "$1" (preserving historical ROI stats) and broadcast L1 eviction across gateway replicas.',
+  ],
   // #1215 Playground streaming TTFT
   [/^首字 (.+?) ms$/, 'TTFT $1 ms'],
   // admin Virtual Key risk inventory: count line and the echoed stale window

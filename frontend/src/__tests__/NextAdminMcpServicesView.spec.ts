@@ -30,6 +30,8 @@ vi.mock('@/api', () => ({
   adminListToolRevisions: vi.fn(),
   getMcpToolRetryPolicy: vi.fn(),
   putMcpToolRetryPolicy: vi.fn(),
+  getMcpToolCachePolicy: vi.fn(),
+  putMcpToolCachePolicy: vi.fn(),
   adminActivateToolRevision: vi.fn(),
   adminPublishToolRevision: vi.fn(),
   adminImportMcpTools: vi.fn(),
@@ -1449,5 +1451,99 @@ describe('NextAdminMcpServicesView', () => {
     const result = document.querySelector('[data-testid="mcp-verify-result"]');
     expect(result!.textContent).toContain('不可达');
     expect(result!.textContent).toContain('连接失败');
+  });
+
+  it('ADR-0031 D6: loads, enables, validates TTL, and saves tool read-only cache policy', async () => {
+    mockApi.adminListMcpServices.mockResolvedValue([service()]);
+    mockApi.adminListMcpTools.mockResolvedValue([tool()]);
+    mockApi.getMcpToolCachePolicy.mockResolvedValue({
+      cacheableReadOnly: false,
+      cacheTtlSeconds: 0,
+    });
+    mockApi.putMcpToolCachePolicy.mockResolvedValue({
+      cacheableReadOnly: true,
+      cacheTtlSeconds: 120,
+    });
+
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.find('[data-testid="mcp-tools"]').trigger('click');
+    await flushPromises();
+
+    (document.querySelector('[data-testid="mcp-tool-cache-open"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(mockApi.getMcpToolCachePolicy).toHaveBeenCalledWith('m1', 't1');
+    expect(document.querySelector('[data-testid="mcp-tool-cache-dialog"]')).toBeTruthy();
+
+    const toggle = document.querySelector(
+      '[data-testid="mcp-tool-cache-enabled"]',
+    ) as HTMLInputElement;
+    toggle.click();
+    await flushPromises();
+
+    const ttlInput = document.querySelector(
+      '[data-testid="mcp-tool-cache-ttl"]',
+    ) as HTMLInputElement;
+    ttlInput.value = '0';
+    ttlInput.dispatchEvent(new Event('input'));
+    await flushPromises();
+    (document.querySelector('[data-testid="mcp-tool-cache-save"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(mockApi.putMcpToolCachePolicy).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="mcp-tool-cache-error"]')?.textContent).toContain(
+      '1 到 3600',
+    );
+
+    ttlInput.value = '9999';
+    ttlInput.dispatchEvent(new Event('input'));
+    await flushPromises();
+    (document.querySelector('[data-testid="mcp-tool-cache-save"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(mockApi.putMcpToolCachePolicy).not.toHaveBeenCalled();
+
+    ttlInput.value = '120';
+    ttlInput.dispatchEvent(new Event('input'));
+    await flushPromises();
+    (document.querySelector('[data-testid="mcp-tool-cache-save"]') as HTMLButtonElement).click();
+    await flushPromises();
+
+    expect(mockApi.putMcpToolCachePolicy).toHaveBeenCalledWith('m1', 't1', {
+      cacheableReadOnly: true,
+      cacheTtlSeconds: 120,
+    });
+  });
+
+  it('ADR-0031 D6: keeps save disabled when loading tool cache policy fails (#1386)', async () => {
+    mockApi.adminListMcpServices.mockResolvedValue([service()]);
+    mockApi.adminListMcpTools.mockResolvedValue([tool()]);
+    mockApi.getMcpToolCachePolicy.mockRejectedValue(
+      new ApiError({
+        type: 'about:blank',
+        title: 'internal error',
+        status: 500,
+        code: 'INTERNAL_ERROR',
+        detail: '加载失败',
+        requestId: 'rq-cache-1',
+      }),
+    );
+
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.find('[data-testid="mcp-tools"]').trigger('click');
+    await flushPromises();
+
+    (document.querySelector('[data-testid="mcp-tool-cache-open"]') as HTMLButtonElement).click();
+    await flushPromises();
+
+    expect(document.querySelector('[data-testid="mcp-tool-cache-error"]')?.textContent).toContain(
+      '加载失败',
+    );
+    const saveBtn = document.querySelector(
+      '[data-testid="mcp-tool-cache-save"]',
+    ) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    saveBtn.click();
+    await flushPromises();
+    expect(mockApi.putMcpToolCachePolicy).not.toHaveBeenCalled();
   });
 });

@@ -15,6 +15,7 @@ vi.mock('@/api', () => ({
   addProjectMember: vi.fn(),
   listUsers: vi.fn(),
   listGrants: vi.fn(),
+  invalidateProjectCache: vi.fn(),
 }));
 
 const mockApi = vi.mocked(api);
@@ -408,5 +409,26 @@ describe('NextProjectsView', () => {
     const after = document.querySelector('[data-testid="project-members-drawer"]');
     expect(after!.textContent).toContain('alice');
     expect(after!.textContent).not.toContain('数据库不可用');
+  });
+
+  it('ADR-0031 D7: invalidates project cache after confirmation', async () => {
+    mockApi.invalidateProjectCache.mockResolvedValue({
+      projectId: 'p1',
+      expiredEntries: 7,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    await wrapper.find('[data-testid="project-cache-invalidate"]').trigger('click');
+    await flushPromises();
+
+    const confirmBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('确认清理'),
+    );
+    expect(confirmBtn, 'confirm button should appear').toBeTruthy();
+    confirmBtn!.click();
+    await flushPromises();
+
+    expect(mockApi.invalidateProjectCache).toHaveBeenCalledWith('p1');
   });
 });

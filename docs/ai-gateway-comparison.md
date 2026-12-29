@@ -1,4 +1,57 @@
-# MiQroGate 与腾讯 / 阿里云 AI 网关对比
+# MiQroGate 与开源 / 云厂商闭源 AI 网关对比
+
+> 最新刷新：**2026-12-29**（基于 `develop` 已合入代码：ADR-0001 至 ADR-0032）。下方 `2026-08-29 / 09-06 / 09-11` 章节作为**历史基线**保留，部分旧表述（如「无自定义产品」「仅全请求哈希」「无 Redis SPI」「无 Prompt Cache 编排」）已被 2026-12 章节覆盖。
+
+---
+
+## 2026-12 全面架构对标：开源网关 × 云厂商闭源网关 × MiQroGate
+
+> **口径声明**：MiQroGate 一列全部锚定到仓库内已合入实现与 ADR；外部开源项目与云厂商（阿里云 / 腾讯云 / AWS）列仅引用其**公开产品定位与常见架构特征**，不编造未核实的内部实现细节或性能数字。
+
+### 一句话差异化定位（对外 / 面试 / 融资口径）
+
+- **开源通用路由派（LiteLLM / Maxim Bifrost / New API）**：核心卖点是「多模型统一入口 + 跨供应商路由 / 协议转换 / 负载均衡」。路由本身已高度商品化，且高阶可观测与缓存分析往往默认采集 Prompt 正文。
+- **云原生基础设施派（Envoy AI Gateway / Higress）**：核心卖点是「K8s / Envoy 数据面 + 插件生态 + 云原生网关集成」。适合重度 K8s 平台团队，但组件链重（Redis / 向量库 / SLS 等），开箱财务对账与研发侧零正文诊断成本较高。
+- **云厂商闭源托管派（阿里云 AI 网关 / 腾讯云 TSE / AWS Bedrock & API Gateway & AgentCore）**：核心卖点是「云上弹性托管 + 与自家云账号/IAM/KMS/监控体系深度耦合 + 多模型市场」。强在托管与生态，但在私有化零正文合规、独立于单一云的财务对账账本与 Coding Agent 前缀缓存诊断上并非其核心设计目标。
+- **MiQroGate**：**零正文留存的企业级 Agent 治理、多级缓存加速与 FinOps 控制平面**——在不保存任何一行 Prompt / 代码 / 工具正文的红线下，解决 Coding Agents（Claude Code / Codex / Gemini CLI）与自主 Agent（MiqroForge）的凭证隔离、多级缓存击穿诊断、不可篡改成本账本与单机→集群平滑演进。
+
+### 横向架构矩阵（2026-12）
+
+| 维度 | 开源路由派<br/>（LiteLLM / Bifrost / New API） | 云原生网关派<br/>（Envoy AI GW / Higress） | 云厂商闭源<br/>（阿里云 / 腾讯云 TSE / AWS） | **MiQroGate（已合入代码）** |
+|---|---|---|---|---|
+| **运行内核与默认部署** | Python / Go，多需额外缓存或数据库配套 | Envoy / Istio（K8s CRD），通常配套 Redis / 向量库 / 日志系统 | 云端全托管（VPC / LB / IAM / KMS 绑定） | **Java 21 WebFlux / Reactor Netty + 单 PostgreSQL 17**（默认零 Redis / 零 Kafka，[ADR-0005](decisions/0005-no-redis-v1.md)）；企业集群按需开可选 Redis/Valkey L2 SPI（[ADR-0031 D7b](decisions/0031-multi-tier-agent-cache-and-diagnostics.md)） |
+| **隐私与正文留存** | 分析/日志/语义缓存通常需读取或留存正文 | 审计/SLS/语义缓存常涉及正文采集或脱敏 | 托管平台普遍提供审计/日志/护栏（依赖云端边界与配置） | **零正文留存硬红线**：Prompt / 代码 / 工具正文 / 回答永不落库、不进日志；缓存分析仅存 **32 字节（4×8B）不可逆结构哈希**（[ADR-0031 D3](decisions/0031-multi-tier-agent-cache-and-diagnostics.md)） |
+| **响应缓存与并发合并** | 精确/语义缓存（常见于单轮问答，多需 Redis 或向量库） | Redis + 向量库语义缓存 | 托管缓存 / Prompt Cache（依赖平台或上游模型） | **五层协同缓存体系**：非阻塞堆内字节权重 L1 Caffeine（EventLoop 直读）+ **解耦 Single-Flight 并发合并** + PG / 可选 Redis L2 + **Agent 专用 `POLICY_EXACT_WITH_TOOLS`**（免私有头、允许 `tools` 定义、全规范化正文构键防串台、含 `tool_call` 响应绝不缓存，[ADR-0031 D1/D2/D7](decisions/0031-multi-tier-agent-cache-and-diagnostics.md)） |
+| **上游 Prompt Cache 编排与诊断** | 多为透传或需外部 LLMOps 平台上传正文排查 | 聚焦网关侧响应缓存与路由 | 各自支持自家或接入模型的 Prompt Cache 能力 | **跨供应商 B1 字节保留式注入**（默认关，Anthropic `5m`/`1h` TTL 与非空字符串 `system` 块包裹 + OpenAI 不透明 `prompt_cache_key` 派生，[ADR-0023](decisions/0023-request-side-cache-breakpoint-injection.md) / [ADR-0031 D4](decisions/0031-multi-tier-agent-cache-and-diagnostics.md)）+ **零正文 4 段指纹击穿诊断面板**（精确归因 `TOOLS_MUTATED` / `SYSTEM_PROMPT_DYNAMIC` / `TTL_EXPIRED` 等） |
+| **大请求体 / 多模态通路** | 视框架而定，部分全量 JSON 反序列化内存抖动明显 | Envoy 流式强，但配合改体/缓存插件复杂度上升 | 云端托管网关有各自请求体上限与流式限制 | **两路径自适应流式数据面**（[ADR-0031 D5](decisions/0031-multi-tier-agent-cache-and-diagnostics.md)，默认关）：≤256KB 走全功能缓冲路径；256KB–16MB 走流式前缀扫描提取 `model`/`stream` 后零拷贝 `Flux<DataBuffer>` 直通，**缺 `model` 时 fail-closed `400`**，仍完整记录尾部 Token 用量 |
+| **MCP 工具治理与缓存** | 部分支持 MCP 代理，工具级只读缓存与版本回滚较少 | 支持 MCP 托管 / HTTP↔MCP 转换与插件扩展 | 提供云端 MCP Server 托管与访问控制 | **MCP 代理全栈治理**（[ADR-0013](decisions/0013-mcp-gateway.md) 两级 ACL、工具版本化与回滚、重试与熔断、元数据日志）+ **管理员显式确认的只读 MCP 工具与 `tools/list` 内存短 TTL 缓存**（[ADR-0031 D6](decisions/0031-multi-tier-agent-cache-and-diagnostics.md)，默认全关） |
+| **供应商目录与私网安全** | 配置即生效，URL 约束依赖管理员自律 | 强依赖 K8s Route/Secret/插件治理 | 云账号 IAM 与 VPC 内网策略 | **双轨信任目录**（[ADR-0032](decisions/0032-dual-trust-provider-catalog.md)）：`OFFICIAL_SIGNED` 离线 Ed25519 签名只读基线 + 默认关闭、仅 `SYSTEM_ADMIN` 可控的 `TENANT_CUSTOM` 私有端点（vLLM/SGLang/Ollama），强制 `UpstreamTargetValidator` + DNS 防重绑定 + CIDR 白名单 + 追加哈希链审计 |
+| **归属、账本与计费确定性** | 多支持聚合 Key、权重路由与估算费率 | 偏流量观测指标，需自建财务对账体系 | 出账绑定自家云账单，跨云/多供应商统一账本较弱 | **1:1 固定 Virtual Key 绑定**（可多项目标签选择，[ADR-0018](decisions/0018-single-key-multi-project.md)）+ 不可变价格快照 + 按次显式免费/未定价诚实口径（[ADR-0028](decisions/0028-per-call-pricing.md)）+ Key 级配额软着陆（[ADR-0020](decisions/0020-quota-soft-landing.md) / [ADR-0029](decisions/0029-virtual-key-quota.md)）+ **哈希链防篡改审计** |
+| **跨协议转换 / 智能路由** | **核心强项**（广泛支持转换、权重、Fallback） | **核心强项**（Envoy 路由、Fallback、插件） | **核心强项**（多模型路由、降级链、云端集成） | **刻意不做**：网关保持透明代理与固定归属，协议转换交给 CC Switch（[ADR-0002](decisions/0002-transparent-proxy.md)），Gemini 原生路径按协议族直通（[ADR-0030](decisions/0030-gemini-inbound-protocol.md)） |
+
+### 面试 / 技术交流 6 大差异化问答速查（Q&A Playbook）
+
+1. **Q：你们和 LiteLLM / New API / Bifrost 这些开源网关最大的区别是什么？**
+   - **A**：他们解决的是「怎么用一个统一入口调通 100 家模型并做路由/转换」；我们解决的是**「企业让 Coding Agent 和自主 Agent 上生产时，如何在不留存一行代码正文的前提下把钱管清楚、把多轮缓存命中率拉满、把凭证和权限锁死」**。路由与转换交给端侧 CC Switch，网关专注确定性治理：固定 1:1 归属、不可变价格快照、追加哈希链审计、零正文 4 段指纹缓存诊断、以及默认零外部中间件即可落地的 Java 21 WebFlux 数据面。
+2. **Q：既然不存 Prompt 正文，怎么排查「为什么 Prompt Cache 命中率很低」？**
+   - **A**：这是我们最有代表性的差异化设计（[ADR-0031 D3](decisions/0031-multi-tier-agent-cache-and-diagnostics.md)，控制台「成本管理 → 缓存诊断」）。竞品排查必须把完整 Prompt 上传/落盘；我们只在内存中对 `tools`、`system`、`prefix`、`params` 四个结构段计算各 8 字节截断 SHA-256（每请求仅 32 字节不可逆哈希），对比相邻轮次与间隔即可零正文精准归因：`TOOLS_MUTATED`、`SYSTEM_PROMPT_DYNAMIC`、`PARAMS_CHANGED`、`CREDENTIAL_SWITCHED`、`HISTORY_REWRITTEN`、`TTL_EXPIRED`，并直接给出修复建议（如固定工具排序、剥离动态时间戳、开启 `BREAKPOINTS_1H`）。
+3. **Q：Agent 请求几乎都带 `tools` 定义且不发私有缓存头，你们的缓存真能生效吗？**
+   - **A**：早期的传统缓存（需要 `X-MiQroKey-Cacheable: 1` 且无 `tools`）在 Agent 流量上命中率接近 0%。我们按 [ADR-0031](decisions/0031-multi-tier-agent-cache-and-diagnostics.md) 重构为多级体系：
+     - **L1 非阻塞快路径**：Caffeine 按字节权重控内存，直接在 Netty EventLoop 执行 `getIfPresent`，避免跨线程池调度；
+     - **独立 Single-Flight（D2）**：与长期落盘解耦，拦截瞬时并发重试/fan-out 风暴；
+     - **`POLICY_EXACT_WITH_TOOLS`（D1）**：Key 级显式启用后免私有头、允许 `tools` 定义，强制切到**完整规范化正文构键**（彻底杜绝「末条 user 相同」导致的多轮串台），且只缓存不含 `tool_call` 的确定性响应；
+     - **跨供应商上游 KV 编排（D4）**：B1 字节拼接注入 Anthropic `5m/1h` 断点与字符串 `system` 单块包裹，以及 OpenAI 确定性不透明 `prompt_cache_key`；
+     - **MCP 工具层缓存（D6）**：`tools/list` 与管理员显式确认只读幂等的 `tools/call` 内存短 TTL 缓存。
+4. **Q：和阿里云 AI 网关（Higress）/ 腾讯云 TSE / AWS 闭源方案相比，企业为什么选你们？**
+   - **A**：云厂商方案强在「云上托管 + 自家生态」，但在三类场景有明显摩擦：① **私有化与数据主权**：默认零 Redis / 零 Kafka / 零向量库，单 PostgreSQL 17 即可启动，绝不强绑单一云的日志/KMS/VPC 套件，且支持多副本 PG `LISTEN/NOTIFY` 或企业档可选 Redis/Valkey L2 SPI（D7a/D7b）；② **供应链安全与私网模型并存**：双轨目录（ADR-0032）同时提供 Ed25519 签名官方基线与受 SSRF 双门控/DNS 防重绑定保护的 `TENANT_CUSTOM` 私有推理接入；③ **财务级可审计账本**：价格快照不可变、显式区分「确认免费=0」与「未定价=NULL」、保留 `cache_entry` 持久化表以保护历史 `savedByGatewayCache` ROI 口径、配额软着陆（`429 + Retry-After`）与哈希链审计。
+5. **Q：为什么透明代理网关允许做 B1 缓存断点注入和 `prompt_cache_key` 注入？会不会破坏透明性？**
+   - **A**：我们把例外写死在 ADR 和代码里（[ADR-0023](decisions/0023-request-side-cache-breakpoint-injection.md) + [ADR-0031 D4](decisions/0031-multi-tier-agent-cache-and-diagnostics.md)）：默认 `OFF` 时逐字节原样转发；即使 Key 级显式开启，也采用 **B1 字节偏移拼接**——绝不解析后重序列化整份 JSON，不删不改不重排既有内容，并且单测用「去除记录的 `Insertion` 片段必须逐字节还原原始请求」做数学证明。
+6. **Q：Coding Agent 动辄 100k+ token 或多模态大图，网关怎么避免 OOM 或 `413`？**
+   - **A**：通过 [ADR-0031 D5](decisions/0031-multi-tier-agent-cache-and-diagnostics.md) 的两路径自适应流式数据面（opt-in，默认保底 256KB）：小包走缓冲快路径保留缓存/断点能力；超大请求（256KB–16MB）用 Jackson 非阻塞流式扫描首窗提取顶层 `model`/`stream`，授权校验 **fail-closed**（缺 `model` 直接 `400`），随后以原始 `Flux<DataBuffer>` 零拷贝直通上游，响应侧照常从尾窗采集 Token 用量不丢账。
+
+---
+
+## 历史基线（2026-08-29）：MiQroGate 与腾讯 / 阿里云 AI 网关对比
 
 > 更新：2026-08-29。对比对象：腾讯云 AI 网关（TSE，[文档](https://cloud.tencent.com/document/product/1826)）、阿里云 AI 网关（Higress 内核，[文档](https://help.aliyun.com/zh/api-gateway/ai-gateway/)）。吸收记录见 [tencent-ai-gateway-mapping.md](tencent-ai-gateway-mapping.md)。
 

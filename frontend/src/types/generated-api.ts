@@ -118,3 +118,15 @@ export type PlazaModel = components['schemas']['PlazaModel'];
 export type PlazaPrice = components['schemas']['PlazaPrice'];
 export type PlazaKeyRef = components['schemas']['PlazaKeyRef'];
 export type RequestableModel = components['schemas']['RequestableModel'];
+
+// ADR-0031 D3: zero-content 4-segment cache-bust profiler
+export type ProfiledSessionSummary = components['schemas']['ProfiledSessionSummary'];
+export type SessionCacheBustReport = components['schemas']['SessionCacheBustReport'];
+export type TurnDiagnosis = components['schemas']['TurnDiagnosis'];
+
+// ADR-0031 D6: opt-in read-only MCP tool cache policy
+export type McpToolCachePolicy = components['schemas']['McpToolCachePolicy'];
+export type ToolCachePolicyRequest = components['schemas']['ToolCachePolicyRequest'];
+
+// ADR-0031 D7a/D7b: project cache invalidation response
+export type ProjectCacheInvalidateView = components['schemas']['ProjectCacheInvalidateView'];
